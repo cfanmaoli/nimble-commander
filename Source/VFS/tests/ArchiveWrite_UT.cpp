@@ -5,6 +5,7 @@
 #include <VFS/ArcLA.h>
 #include <VFS/Native.h>
 #include "../source/ArcLA/ArchiveMutation.h"
+#include "../source/ArcLA/ZipFastRewriter.h"
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -785,6 +786,115 @@ TEST_CASE(PREFIX "ArchiveHost edits cleanly over Upload-paradigm non-overwrite-r
     auto reloaded = std::make_shared<ArchiveHost>(arc_path, TestEnv().vfs_native);
     CHECK(ReadFileAll(*reloaded, "/a.txt") == "remote-updated");
     CHECK(ReadFileAll(*reloaded, "/b.txt") == "remote-added");
+}
+
+TEST_CASE(PREFIX "ZipFastRewriter buffers large multi-entry rewrites, flushes errors, and pre-validates corrupt LFHs")
+{
+    const TestDir dir;
+
+    // 1. Multi-entry ZIP (> 600 small entries -> spans multiple 256 KiB read-ahead & write buffers).
+    std::vector<SeedEntry> seed;
+    seed.reserve(600);
+    for( int i = 0; i < 600; ++i )
+        seed.emplace_back(fmt::format("e_{:04d}.txt", i), fmt::format("payload_{:04d}_abcdefghij", i));
+    const std::string many_zip = CreateSeedArchive(dir.directory, "many.zip", TestArcFormat::Zip, seed);
+
+    auto host = std::make_shared<ArchiveHost>(many_zip, TestEnv().vfs_native);
+    {
+        VFSHost::WriteBatchGuard batch(host);
+        REQUIRE(host->Unlink("/e_0005.txt"));
+        REQUIRE(host->Rename("/e_0010.txt", "/renamed_0010.txt"));
+        WriteFileAll(*host, "/newly_added.txt", "brand new tail entry");
+        REQUIRE(batch.Commit());
+    }
+    auto reloaded = std::make_shared<ArchiveHost>(many_zip, TestEnv().vfs_native);
+    CHECK_FALSE(reloaded->Exists("/e_0005.txt"));
+    CHECK_FALSE(reloaded->Exists("/e_0010.txt"));
+    CHECK(ReadFileAll(*reloaded, "/renamed_0010.txt") == "payload_0010_abcdefghij");
+    CHECK(ReadFileAll(*reloaded, "/e_0599.txt") == "payload_0599_abcdefghij");
+    CHECK(ReadFileAll(*reloaded, "/newly_added.txt") == "brand new tail entry");
+
+    // 2. Corrupt LFH magic in source ZIP must return std::nullopt and write ZERO bytes to _out_file.
+    {
+        class CountingFailOutFile final : public VFSFile
+        {
+        public:
+            explicit CountingFailOutFile(bool _fail_on_write)
+                : VFSFile("/out.zip", VFSHost::DummyHost()), m_Fail(_fail_on_write)
+            {
+            }
+            bool IsOpened() const override { return true; }
+            WriteParadigm GetWriteParadigm() const override { return WriteParadigm::Sequential; }
+            std::expected<size_t, Error> Write(const void * /*_buf*/, const size_t _size) override
+            {
+                write_calls++;
+                bytes_written += _size;
+                if( m_Fail )
+                    return std::unexpected(Error{Error::POSIX, ENOSPC});
+                return _size;
+            }
+            size_t write_calls = 0;
+            size_t bytes_written = 0;
+
+        private:
+            bool m_Fail = false;
+        };
+
+        const std::string small_zip =
+            CreateSeedArchive(dir.directory, "corrupt_src.zip", TestArcFormat::Zip, {{"k.txt", "abc"}});
+        std::ifstream in(small_zip, std::ios::binary);
+        std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        REQUIRE(raw.size() > 30);
+
+        // Corrupt LFH signature at byte 0.
+        raw[0] = 0x00;
+        const std::string corrupt_zip = (dir.directory / "corrupt_lfh.zip").native();
+        {
+            std::ofstream out(corrupt_zip, std::ios::binary);
+            out.write(reinterpret_cast<const char *>(raw.data()), static_cast<std::streamsize>(raw.size()));
+        }
+
+        const auto src_file = TestEnv().vfs_native->CreateFile(corrupt_zip).value();
+        REQUIRE(src_file->Open(VFSFlags::OF_Read));
+        arc::ArchiveOverlay overlay;
+        CountingFailOutFile out_file(false);
+        const auto res = arc::TryRewriteZipFast(*src_file, 1, overlay, out_file);
+        CHECK_FALSE(res.has_value());
+        CHECK(out_file.write_calls == 0);
+        CHECK(out_file.bytes_written == 0);
+        REQUIRE(src_file->Close());
+
+        // 3. Flush failure on _out_file must propagate the POSIX error (never silently succeed).
+        const auto valid_src = TestEnv().vfs_native->CreateFile(small_zip).value();
+        REQUIRE(valid_src->Open(VFSFlags::OF_Read));
+        CountingFailOutFile failing_out(true);
+        const auto flush_res = arc::TryRewriteZipFast(*valid_src, 1, overlay, failing_out);
+        REQUIRE(flush_res.has_value());
+        REQUIRE_FALSE(flush_res->has_value());
+        CHECK(flush_res->error() == Error{Error::POSIX, ENOSPC});
+        CHECK(failing_out.write_calls == 1);
+        REQUIRE(valid_src->Close());
+    }
+}
+
+TEST_CASE(PREFIX "OF_Append open failure propagates error instead of truncating existing entry")
+{
+    const TestDir dir;
+    const std::string arc_path =
+        CreateSeedArchive(dir.directory, "append_fail.zip", TestArcFormat::Zip, {{"keep.txt", "important data"}});
+
+    auto host = std::make_shared<ArchiveHost>(arc_path, TestEnv().vfs_native);
+    const auto file = host->CreateFile("/keep.txt").value();
+    const auto open_rc = file->Open(VFSFlags::OF_Write | VFSFlags::OF_Append, [] { return true; });
+    REQUIRE_FALSE(open_rc.has_value());
+    CHECK(open_rc.error() == Error{Error::POSIX, ECANCELED});
+    CHECK_FALSE(file->IsOpened());
+
+    // Original archive entry must remain intact and un-truncated.
+    CHECK(ReadFileAll(*host, "/keep.txt") == "important data");
+    auto reloaded = std::make_shared<ArchiveHost>(arc_path, TestEnv().vfs_native);
+    CHECK(ReadFileAll(*reloaded, "/keep.txt") == "important data");
 }
 
 #undef PREFIX

@@ -5,6 +5,9 @@
 #include <Utility/StringExtras.h>
 #include <VFS/VFS.h>
 #include <Viewer/PreviewModeView.h>
+#include <ankerl/unordered_dense.h>
+#include <mutex>
+#include <shared_mutex>
 
 namespace nc::panel {
 
@@ -85,20 +88,89 @@ bool QuickLookVFSBridge::IsPathUnderMount(std::string_view _path, std::string_vi
     return nc::viewer::IsPathUnderMount(_path, _mount);
 }
 
+namespace {
+
+struct TransparentStringHash {
+    using is_transparent = void;
+    using is_avalanching = void;
+    [[nodiscard]] uint64_t operator()(std::string_view _sv) const noexcept
+    {
+        return ankerl::unordered_dense::hash<std::string_view>{}(_sv);
+    }
+};
+
+struct TransparentStringEq {
+    using is_transparent = void;
+    [[nodiscard]] bool operator()(std::string_view _lhs, std::string_view _rhs) const noexcept { return _lhs == _rhs; }
+};
+
+bool IsPackageExtensionSlow(std::string_view _ext)
+{
+    @autoreleasepool {
+        NSString *const ext = [[NSString alloc] initWithBytes:_ext.data()
+                                                       length:_ext.size()
+                                                     encoding:NSUTF8StringEncoding];
+        if( ext == nil || ext.length == 0 )
+            return false;
+        UTType *const pkg_type = [UTType typeWithFilenameExtension:ext conformingToType:UTTypePackage];
+        if( pkg_type != nil && !pkg_type.isDynamic )
+            return true;
+        UTType *const bundle_type = [UTType typeWithFilenameExtension:ext conformingToType:UTTypeBundle];
+        return bundle_type != nil && !bundle_type.isDynamic;
+    }
+}
+
+struct ExtensionPackageCache {
+    static constexpr size_t kMaxEntries = 4096;
+    std::shared_mutex mutex;
+    ankerl::unordered_dense::map<std::string, bool, TransparentStringHash, TransparentStringEq> entries;
+};
+
+} // namespace
+
 bool QuickLookVFSBridge::IsDirectoryPackage(const VFSListingItem &_item) noexcept
 {
     if( !_item || !_item.IsDir() || _item.IsDotDot() )
         return false;
     if( !_item.HasExtension() )
         return false;
-    NSString *const ext = [NSString stringWithUTF8StdString:std::string{_item.Extension()}];
-    if( ext.length == 0 )
+    const std::string_view ext = _item.Extension();
+    if( ext.empty() )
         return false;
-    UTType *const pkg_type = [UTType typeWithFilenameExtension:ext conformingToType:UTTypePackage];
-    if( pkg_type != nil && !pkg_type.isDynamic )
-        return true;
-    UTType *const bundle_type = [UTType typeWithFilenameExtension:ext conformingToType:UTTypeBundle];
-    return bundle_type != nil && !bundle_type.isDynamic;
+    try {
+        constexpr size_t kMaxCachedExtLen = 64;
+        if( ext.size() > kMaxCachedExtLen )
+            return IsPackageExtensionSlow(ext);
+
+        char lower_buf[kMaxCachedExtLen];
+        for( size_t i = 0; i != ext.size(); ++i ) {
+            const char c = ext[i];
+            lower_buf[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+        }
+        const std::string_view key{lower_buf, ext.size()};
+
+        [[clang::no_destroy]] static ExtensionPackageCache cache;
+
+        {
+            const std::shared_lock lock{cache.mutex};
+            if( const auto it = cache.entries.find(key); it != cache.entries.end() )
+                return it->second;
+        }
+
+        const bool is_pkg = IsPackageExtensionSlow(key);
+
+        {
+            const std::unique_lock lock{cache.mutex};
+            if( !cache.entries.contains(key) ) {
+                if( cache.entries.size() >= ExtensionPackageCache::kMaxEntries )
+                    cache.entries.clear();
+                cache.entries.emplace(std::string{key}, is_pkg);
+            }
+        }
+        return is_pkg;
+    } catch( ... ) {
+        return false;
+    }
 }
 
 } // namespace nc::panel

@@ -1,5 +1,6 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <CoreFoundation/CoreFoundation.h>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <libkern/OSByteOrder.h>
@@ -7,6 +8,7 @@
 #include <sys/xattr.h>
 
 #include "../include/VFS/AppleDoubleEA.h"
+#include "Native/File.h"
 
 // this requires a complete rewrite...
 #pragma clang diagnostic push
@@ -270,10 +272,6 @@ std::vector<AppleDoubleEA> ExtractEAFromAppleDouble(const void *_memory_buf, siz
 
 std::vector<std::byte> BuildAppleDoubleFromEA(const VFSFile &_file)
 {
-    const unsigned ret_xattr_count = _file.XAttrCount();
-    if( ret_xattr_count == 0 )
-        return {};
-
     struct EA {
         std::string name;
         std::unique_ptr<char[]> data;
@@ -284,21 +282,122 @@ std::vector<std::byte> BuildAppleDoubleFromEA(const VFSFile &_file)
     };
     std::vector<EA> file_eas;
 
-    _file.XAttrIterateNames([&](const std::string_view _name) {
-        file_eas.emplace_back();
-        EA &ea = file_eas.back();
-        ea.name = _name;
-        ea.isfinfo = ea.name == XATTR_FINDERINFO_NAME;
-        return true;
-    });
-
-    for( EA &ea : file_eas ) {
-        const std::expected<size_t, Error> sz = _file.XAttrGet(ea.name, nullptr, 0);
-        if( sz && *sz > 0 ) {
-            ea.data = std::make_unique<char[]>(*sz);
-            ea.data_sz = static_cast<unsigned>(*sz);
-            std::ignore = _file.XAttrGet(ea.name, ea.data.get(), ea.data_sz);
+    if( const auto *const native_file = dynamic_cast<const native::File *>(&_file);
+        native_file != nullptr && native_file->NativeFD() >= 0 ) {
+        const int fd = native_file->NativeFD();
+        char name_stack[4096];
+        std::vector<char> name_heap;
+        const char *name_buf = name_stack;
+        ssize_t list_sz = flistxattr(fd, name_stack, sizeof(name_stack), 0);
+        if( list_sz < 0 ) {
+            if( errno != ERANGE )
+                return {};
+            bool ok = false;
+            for( int attempt = 0; attempt < 4; ++attempt ) {
+                const ssize_t needed = flistxattr(fd, nullptr, 0, 0);
+                if( needed <= 0 )
+                    return {};
+                name_heap.resize(static_cast<size_t>(needed));
+                list_sz = flistxattr(fd, name_heap.data(), name_heap.size(), 0);
+                if( list_sz >= 0 ) {
+                    name_buf = name_heap.data();
+                    ok = true;
+                    break;
+                }
+                if( errno != ERANGE )
+                    return {};
+            }
+            if( !ok )
+                return {};
         }
+        if( list_sz == 0 )
+            return {};
+
+        const char *s = name_buf;
+        const char *const e = name_buf + list_sz;
+        while( s < e ) {
+            const std::string_view name{s};
+            file_eas.emplace_back();
+            EA &ea = file_eas.back();
+            ea.name.assign(name.data(), name.size());
+            ea.isfinfo = (name == XATTR_FINDERINFO_NAME);
+            s += name.size() + 1;
+        }
+        if( file_eas.empty() )
+            return {};
+
+        char val_stack[4096];
+        std::erase_if(file_eas, [&](EA &ea) {
+            ssize_t got = fgetxattr(fd, ea.name.c_str(), val_stack, sizeof(val_stack), 0, 0);
+            if( got >= 0 ) {
+                if( got > 0 ) {
+                    ea.data = std::make_unique<char[]>(static_cast<size_t>(got));
+                    std::memcpy(ea.data.get(), val_stack, static_cast<size_t>(got));
+                }
+                ea.data_sz = static_cast<unsigned>(got);
+                return false;
+            }
+            if( errno == ERANGE ) {
+                for( int attempt = 0; attempt < 4; ++attempt ) {
+                    const ssize_t needed = fgetxattr(fd, ea.name.c_str(), nullptr, 0, 0, 0);
+                    if( needed < 0 )
+                        return true;
+                    if( needed == 0 ) {
+                        ea.data.reset();
+                        ea.data_sz = 0;
+                        return false;
+                    }
+                    auto buf = std::make_unique<char[]>(static_cast<size_t>(needed));
+                    got = fgetxattr(fd, ea.name.c_str(), buf.get(), static_cast<size_t>(needed), 0, 0);
+                    if( got >= 0 ) {
+                        ea.data = std::move(buf);
+                        ea.data_sz = static_cast<unsigned>(std::min<ssize_t>(got, needed));
+                        return false;
+                    }
+                    if( errno != ERANGE )
+                        return true;
+                }
+            }
+            return true;
+        });
+        if( file_eas.empty() )
+            return {};
+    }
+    else {
+        _file.XAttrIterateNames([&](const std::string_view _name) {
+            file_eas.emplace_back();
+            EA &ea = file_eas.back();
+            ea.name = _name;
+            ea.isfinfo = ea.name == XATTR_FINDERINFO_NAME;
+            return true;
+        });
+        if( file_eas.empty() )
+            return {};
+
+        std::erase_if(file_eas, [&](EA &ea) {
+            for( int attempt = 0; attempt < 4; ++attempt ) {
+                const std::expected<size_t, Error> sz = _file.XAttrGet(ea.name, nullptr, 0);
+                if( !sz )
+                    return true;
+                if( *sz == 0 ) {
+                    ea.data.reset();
+                    ea.data_sz = 0;
+                    return false;
+                }
+                auto buf = std::make_unique<char[]>(*sz);
+                const std::expected<size_t, Error> read_sz = _file.XAttrGet(ea.name, buf.get(), *sz);
+                if( read_sz ) {
+                    ea.data = std::move(buf);
+                    ea.data_sz = static_cast<unsigned>(std::min(*read_sz, *sz));
+                    return false;
+                }
+                if( read_sz.error() != Error{Error::POSIX, ERANGE} )
+                    return true;
+            }
+            return true;
+        });
+        if( file_eas.empty() )
+            return {};
     }
 
     unsigned attrs_hdrs_size = 0;
@@ -341,7 +440,8 @@ std::vector<std::byte> BuildAppleDoubleFromEA(const VFSFile &_file)
 
     for( const EA &ea : file_eas ) {
         if( ea.isfinfo ) {
-            memcpy(&attr_header_p->appledouble.finfo[0], ea.data.get(), std::min(32u, ea.data_sz));
+            if( ea.data_sz > 0 && ea.data != nullptr )
+                memcpy(&attr_header_p->appledouble.finfo[0], ea.data.get(), std::min(32u, ea.data_sz));
         }
         else {
             attr_entry_t *entry = reinterpret_cast<attr_entry_t *>(apple_double.data() + ea.attr_hdr_offset);
@@ -349,7 +449,8 @@ std::vector<std::byte> BuildAppleDoubleFromEA(const VFSFile &_file)
             entry->length = SWAP32(ea.data_sz);
             entry->namelen = uint8_t(ea.name.length() + 1);
             memcpy(&entry->name[0], ea.name.c_str(), ea.name.length() + 1);
-            memcpy(apple_double.data() + ea.attr_data_offset, ea.data.get(), ea.data_sz);
+            if( ea.data_sz > 0 && ea.data != nullptr )
+                memcpy(apple_double.data() + ea.attr_data_offset, ea.data.get(), ea.data_sz);
         }
     }
 

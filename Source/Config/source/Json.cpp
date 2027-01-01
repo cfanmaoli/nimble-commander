@@ -52,6 +52,7 @@ Value FromYYJson(yyjson_val *_val)
         }
         case YYJSON_TYPE_OBJ: {
             Value obj{kObjectType};
+            obj.ReserveObject(yyjson_obj_size(_val));
             yyjson_obj_iter iter;
             yyjson_obj_iter_init(_val, &iter);
             while( yyjson_val *const key = yyjson_obj_iter_next(&iter) ) {
@@ -227,10 +228,20 @@ Value &Value::CopyFrom(const Value &_rhs)
         m_Data.emplace<double>(*d);
     else if( const auto *const s = std::get_if<std::string>(&_rhs.m_Data) )
         m_Data.emplace<std::string>(*s);
-    else if( const auto *const a = std::get_if<std::unique_ptr<Array>>(&_rhs.m_Data) )
-        m_Data.emplace<std::unique_ptr<Array>>(std::make_unique<Array>(**a));
-    else if( const auto *const o = std::get_if<std::unique_ptr<Object>>(&_rhs.m_Data) )
-        m_Data.emplace<std::unique_ptr<Object>>(std::make_unique<Object>(**o));
+    else if( const auto *const a = std::get_if<std::unique_ptr<Array>>(&_rhs.m_Data) ) {
+        m_Data.emplace<std::unique_ptr<Array>>(std::make_unique<Array>());
+        Reserve((*a)->size());
+        auto &dst = *std::get<std::unique_ptr<Array>>(m_Data);
+        for( const auto &elem : **a )
+            dst.emplace_back(elem);
+    }
+    else if( const auto *const o = std::get_if<std::unique_ptr<Object>>(&_rhs.m_Data) ) {
+        m_Data.emplace<std::unique_ptr<Object>>(std::make_unique<Object>());
+        ReserveObject((*o)->size());
+        auto &dst = *std::get<std::unique_ptr<Object>>(m_Data);
+        for( const auto &member : **o )
+            dst.emplace_back(member);
+    }
 
     return *this;
 }
@@ -513,6 +524,14 @@ bool Value::ObjectEmpty() const noexcept
     const auto *const o = std::get_if<std::unique_ptr<Object>>(&m_Data);
     assert(o != nullptr);
     return o ? (*o)->empty() : true;
+}
+
+void Value::ReserveObject(const size_t _capacity)
+{
+    auto *const o = std::get_if<std::unique_ptr<Object>>(&m_Data);
+    assert(o != nullptr);
+    if( o )
+        (*o)->reserve(_capacity);
 }
 
 bool Value::HasMember(const std::string_view _name) const noexcept

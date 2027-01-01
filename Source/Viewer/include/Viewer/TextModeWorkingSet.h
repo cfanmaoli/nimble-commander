@@ -18,7 +18,21 @@ public:
         int bytes_length = 0;
     };
 
+    // Zero-copy source backed by an immutable owner (e.g. DataBackend::DecodedBuffer).
+    // mapping_to_byte_offsets_with_sentinel must have length (characters_number + 1) with
+    // element [characters_number] == bytes_length. Characters are copied on write only if
+    // CleanUnicodeControlSymbols needs to modify any character.
+    struct SharedSource {
+        std::shared_ptr<const void> owner;
+        const char16_t *unprocessed_characters = nullptr;
+        const int *mapping_to_byte_offsets_with_sentinel = nullptr;
+        int characters_number = 0;
+        long bytes_offset = 0;
+        int bytes_length = 0;
+    };
+
     TextModeWorkingSet(const Source &_source);
+    explicit TextModeWorkingSet(SharedSource _source);
     TextModeWorkingSet(const TextModeWorkingSet &) = delete;
     ~TextModeWorkingSet();
     void operator=(const TextModeWorkingSet &) = delete;
@@ -54,16 +68,25 @@ public:
 
 private:
     /**
-     * Characters in UTF16 aka UniChar.
+     * Optional shared owner keeping zero-copy backing buffers alive.
      */
-    std::unique_ptr<char16_t[]> m_Characters;
+    std::shared_ptr<const void> m_SharedOwner;
 
     /**
-     * Mapping of character index to a byte offset within this working set.
-     * Constains an additional element in the end to be able to get length of the same character.
-     * It's local offset, to get global one - add it to m_WorkingSetOffset.
+     * Owned UTF16 characters (allocated only for raw Source or copy-on-write control cleaning).
      */
-    std::unique_ptr<int[]> m_ToByteIndices;
+    std::unique_ptr<char16_t[]> m_OwnedCharacters;
+
+    /**
+     * Owned mapping of character index to byte offset (allocated only for raw Source).
+     */
+    std::unique_ptr<int[]> m_OwnedToByteIndices;
+
+    /**
+     * Active pointers (either into m_Owned* or into m_SharedOwner's immutable buffer).
+     */
+    const char16_t *m_Characters = nullptr;
+    const int *m_ToByteIndices = nullptr;
 
     /**
      * Number of characters, i.e. size of m_Characters and m_ToByteIndices.
@@ -88,7 +111,7 @@ private:
 
 inline const char16_t *TextModeWorkingSet::Characters() const noexcept
 {
-    return m_Characters.get();
+    return m_Characters;
 }
 
 inline int TextModeWorkingSet::Length() const noexcept
@@ -108,7 +131,7 @@ inline long TextModeWorkingSet::GlobalOffset() const noexcept
 
 inline const int *TextModeWorkingSet::CharactersByteOffsets() const noexcept
 {
-    return m_ToByteIndices.get();
+    return m_ToByteIndices;
 }
 
 inline int TextModeWorkingSet::BytesLength() const noexcept

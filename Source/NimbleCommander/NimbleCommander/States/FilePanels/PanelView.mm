@@ -8,7 +8,9 @@
 #include <Base/CommonPaths.h>
 #include <Base/UnorderedUtil.h>
 #include <Base/dispatch_cpp.h>
+#include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
+#include <NimbleCommander/Core/ExternalTerminal.h>
 #include "Helpers/PathBarEditing.h"
 #include "PanelViewLayoutSupport.h"
 #include <Panel/PanelData.h>
@@ -1246,7 +1248,10 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
     [m_ItemsView onDataChanged];
     [m_ItemsView setCursorPosition:m_CursorPos];
 
-    [self volatileDataChanged];
+    // onDataChanged already synchronized volatile data on visible items; update footer without
+    // triggering a redundant onVolatileDataChanged pass over visible rows.
+    [m_FooterView updateFocusedItem:self.item VD:self.item_vd];
+    [m_FooterView updateStatistics:m_Data->Stats()];
     [m_FooterView updateListing:m_Data->ListingPtr()];
 
     if( m_RenamingEditor ) {
@@ -1677,6 +1682,7 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
     ctx.verbose_full_path = m_Data->VerboseDirectoryFullPath();
     ctx.directory_path = m_Data->DirectoryPathWithTrailingSlash();
     ctx.posix_path = m_Data->DirectoryPathWithoutTrailingSlash();
+    ctx.is_native_fs = m_Data->Listing().Host()->IsNativeFS();
     return ctx;
 }
 
@@ -1717,6 +1723,10 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
         case nc::panel::NCPanelPathBarContextCommand::OpenInNewTab:
             [pc openPathInNewTab:utf8];
             break;
+        case nc::panel::NCPanelPathBarContextCommand::OpenInTerminal:
+            if( pc.vfs && pc.vfs->IsNativeFS() )
+                nc::core::OpenDirectoryInExternalTerminal(utf8, GlobalConfig(), self.window);
+            break;
         case nc::panel::NCPanelPathBarContextCommand::CopyPath:
             [NSPasteboard.generalPasteboard clearContents];
             [NSPasteboard.generalPasteboard setString:path forType:NSPasteboardTypeString];
@@ -1741,6 +1751,9 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
             if( PanelView *const s = weak_self )
                 [s handlePathBarContextMenuCommand:cmd forPath:path];
         }];
+    m_HeaderView.pathBarExternalTerminalMenuTitleProvider = []() -> NSString * {
+        return nc::core::OpenInExternalTerminalMenuTitle(GlobalConfig());
+    };
     [m_HeaderView wirePathBarEditWithContextSource:[weak_self]() -> std::optional<nc::panel::PathBarEditContext> {
         PanelView *const s = weak_self;
         if( s == nil )

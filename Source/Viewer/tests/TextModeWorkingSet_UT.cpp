@@ -1,7 +1,11 @@
 // Copyright (C) 2019-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
+#include "DataBackend.h"
 #include "TextModeWorkingSet.h"
 #include <Utility/Encodings.h>
+#include <VFS/FileWindow.h>
+#include <VFS/Host.h>
+#include <VFS/VFSGenericMemReadOnlyFile.h>
 #include <string>
 #include <memory>
 
@@ -116,6 +120,60 @@ TEST_CASE(PREFIX "properly clips ranges in ToLocalBytesRange")
     {
         CHECK(ws.ToLocalBytesRange(CFRangeMake(-1, 0)).location == -1);
         CHECK(ws.ToLocalBytesRange(CFRangeMake(-1, 0)).length == 0);
+    }
+}
+
+TEST_CASE(PREFIX "SharedSource shares byte offsets zero-copy and copies characters only on write")
+{
+    auto make_backend = [](std::string_view _bytes) {
+        auto file = std::make_shared<nc::vfs::GenericMemReadOnlyFile>("/ws.txt", nc::vfs::Host::DummyHost(), _bytes);
+        REQUIRE(file->Open(nc::vfs::Flags::OF_Read));
+        auto window = std::make_shared<nc::vfs::FileWindow>(file);
+        return std::make_shared<nc::viewer::DataBackend>(window, nc::utility::Encoding::ENCODING_UTF8);
+    };
+
+    SECTION("Clean text shares both characters and byte offsets zero-copy")
+    {
+        const auto backend = make_backend("Hello\nWorld\tUTF8-Привет");
+        const auto decoded = backend->SharedDecodedBuffer();
+        REQUIRE(decoded != nullptr);
+        TextModeWorkingSet::SharedSource src;
+        src.owner = decoded;
+        src.unprocessed_characters = reinterpret_cast<const char16_t *>(decoded->chars.get());
+        src.mapping_to_byte_offsets_with_sentinel = reinterpret_cast<const int *>(decoded->byte_indices.get());
+        src.characters_number = static_cast<int>(decoded->size);
+        src.bytes_offset = static_cast<long>(backend->FilePos());
+        src.bytes_length = static_cast<int>(decoded->bytes_length);
+
+        TextModeWorkingSet ws{std::move(src)};
+        CHECK(ws.Characters() == reinterpret_cast<const char16_t *>(decoded->chars.get()));
+        CHECK(ws.CharactersByteOffsets() == reinterpret_cast<const int *>(decoded->byte_indices.get()));
+        CHECK(ws.ToLocalByteOffset(ws.Length()) == static_cast<int>(decoded->bytes_length));
+    }
+
+    SECTION("Text with CRLF or control characters copies characters on write while sharing byte offsets")
+    {
+        const auto backend = make_backend("line1\r\nline2\x01"
+                                          "end");
+        const auto decoded = backend->SharedDecodedBuffer();
+        REQUIRE(decoded != nullptr);
+        TextModeWorkingSet::SharedSource src;
+        src.owner = decoded;
+        src.unprocessed_characters = reinterpret_cast<const char16_t *>(decoded->chars.get());
+        src.mapping_to_byte_offsets_with_sentinel = reinterpret_cast<const int *>(decoded->byte_indices.get());
+        src.characters_number = static_cast<int>(decoded->size);
+        src.bytes_offset = static_cast<long>(backend->FilePos());
+        src.bytes_length = static_cast<int>(decoded->bytes_length);
+
+        TextModeWorkingSet ws{std::move(src)};
+        CHECK(ws.Characters() != reinterpret_cast<const char16_t *>(decoded->chars.get()));
+        CHECK(ws.CharactersByteOffsets() == reinterpret_cast<const int *>(decoded->byte_indices.get()));
+        // Cleaned copy replaced '\r' before '\n' and '\x01' with ' ', leaving backend's buffer untouched.
+        CHECK(ws.Characters()[5] == u' ');
+        CHECK(ws.Characters()[6] == u'\n');
+        CHECK(ws.Characters()[12] == u' ');
+        CHECK(decoded->chars[5] == u'\r');
+        CHECK(decoded->chars[12] == 0x01);
     }
 }
 

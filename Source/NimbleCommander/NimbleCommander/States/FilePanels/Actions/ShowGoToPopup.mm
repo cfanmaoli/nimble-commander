@@ -40,7 +40,6 @@ static const auto g_ConfigShowNetworkConnections = "filePanel.general.showNetwor
 static const auto g_ConfigMaxNetworkConnections = "filePanel.general.maximumNetworkConnectionsInGoToMenu";
 static const auto g_ConfigShowOthersKey = "filePanel.general.appendOtherWindowsPathsToGoToMenu";
 static const auto g_IconSize = NSMakeSize(16, 16);
-static const auto g_TextAttributes = @{NSFontAttributeName: [NSFont menuFontOfSize:13]};
 static const auto g_MaxTextWidth = 600;
 
 @interface GoToPopupListActionMediator : NSObject <NCCommandPopoverDelegate>
@@ -724,7 +723,8 @@ NCCommandPopoverItem *CommandItemBuilder::ItemForFinderTags(const utility::Tags:
 
 static NSString *ShrinkMenuItemTitle(NSString *_title)
 {
-    return StringByTruncatingToWidth(_title, g_MaxTextWidth, kTruncateAtMiddle, g_TextAttributes);
+    static NSDictionary *const text_attributes = @{NSFontAttributeName: [NSFont menuFontOfSize:13]};
+    return StringByTruncatingToWidth(_title, g_MaxTextWidth, kTruncateAtMiddle, text_attributes);
 }
 
 } // namespace nc::panel::actions

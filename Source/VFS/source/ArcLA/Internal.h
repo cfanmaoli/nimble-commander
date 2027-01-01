@@ -74,9 +74,25 @@ struct Dir {
     std::string full_path;      // should always be with a trailing slash
     std::string name_in_parent; // can be "" only for root directory, full_path will be "/"
     uint64_t content_size = 0;
+    bool path_free_of_symlinks = false; // true iff no ancestor dir component is a symlink
     std::vector<DirEntry> entries;
     ankerl::unordered_dense::map<std::string, uint32_t, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
         name_to_index;
+};
+
+struct ZipFastEntry {
+    uint64_t local_header_offset = 0;
+    uint64_t cd_offset = 0;
+    uint64_t comp_size = 0;
+    uint64_t uncomp_size = 0;
+    uint32_t crc32 = 0;
+    uint16_t method = 0; // 0 = STORE, 8 = DEFLATE
+    uint16_t gp_flags = 0;
+};
+
+struct TarFastEntry {
+    uint64_t data_offset = 0;
+    uint64_t size = 0;
 };
 
 } // namespace nc::vfs::arc

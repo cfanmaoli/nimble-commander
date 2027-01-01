@@ -103,7 +103,6 @@ xattr -dr com.apple.quarantine "/Applications/NC Fork.app"
 - `Shift + Cmd + Right`：聚焦右侧面板
 
 拖动中间的垂直分隔条，或按 `Ctrl + Opt + Left` / `Ctrl + Opt + Right` 可调整左右面板宽度比例。
-你也可以将分隔条拖到边缘，或按 `Shift + Cmd + P` 在双栏模式与单栏模式之间切换。
 
 每个面板在纵向上分为三个区域：
 
@@ -180,10 +179,6 @@ NC Fork 同时支持鼠标与键盘操作，并优先为键盘流优化。
 左右面板默认等宽，拖动分隔线或按 `Ctrl + Opt + Left` / `Ctrl + Opt + Right` 可自由调整比例：
 
 ![调整面板比例](Help-panel-proportion.png)
-
-按 `Shift + Cmd + P` 或选择 `显示 > 切换双栏/单栏模式` 可折叠一侧面板进入单栏模式，再按一次即可恢复双栏：
-
-![单栏模式](Help-panel-collapsed.png)
 
 ## 选择条目
 NC Fork 采用正统文件管理器的交互逻辑，将**选择状态**与**光标焦点**分离——移动光标不会取消已选中的条目。下图展示了选中部分条目、同时光标停留在未选中项上的效果：

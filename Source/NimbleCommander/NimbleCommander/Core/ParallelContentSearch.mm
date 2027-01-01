@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <sys/stat.h>
 #include <thread>
@@ -22,6 +23,14 @@ struct ParallelContentSearch::Impl {
 
 namespace {
 
+constexpr int64_t kLookInThrottleMs = 40;
+
+int64_t MonotonicMs() noexcept
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 struct SearchContext {
     ParallelContentSearch::Impl *impl = nullptr;
     std::string root;
@@ -32,6 +41,7 @@ struct SearchContext {
     ParallelContentSearch::FoundCallback found;
     std::function<void()> finish;
     ParallelContentSearch::LookInCallback looking_in;
+    alignas(128) std::atomic<int64_t> last_look_in_ms{0};
     std::mutex look_in_mutex;
     std::mutex hit_mutex; // callbacks must stay serial
 };
@@ -47,6 +57,12 @@ void OnDirEnter(const char *_dir_path, size_t _dir_path_len, void *_ctx)
     auto *const ctx = static_cast<SearchContext *>(_ctx);
     if( !ctx->looking_in )
         return;
+    const int64_t now_ms = MonotonicMs();
+    int64_t prev_ms = ctx->last_look_in_ms.load(std::memory_order_relaxed);
+    if( (prev_ms != 0 && (now_ms - prev_ms) < kLookInThrottleMs) ||
+        !ctx->last_look_in_ms.compare_exchange_strong(prev_ms, now_ms, std::memory_order_relaxed) ) {
+        return;
+    }
     std::string dir{_dir_path, _dir_path_len};
     if( dir.empty() || dir.back() != '/' )
         dir += '/';
@@ -192,7 +208,7 @@ bool ParallelContentSearch::Go(const std::string &_root,
     if( !_filter.filename_mask.empty() ) {
         if( utility::FileMask::Validate(_filter.filename_mask, _filter.filename_mask_type) ) {
             ctx->filename_mask = utility::FileMask{_filter.filename_mask, _filter.filename_mask_type};
-            ctx->has_filename_mask = true;
+            ctx->has_filename_mask = !ctx->filename_mask.IsEmpty() && !ctx->filename_mask.IsMatchAll();
         }
         else {
             ctx->invalid_mask = true;

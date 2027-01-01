@@ -95,7 +95,7 @@ func pageSubtitle(for identifier: String) -> String? {
         )
     case "Terminal", "PreferencesWindowTerminalTab":
         return localizedPrefs(
-            "Configure the integrated terminal shell and display behavior.",
+            "Configure the integrated terminal and external terminal application.",
             comment: "Terminal settings page description"
         )
     case "Compression", "PreferencesWindowCompressionTab":

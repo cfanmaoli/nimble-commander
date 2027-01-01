@@ -138,6 +138,57 @@ public:
     void ApplyAppendedListing(const VFSListingPtr &_listing, unsigned _appended_count);
 
     /**
+     * Snapshot and background-computed result for ApplyPatchedListing(), allowing index remapping,
+     * merging, reverse-index construction, soft filtering and statistics computation to run off
+     * the main thread.
+     */
+    struct PatchSnapshot {
+        VFSListingPtr listing;
+        PanelType type = PanelType::Directory;
+        struct SortMode sort_mode;
+        HardFilter hard_filtering;
+        TextualFilter soft_filtering;
+        std::vector<ItemVolatileData> volatile_data;
+        std::vector<unsigned> entries_by_raw_name;
+        std::vector<unsigned> entries_by_custom_sort;
+        std::vector<QuickSearchHighlight> highlights;
+        int32_t cached_raw_reg_files_amount = 0;
+        int64_t cached_bytes_in_raw_reg_files = 0;
+        bool has_cached_raw_stats = false;
+        uint64_t selection_generation = 0;
+        uint64_t calculated_sizes_generation = 0;
+    };
+
+    struct PreparedPatch {
+        VFSListingPtr base_listing;
+        VFSListingPtr listing;
+        std::vector<unsigned> removed_old_indices;
+        unsigned appended_count = 0;
+        PanelType type = PanelType::Directory;
+        struct SortMode sort_mode;
+        HardFilter hard_filtering;
+        TextualFilter soft_filtering;
+        std::vector<ItemVolatileData> volatile_data;
+        std::vector<unsigned> entries_by_raw_name;
+        std::vector<unsigned> entries_by_custom_sort;
+        std::vector<unsigned> reverse_to_custom_sort;
+        std::vector<unsigned> entries_by_soft_filtering;
+        std::vector<QuickSearchHighlight> highlights;
+        Statistics statistics;
+        int32_t cached_raw_reg_files_amount = 0;
+        int64_t cached_bytes_in_raw_reg_files = 0;
+        uint64_t base_selection_generation = 0;
+        uint64_t base_calculated_sizes_generation = 0;
+    };
+
+    [[nodiscard]] PatchSnapshot SnapshotForPatch() const;
+    [[nodiscard]] static PreparedPatch PreparePatch(const VFSListingPtr &_listing,
+                                                    std::span<const unsigned> _removed_old_indices,
+                                                    unsigned _appended_count,
+                                                    PatchSnapshot &&_snapshot);
+    [[nodiscard]] bool InstallPreparedPatch(PreparedPatch &&_prepared);
+
+    /**
      * Background-thread state and output for incremental streaming appends, allowing both sort-index
      * merges and reverse-index construction to run off the main thread without blocking UI input.
      */
@@ -150,6 +201,7 @@ public:
         std::vector<ItemVolatileData> volatile_data;
         std::vector<unsigned> entries_by_raw_name;
         std::vector<unsigned> entries_by_custom_sort;
+        std::vector<QuickSearchHighlight> highlights;
     };
 
     struct PreparedAppend {
@@ -417,8 +469,10 @@ public:
 
 private:
     void DoSortWithHardFiltering();
+    void SortCustomEntries();
     void CustomFlagsSelectRaw(int _at_raw_pos, bool _is_selected);
     void ClearSelectedFlagsFromHiddenElements();
+    void RecomputeRawListingStats();
     void UpdateStatictics();
     void BuildSoftFilteringIndeces();
     void FinalizeSettingCalculatedSizes(int64_t _selected_size_delta);
@@ -449,6 +503,8 @@ private:
     std::vector<QuickSearchHighlight> m_Highlights;
     uint64_t m_CalculatedSizesGeneration = 0;
     uint64_t m_SelectionMutationCounter = 0;
+    int32_t m_CachedRawRegFilesAmount = 0;
+    int64_t m_CachedBytesInRawRegFiles = 0;
     struct SortMode m_CustomSortMode;
     HardFilter m_HardFiltering;
     TextualFilter m_SoftFiltering;

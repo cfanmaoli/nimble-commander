@@ -60,6 +60,10 @@ FileWindow::Attach(const std::shared_ptr<VFSFile> &_file, int _window_size, size
         return std::unexpected(ret.error());
     }
 
+    if( m_ScratchSize != window_size ) {
+        m_Scratch.reset();
+        m_ScratchSize = 0;
+    }
     m_WindowSize = window_size;
     m_Window = std::move(window);
     m_WindowPos = start_offset;
@@ -190,6 +194,10 @@ void FileWindow::CommitPreparedWindow(PreparedWindow &&_prepared) noexcept
 {
     if( _prepared.data == nullptr )
         return;
+    if( m_ScratchSize != _prepared.size ) {
+        m_Scratch.reset();
+        m_ScratchSize = 0;
+    }
     m_Window = std::move(_prepared.data);
     m_WindowSize = _prepared.size;
     m_WindowPos = _prepared.pos;
@@ -199,7 +207,7 @@ std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
 {
     // Validate the incoming disk read into temporary storage BEFORE mutating m_Window or m_WindowPos,
     // so concurrent file truncation or I/O errors leave the existing window completely intact.
-    if( _offset >= m_WindowPos && _offset <= m_WindowPos + m_WindowSize ) {
+    if( _offset >= m_WindowPos && _offset < m_WindowPos + m_WindowSize ) {
         const size_t shift = _offset - m_WindowPos;
         const size_t keep = m_WindowSize - shift;
         uint8_t *const delta = EnsureScratch(shift);
@@ -214,7 +222,7 @@ std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
         m_WindowPos = _offset;
         return {};
     }
-    else if( _offset < m_WindowPos && _offset + m_WindowSize >= m_WindowPos ) {
+    else if( _offset < m_WindowPos && _offset + m_WindowSize > m_WindowPos ) {
         const size_t shift = m_WindowPos - _offset;
         const size_t keep = m_WindowSize - shift;
         uint8_t *const delta = EnsureScratch(shift);
@@ -231,7 +239,10 @@ std::expected<void, Error> FileWindow::DoMoveWindowRandom(size_t _offset)
         if( const auto rc = ReadFileWindowRandomPart(_offset, fresh, m_WindowSize); !rc )
             return rc;
 
-        std::memcpy(m_Window.get(), fresh, m_WindowSize);
+        if( m_Scratch != nullptr && m_ScratchSize == m_WindowSize )
+            std::swap(m_Window, m_Scratch);
+        else
+            std::memcpy(m_Window.get(), fresh, m_WindowSize);
         m_WindowPos = _offset;
         return {};
     }
@@ -247,7 +258,10 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeek(size_t _offset)
     if( const auto read_rc = ReadFileWindowSeqPart(fresh, m_WindowSize); !read_rc )
         return read_rc;
 
-    std::memcpy(m_Window.get(), fresh, m_WindowSize);
+    if( m_Scratch != nullptr && m_ScratchSize == m_WindowSize )
+        std::swap(m_Window, m_Scratch);
+    else
+        std::memcpy(m_Window.get(), fresh, m_WindowSize);
     m_WindowPos = _offset;
     return {};
 }
@@ -255,7 +269,7 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeek(size_t _offset)
 std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
 {
     // check for possible variants
-    if( _offset >= m_WindowPos && _offset <= m_WindowPos + m_WindowSize ) {
+    if( _offset >= m_WindowPos && _offset < m_WindowPos + m_WindowSize ) {
         const size_t shift = _offset - m_WindowPos;
         const size_t keep = m_WindowSize - shift;
         uint8_t *const delta = EnsureScratch(shift);
@@ -288,7 +302,10 @@ std::expected<void, Error> FileWindow::DoMoveWindowSeqential(size_t _offset)
         if( const auto read_rc = ReadFileWindowSeqPart(fresh, m_WindowSize); !read_rc )
             return read_rc;
 
-        std::memcpy(m_Window.get(), fresh, m_WindowSize);
+        if( m_Scratch != nullptr && m_ScratchSize == m_WindowSize )
+            std::swap(m_Window, m_Scratch);
+        else
+            std::memcpy(m_Window.get(), fresh, m_WindowSize);
         m_WindowPos = _offset;
         return {};
     }

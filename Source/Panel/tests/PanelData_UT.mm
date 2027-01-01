@@ -6,6 +6,7 @@
 #include "PanelDataEntriesComparator.h"
 #include "PanelDataItemVolatileData.h"
 #include "PanelDataSelection.h"
+#include <Utility/FileMask.h>
 #include <memory>
 #include <set>
 #include "Tests.h"
@@ -1237,6 +1238,509 @@ TEST_CASE(PREFIX "InstallLoad preserves live selection when HardFiltering change
     REQUIRE(new_hidden_pos >= 0);
     CHECK(model.VolatileDataAtSortPosition(new_hidden_pos).is_selected());
     CHECK(model.Stats().selected_entries_amount == 1);
+}
+
+TEST_CASE(PREFIX "PreparePatch and InstallPreparedPatch match ApplyPatchedListing and reconcile live mutations")
+{
+    auto make_sized_listing = [](const std::vector<std::tuple<std::string, bool, uint64_t>> &_entries) {
+        vfs::ListingInput l;
+        l.directories.reset(variable_container<>::type::common);
+        l.directories[0] = "/";
+        l.hosts.reset(variable_container<>::type::common);
+        l.hosts[0] = VFSHost::DummyHost();
+        l.sizes.reset(variable_container<>::type::dense);
+        for( size_t i = 0; i != _entries.size(); ++i ) {
+            const auto &[name, is_dir, sz] = _entries[i];
+            l.filenames.emplace_back(name);
+            l.unix_modes.emplace_back(is_dir ? (S_IRUSR | S_IWUSR | S_IFDIR) : (S_IRUSR | S_IWUSR | S_IFREG));
+            l.unix_types.emplace_back(is_dir ? DT_DIR : DT_REG);
+            l.sizes.insert(static_cast<unsigned>(i), is_dir ? std::numeric_limits<uint64_t>::max() : sz);
+        }
+        return VFSListing::Build(std::move(l));
+    };
+
+    const VFSListingPtr l1 = make_sized_listing({{"..", true, 0},
+                                                 {"alpha.txt", false, 100},
+                                                 {"beta.txt", false, 200},
+                                                 {"gamma.txt", false, 300},
+                                                 {"dir_a", true, 0}});
+    const VFSListingPtr l2 = make_sized_listing({{"..", true, 0},
+                                                 {"alpha.txt", false, 100},
+                                                 {"gamma.txt", false, 300},
+                                                 {"dir_a", true, 0},
+                                                 {"delta.txt", false, 450},
+                                                 {".hidden.txt", false, 50}});
+    const std::vector<unsigned> removed = {2}; // drop beta.txt
+
+    SECTION("Matches ApplyPatchedListing with soft filtering and stats")
+    {
+        Model sync_model;
+        Model async_model;
+        const SortMode sort_mode{.sort = SortMode::SortByName, .sep_dirs = true};
+        const HardFilter hard{.show_hidden = false};
+        TextualFilter soft;
+        soft.text = @"ta";
+        soft.type = TextualFilter::Anywhere;
+
+        for( Model *m : {&sync_model, &async_model} ) {
+            m->SetSortMode(sort_mode);
+            m->SetHardFiltering(hard);
+            m->Load(l1, Model::PanelType::Directory);
+            m->SetSoftFiltering(soft);
+            // Select both beta.txt (will be removed) and gamma.txt (survives).
+            m->CustomFlagsSelectSorted(m->SortedIndexForName("beta.txt"), true);
+            m->CustomFlagsSelectSorted(m->SortedIndexForName("gamma.txt"), true);
+        }
+
+        sync_model.ApplyPatchedListing(l2, removed, 2);
+
+        auto snap = async_model.SnapshotForPatch();
+        auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
+        REQUIRE(async_model.InstallPreparedPatch(std::move(prepared)));
+        async_model.__InvariantCheck();
+
+        CHECK(async_model.Stats() == sync_model.Stats());
+        CHECK(async_model.Stats().raw_reg_files_amount == 4);     // alpha, gamma, delta, .hidden
+        CHECK(async_model.Stats().bytes_in_raw_reg_files == 900); // 100 + 300 + 450 + 50
+        CHECK(async_model.Stats().selected_entries_amount == 1);  // gamma survived, beta removed
+        CHECK(async_model.Stats().bytes_in_selected_entries == 300);
+        CHECK(async_model.SortedDirectoryEntries() == sync_model.SortedDirectoryEntries());
+        CHECK(async_model.EntriesBySoftFiltering() == sync_model.EntriesBySoftFiltering());
+        CHECK(async_model.SortedIndexForName(".hidden.txt") == -1);
+        CHECK(async_model.SortedIndexForName("delta.txt") >= 0);
+        for( int i = 0; i != async_model.SortedEntriesCount(); ++i )
+            CHECK(async_model.HighlightForSortPosition(i) == sync_model.HighlightForSortPosition(i));
+    }
+
+    SECTION("Rejects stale base listing without mutating model")
+    {
+        Model model;
+        model.Load(l1, Model::PanelType::Directory);
+        auto snap = model.SnapshotForPatch();
+        auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
+
+        const VFSListingPtr unrelated = make_sized_listing({{"other.txt", false, 10}});
+        model.Load(unrelated, Model::PanelType::Directory);
+
+        CHECK_FALSE(model.InstallPreparedPatch(std::move(prepared)));
+        CHECK(model.RawEntriesCount() == 1);
+        CHECK(model.SortedIndexForName("other.txt") == 0);
+    }
+
+    SECTION("Preserves live selection, calculated sizes, and sort mode mutated during PreparePatch")
+    {
+        Model model;
+        model.SetSortMode(SortMode{.sort = SortMode::SortBySize, .sep_dirs = false});
+        model.Load(l1, Model::PanelType::Directory);
+
+        auto snap = model.SnapshotForPatch();
+        // Mutate selection and directory size on main thread while PreparePatch runs off-thread.
+        model.CustomFlagsSelectSorted(model.SortedIndexForName("alpha.txt"), true);
+        model.CustomFlagsSelectSorted(model.SortedIndexForName("dir_a"), true);
+        REQUIRE(model.SetCalculatedSizeForDirectory("dir_a", "/", 500));
+
+        auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
+        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        model.__InvariantCheck();
+
+        CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("alpha.txt")).is_selected());
+        CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("dir_a")).is_selected());
+        CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("dir_a")).size == 500);
+        CHECK(model.Stats().selected_entries_amount == 2);
+        CHECK(model.Stats().selected_dirs_amount == 1);
+        CHECK(model.Stats().selected_reg_amount == 1);
+        CHECK(model.Stats().bytes_in_selected_entries == 600);
+        // Sorted by descending size: "..", dir_a(500), delta(450), gamma(300), alpha(100), .hidden(50)
+        CHECK(model.EntryAtSortPosition(0).Filename() == "..");
+        CHECK(model.EntryAtSortPosition(1).Filename() == "dir_a");
+        CHECK(model.EntryAtSortPosition(2).Filename() == "delta.txt");
+    }
+
+    SECTION("Preserves live sort mode and hard filter changed during PreparePatch")
+    {
+        Model model;
+        model.SetSortMode(SortMode{.sort = SortMode::SortByName, .sep_dirs = false});
+        model.Load(l1, Model::PanelType::Directory);
+        auto snap = model.SnapshotForPatch();
+
+        model.SetSortMode(SortMode{.sort = SortMode::SortByNameRev, .sep_dirs = false});
+        model.SetHardFiltering(HardFilter{.show_hidden = false});
+
+        auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
+        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        model.__InvariantCheck();
+
+        CHECK(model.SortMode().sort == SortMode::SortByNameRev);
+        CHECK(model.SortedIndexForName(".hidden.txt") == -1);
+        CHECK(model.EntryAtSortPosition(0).Filename() == "..");
+        CHECK(model.EntryAtSortPosition(1).Filename() == "gamma.txt");
+    }
+
+    SECTION("Preserves live icon slots and drag highlights mutated during PreparePatch")
+    {
+        Model model;
+        model.Load(l1, Model::PanelType::Directory);
+        auto snap = model.SnapshotForPatch();
+
+        // Simulate main-thread icon registration and drag highlight while PreparePatch runs off-thread.
+        const int alpha_pos = model.SortedIndexForName("alpha.txt");
+        const int dir_pos = model.SortedIndexForName("dir_a");
+        REQUIRE(alpha_pos >= 0);
+        REQUIRE(dir_pos >= 0);
+        model.VolatileDataAtSortPosition(alpha_pos).icon = 42;
+        model.VolatileDataAtSortPosition(dir_pos).icon = 99;
+        model.VolatileDataAtSortPosition(dir_pos).toggle_highlight(true);
+
+        auto prepared = Model::PreparePatch(l2, removed, 2, std::move(snap));
+        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        model.__InvariantCheck();
+
+        CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("alpha.txt")).icon == 42);
+        CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("dir_a")).icon == 99);
+        CHECK(model.VolatileDataAtSortPosition(model.SortedIndexForName("dir_a")).is_highlighted());
+    }
+}
+
+TEST_CASE(PREFIX "SetSortMode preserves cached stats and filtering without re-filtering")
+{
+    vfs::ListingInput l;
+    l.directories.reset(variable_container<>::type::common);
+    l.directories[0] = "/";
+    l.hosts.reset(variable_container<>::type::common);
+    l.hosts[0] = VFSHost::DummyHost();
+    l.sizes.reset(variable_container<>::type::dense);
+
+    const std::vector<std::tuple<std::string, bool, uint64_t>> items = {
+        {"..", true, 0},
+        {"dir_z", true, 0},
+        {"file_b.txt", false, 300},
+        {"file_a.log", false, 100},
+        {".hidden.txt", false, 500},
+    };
+    for( size_t i = 0; i != items.size(); ++i ) {
+        const auto &[name, is_dir, sz] = items[i];
+        l.filenames.emplace_back(name);
+        l.unix_modes.emplace_back(is_dir ? (S_IRUSR | S_IWUSR | S_IFDIR) : (S_IRUSR | S_IWUSR | S_IFREG));
+        l.unix_types.emplace_back(is_dir ? DT_DIR : DT_REG);
+        l.sizes.insert(static_cast<unsigned>(i), is_dir ? std::numeric_limits<uint64_t>::max() : sz);
+    }
+
+    Model model;
+    model.SetHardFiltering(HardFilter{.show_hidden = false});
+    model.Load(VFSListing::Build(std::move(l)), Model::PanelType::Directory);
+    model.CustomFlagsSelectSorted(model.SortedIndexForName("file_b.txt"), true);
+
+    TextualFilter soft;
+    soft.text = @"file_a";
+    soft.type = TextualFilter::Anywhere;
+    soft.ignore_dot_dot = false;
+    model.SetSoftFiltering(soft);
+
+    const Statistics expected_stats = model.Stats();
+    CHECK(expected_stats.raw_reg_files_amount == 3);
+    CHECK(expected_stats.bytes_in_raw_reg_files == 900);
+    CHECK(expected_stats.selected_entries_amount == 1);
+    CHECK(expected_stats.bytes_in_selected_entries == 300);
+
+    model.SetSortMode(SortMode{.sort = SortMode::SortBySize, .sep_dirs = false});
+    CHECK(model.Stats() == expected_stats);
+    CHECK(model.SortedIndexForName(".hidden.txt") == -1);
+    REQUIRE(model.SoftFilteredCount() == 1);
+    CHECK(model.EntryAtSortPosition(model.SortIndexForSoftFiltered(0)).Filename() == "file_a.log");
+
+    // Soft-only ClearTextFiltering clears soft indices & highlights while keeping sorted order and stats.
+    CHECK(model.ClearTextFiltering());
+    CHECK(model.EntriesBySoftFiltering().empty());
+    CHECK(model.HighlightForSortPosition(model.SortedIndexForName("file_a.log")).empty());
+    CHECK(model.Stats() == expected_stats);
+    CHECK(model.SortedIndexForName(".hidden.txt") == -1);
+    CHECK_FALSE(model.ClearTextFiltering());
+}
+
+TEST_CASE(PREFIX "CustomFlagsSelectSorted updates statistics incrementally and accurately")
+{
+    vfs::ListingInput l;
+    l.directories.reset(variable_container<>::type::common);
+    l.directories[0] = "/";
+    l.hosts.reset(variable_container<>::type::common);
+    l.hosts[0] = VFSHost::DummyHost();
+    l.sizes.reset(variable_container<>::type::dense);
+
+    const std::vector<std::tuple<std::string, bool, uint64_t>> items = {
+        {"..", true, 0},
+        {"dir1", true, 0},
+        {"dir2", true, 0},
+        {"f1.txt", false, 100},
+        {"f2.txt", false, 250},
+        {"f3.txt", false, 400},
+    };
+    for( size_t i = 0; i != items.size(); ++i ) {
+        const auto &[name, is_dir, sz] = items[i];
+        l.filenames.emplace_back(name);
+        l.unix_modes.emplace_back(is_dir ? (S_IRUSR | S_IWUSR | S_IFDIR) : (S_IRUSR | S_IWUSR | S_IFREG));
+        l.unix_types.emplace_back(is_dir ? DT_DIR : DT_REG);
+        l.sizes.insert(static_cast<unsigned>(i), is_dir ? std::numeric_limits<uint64_t>::max() : sz);
+    }
+
+    Model model;
+    model.SetSortMode(SortMode{.sort = SortMode::SortByName, .sep_dirs = true});
+    model.Load(VFSListing::Build(std::move(l)), Model::PanelType::Directory);
+    REQUIRE(model.SetCalculatedSizeForDirectory("dir1", "/", 1000));
+
+    // Order: [0]="..", [1]="dir1"(1000), [2]="dir2"(uncalc), [3]="f1"(100), [4]="f2"(250), [5]="f3"(400)
+    const std::vector<bool> mask1 = {true, true, true, true, false, true}; // ".." must remain unselected
+    CHECK(model.CustomFlagsSelectSorted(mask1));
+    CHECK(model.Stats().selected_entries_amount == 4);
+    CHECK(model.Stats().selected_dirs_amount == 2);
+    CHECK(model.Stats().selected_reg_amount == 2);
+    CHECK(model.Stats().bytes_in_selected_entries == 1500);
+
+    // Repeating same mask reports no change.
+    CHECK_FALSE(model.CustomFlagsSelectSorted(mask1));
+
+    // Partial-length mask only updates the prefix; tail ("f3") remains selected.
+    const std::vector<bool> partial = {false, false, true, false, true};
+    CHECK(model.CustomFlagsSelectSorted(partial));
+    CHECK(model.Stats().selected_entries_amount == 3); // dir2, f2, f3
+    CHECK(model.Stats().selected_dirs_amount == 1);
+    CHECK(model.Stats().selected_reg_amount == 2);
+    CHECK(model.Stats().bytes_in_selected_entries == 650);
+}
+
+TEST_CASE(PREFIX "Parallel SelectionByMask, hard/soft filtering, and PreparePatch on 12,000 entries")
+{
+    constexpr unsigned kCount = 12'000;
+    vfs::ListingInput l;
+    l.directories.reset(variable_container<>::type::common);
+    l.directories[0] = "/";
+    l.hosts.reset(variable_container<>::type::common);
+    l.hosts[0] = VFSHost::DummyHost();
+    l.sizes.reset(variable_container<>::type::dense);
+    l.filenames.reserve(kCount);
+    l.unix_modes.reserve(kCount);
+    l.unix_types.reserve(kCount);
+
+    for( unsigned i = 0; i != kCount; ++i ) {
+        const bool is_dir = (i % 10 == 0);
+        l.filenames.push_back(is_dir ? ("dir_" + std::to_string(i))
+                                     : ("file_" + std::to_string(i) + ((i % 3 == 0) ? ".log" : ".txt")));
+        l.unix_modes.push_back(is_dir ? (S_IRUSR | S_IWUSR | S_IFDIR) : (S_IRUSR | S_IWUSR | S_IFREG));
+        l.unix_types.push_back(is_dir ? DT_DIR : DT_REG);
+        l.sizes.insert(i, is_dir ? std::numeric_limits<uint64_t>::max() : static_cast<uint64_t>(i));
+    }
+
+    Model model;
+    model.SetSortMode(SortMode{.sort = SortMode::SortByName, .sep_dirs = true});
+    model.Load(VFSListing::Build(std::move(l)), Model::PanelType::Directory);
+
+    const utility::FileMask log_mask("*.log", utility::FileMask::Type::Mask);
+    const SelectionBuilder selector{model, true};
+    const std::vector<bool> sel = selector.SelectionByMask(log_mask, true);
+    REQUIRE(sel.size() == kCount);
+    CHECK(model.CustomFlagsSelectSorted(sel));
+
+    unsigned expected_logs = 0;
+    for( unsigned i = 0; i != kCount; ++i ) {
+        if( (i % 10 != 0) && (i % 3 == 0) )
+            ++expected_logs;
+    }
+    CHECK(model.Stats().selected_entries_amount == static_cast<int32_t>(expected_logs));
+    CHECK(model.Stats().selected_dirs_amount == 0);
+    CHECK(model.Stats().selected_reg_amount == static_cast<int32_t>(expected_logs));
+
+    // Exercise chunked parallel soft filtering & fast soft clear on 12,000 entries.
+    TextualFilter soft;
+    soft.text = @".log";
+    soft.type = TextualFilter::Ending;
+    model.SetSoftFiltering(soft);
+    CHECK(model.SoftFilteredCount() == static_cast<int>(expected_logs));
+    CHECK(model.ClearTextFiltering());
+    CHECK(model.EntriesBySoftFiltering().empty());
+    CHECK(model.SoftFilteredCount() == static_cast<int>(kCount));
+}
+
+TEST_CASE(PREFIX "Hard-text-filter highlights survive ApplyPatchedListing, PreparePatch, ApplyAppendedListing, and "
+                 "PrepareAppend")
+{
+    HardFilter hard;
+    hard.show_hidden = true;
+    hard.text.text = @"foo";
+    hard.text.type = TextualFilter::Anywhere;
+    hard.text.hightlight_results = true;
+    hard.text.clear_on_new_listing = false;
+
+    const SortMode sort_mode{.sort = SortMode::SortByName, .sep_dirs = true};
+
+    const VFSListingPtr l1 = ProduceDummyListing({"..", "alpha_foo.txt", "drop_foo.txt", "nope.txt", "mid_foo.log"});
+    // Patch with removal (drop "drop_foo.txt" at raw index 2) and appends ("new_foo.md", "other.bin", "foo_end.txt").
+    const VFSListingPtr l2_patched = ProduceDummyListing(
+        {"..", "alpha_foo.txt", "nope.txt", "mid_foo.log", "new_foo.md", "other.bin", "foo_end.txt"});
+    const std::vector<unsigned> removed = {2};
+
+    Model expected_patched;
+    expected_patched.SetSortMode(sort_mode);
+    expected_patched.SetHardFiltering(hard);
+    expected_patched.Load(l2_patched, Model::PanelType::Directory);
+    REQUIRE(expected_patched.SortedEntriesCount() == 5); // "..", alpha_foo, foo_end, mid_foo, new_foo
+
+    auto check_highlights_match = [](const Model &_actual, const Model &_expected) {
+        REQUIRE(_actual.SortedEntriesCount() == _expected.SortedEntriesCount());
+        REQUIRE(_actual.SortedDirectoryEntries() == _expected.SortedDirectoryEntries());
+        for( int i = 0; i != _expected.SortedEntriesCount(); ++i ) {
+            const auto actual_hl = _actual.HighlightForSortPosition(i);
+            const auto expected_hl = _expected.HighlightForSortPosition(i);
+            CHECK(actual_hl == expected_hl);
+            if( !_expected.EntryAtSortPosition(i).IsDotDot() )
+                CHECK_FALSE(actual_hl.empty());
+        }
+    };
+
+    SECTION("ApplyPatchedListing with removals and appends")
+    {
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.SetHardFiltering(hard);
+        model.Load(l1, Model::PanelType::Directory);
+
+        model.ApplyPatchedListing(l2_patched, removed, 3);
+        model.__InvariantCheck();
+        check_highlights_match(model, expected_patched);
+    }
+
+    SECTION("PreparePatch and InstallPreparedPatch with removals and appends")
+    {
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.SetHardFiltering(hard);
+        model.Load(l1, Model::PanelType::Directory);
+
+        auto snap = model.SnapshotForPatch();
+        auto prepared = Model::PreparePatch(l2_patched, removed, 3, std::move(snap));
+        REQUIRE(model.InstallPreparedPatch(std::move(prepared)));
+        model.__InvariantCheck();
+        check_highlights_match(model, expected_patched);
+    }
+
+    const VFSListingPtr chunk1 = ProduceDummyListing({"..", "nope_a.txt", "alpha_foo.txt"});
+    const VFSListingPtr chunk2 = ProduceDummyListing({"beta_foo.txt", "nope_b.txt"});
+    const VFSListingPtr chunk3 = ProduceDummyListing({"foo_gamma.txt"});
+    const VFSListingPtr l_app12 = VFSListing::ProducePatchedListing(*chunk1, {}, {chunk2});
+    REQUIRE(l_app12 != nullptr);
+    const VFSListingPtr l_app123 = VFSListing::ProducePatchedListing(*l_app12, {}, {chunk3});
+    REQUIRE(l_app123 != nullptr);
+
+    Model expected_appended;
+    expected_appended.SetSortMode(sort_mode);
+    expected_appended.SetHardFiltering(hard);
+    expected_appended.Load(l_app123, Model::PanelType::Directory);
+    REQUIRE(expected_appended.SortedEntriesCount() == 4); // "..", alpha_foo, beta_foo, foo_gamma
+
+    SECTION("ApplyAppendedListing preserves surviving and appended hard-text highlights")
+    {
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.SetHardFiltering(hard);
+        model.Load(chunk1, Model::PanelType::Directory);
+
+        model.ApplyAppendedListing(l_app12, chunk2->Count());
+        model.ApplyAppendedListing(l_app123, chunk3->Count());
+        model.__InvariantCheck();
+        check_highlights_match(model, expected_appended);
+    }
+
+    SECTION("PrepareAppend and TryInstallPreparedAppend across multiple chunks")
+    {
+        auto prepared_load =
+            Model::PrepareLoad(chunk1, Model::PanelType::Directory, sort_mode, hard, TextualFilter::NoFilter());
+        auto append_state = Model::MakeAppendState(prepared_load, sort_mode);
+
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.InstallLoad(std::move(prepared_load));
+
+        auto prep2 = Model::PrepareAppend(l_app12, chunk2->Count(), append_state);
+        REQUIRE(model.TryInstallPreparedAppend(std::move(prep2)));
+
+        auto prep3 = Model::PrepareAppend(l_app123, chunk3->Count(), append_state);
+        REQUIRE(model.TryInstallPreparedAppend(std::move(prep3)));
+
+        model.__InvariantCheck();
+        check_highlights_match(model, expected_appended);
+    }
+
+    SECTION("PrepareAppend starting from a first chunk with zero hard-text matches")
+    {
+        const VFSListingPtr empty_match_c1 = ProduceDummyListing({"..", "nope_1.txt", "nope_2.txt"});
+        const VFSListingPtr match_c2 = ProduceDummyListing({"found_foo.txt", "nope_3.txt"});
+        const VFSListingPtr combined = VFSListing::ProducePatchedListing(*empty_match_c1, {}, {match_c2});
+        REQUIRE(combined != nullptr);
+
+        auto prepared_load =
+            Model::PrepareLoad(empty_match_c1, Model::PanelType::Directory, sort_mode, hard, TextualFilter::NoFilter());
+        auto append_state = Model::MakeAppendState(prepared_load, sort_mode);
+
+        Model model;
+        model.SetSortMode(sort_mode);
+        model.InstallLoad(std::move(prepared_load));
+        REQUIRE(model.SortedEntriesCount() == 1); // only ".."
+
+        auto prep2 = Model::PrepareAppend(combined, match_c2->Count(), append_state);
+        REQUIRE(model.TryInstallPreparedAppend(std::move(prep2)));
+
+        Model expected;
+        expected.SetSortMode(sort_mode);
+        expected.SetHardFiltering(hard);
+        expected.Load(combined, Model::PanelType::Directory);
+        check_highlights_match(model, expected);
+    }
+}
+
+TEST_CASE(PREFIX "InstallLoad clears clear_on_new_listing QuickSearch filter when preserve_current_view_state is set")
+{
+    const VFSListingPtr dir_a = ProduceDummyListing({"..", "sub_1.txt", "other_a.txt"});
+    const VFSListingPtr dir_b = ProduceDummyListing({"..", "alpha.txt", "beta.txt", "sub_2.txt"});
+
+    Model model;
+    model.Load(dir_a, Model::PanelType::Directory);
+
+    HardFilter hard;
+    hard.text.text = @"sub";
+    hard.text.clear_on_new_listing = true;
+    hard.text.hightlight_results = true;
+    model.SetHardFiltering(hard);
+    REQUIRE(model.SortedEntriesCount() == 2); // "..", "sub_1.txt"
+
+    auto prepared = Model::PrepareLoad(
+        dir_b, Model::PanelType::Directory, model.SortMode(), model.HardFiltering(), model.SoftFiltering());
+    prepared.preserve_current_view_state = true;
+    model.InstallLoad(std::move(prepared));
+    model.__InvariantCheck();
+
+    CHECK(model.HardFiltering().text.text == nil);
+    CHECK(model.SortedEntriesCount() == 4);
+    CHECK(model.SortedIndexForName("alpha.txt") >= 0);
+    CHECK(model.SortedIndexForName("beta.txt") >= 0);
+}
+
+TEST_CASE(PREFIX "SetSoftFiltering clears stale highlights when hightlight_results flips false")
+{
+    const VFSListingPtr listing = ProduceDummyListing({"..", "alpha.txt", "beta.txt"});
+    Model model;
+    model.Load(listing, Model::PanelType::Directory);
+
+    TextualFilter soft;
+    soft.text = @"alp";
+    soft.hightlight_results = true;
+    model.SetSoftFiltering(soft);
+    const int alpha_pos = model.SortedIndexForName("alpha.txt");
+    REQUIRE(alpha_pos >= 0);
+    CHECK_FALSE(model.HighlightForSortPosition(alpha_pos).empty());
+
+    soft.text = @"bet";
+    soft.hightlight_results = false;
+    model.SetSoftFiltering(soft);
+    CHECK(model.HighlightForSortPosition(alpha_pos).empty());
+    CHECK(model.HighlightForSortPosition(model.SortedIndexForName("beta.txt")).empty());
 }
 
 } // namespace

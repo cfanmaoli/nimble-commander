@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Base/Observable.h>
+#include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <filesystem>
@@ -26,9 +27,9 @@ struct CollectedItem {
     std::string path;      // Normalized absolute path (no trailing '/' except "/")
     std::string filename;  // Basename for display and filtering
     std::string directory; // Parent directory (always with trailing '/')
-    bool is_dir = false;
     uint64_t size = 0;
     int64_t added_at = 0;
+    bool is_dir = false;
     CollectedItemStatus status = CollectedItemStatus::Unknown;
 
     bool operator==(const CollectedItem &) const noexcept = default;
@@ -82,11 +83,35 @@ struct PathProbeResult {
  */
 class FileCollectorStorage : public nc::base::ObservableBase
 {
+    struct PersistState;
+
 public:
     enum Notifications : uint8_t {
         CollectionsChanged = 1 << 0,
         ActiveCollectionChanged = 1 << 1,
         ItemsStatusChanged = 1 << 2,
+    };
+
+    class PersistenceStatusTicket
+    {
+    public:
+        PersistenceStatusTicket() noexcept = default;
+        PersistenceStatusTicket(const PersistenceStatusTicket &) = delete;
+        PersistenceStatusTicket(PersistenceStatusTicket &&_rhs) noexcept;
+        ~PersistenceStatusTicket();
+
+        PersistenceStatusTicket &operator=(const PersistenceStatusTicket &) = delete;
+        PersistenceStatusTicket &operator=(PersistenceStatusTicket &&_rhs) noexcept;
+
+        explicit operator bool() const noexcept;
+
+    private:
+        friend class FileCollectorStorage;
+        PersistenceStatusTicket(std::weak_ptr<PersistState> _state, uint64_t _id) noexcept;
+        void Reset() noexcept;
+
+        std::weak_ptr<PersistState> m_State;
+        uint64_t m_Id = 0;
     };
 
     explicit FileCollectorStorage(std::filesystem::path _storage_path = {},
@@ -134,10 +159,17 @@ public:
     // Returns true if any item's status/is_dir/size changed.
     bool ApplyStatusUpdates(std::string_view _collection_id, std::span<const PathProbeResult> _updates);
 
+    // Persistence health queries.
+    [[nodiscard]] bool PersistenceIsBlocked() const noexcept;
+    [[nodiscard]] bool HasPersistenceFailure() const noexcept;
+
     // Ensures all pending persistence writes have hit disk atomically.
-    void FlushPersistence();
+    // Returns true if state is safely persisted (or clean/unchanged), false if saving failed
+    // or temporary edits were made while persistence is blocked.
+    bool FlushPersistence();
 
     ObservationTicket ObserveChanges(uint64_t _mask, std::function<void()> _callback);
+    PersistenceStatusTicket ObservePersistenceStatus(std::function<void(bool)> _callback);
 
 private:
     using TabSnapshot = std::shared_ptr<const CollectionTab>;
@@ -156,18 +188,8 @@ private:
     [[nodiscard]] size_t FindCollectionIndexLocked(std::string_view _id) const noexcept;
     void PushUndoLocked();
     void TrimUndoLocked();
-    void SchedulePersistLocked();
-    void LoadFromDisk();
-
-    struct PersistState {
-        std::filesystem::path storage_path;
-        std::mutex lock;
-        std::condition_variable cv;
-        bool dirty = false;
-        bool in_flight = false;
-        CollectionsVec pending_collections;
-        std::string pending_active_id;
-    };
+    [[nodiscard]] bool SchedulePersistLocked();
+    [[nodiscard]] bool LoadFromDisk();
 
     const std::filesystem::path m_StoragePath;
     const std::string m_DefaultTitle;
@@ -179,6 +201,8 @@ private:
     std::vector<Snapshot> m_UndoStack;
     std::vector<Snapshot> m_RedoStack;
 
+    std::atomic_bool m_LoadFailed{false};
+    std::atomic_bool m_MutatedWhileBlocked{false};
     std::shared_ptr<PersistState> m_PersistState;
 };
 

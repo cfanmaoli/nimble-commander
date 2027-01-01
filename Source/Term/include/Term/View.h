@@ -48,6 +48,7 @@ class Settings;
 - (void)AttachToInputTranslator:(nc::term::InputTranslator *)_input_translator;
 
 - (void)adjustSizes:(bool)_mandatory;
+- (void)scheduleOutputRefresh;
 - (void)scrollToBottom;
 - (bool)handleTerminalScrollWheel:(NSEvent *)_event;
 

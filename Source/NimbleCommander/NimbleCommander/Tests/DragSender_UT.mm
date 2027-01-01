@@ -699,4 +699,69 @@ TEST_CASE("PanelDraggingFilePromiseProvider derives concrete UTType from extensi
     CHECK([unk.fileType isEqualToString:UTTypeData.identifier]);
 }
 
+TEST_CASE("DragReceiver ignores non-file URLs without crashing")
+{
+    const auto &env = NativeEnv();
+    const TempTestDir tmp;
+    const auto src_dir = tmp.directory / "src";
+    const auto dst_dir = tmp.directory / "dst";
+    std::filesystem::create_directories(src_dir);
+    std::filesystem::create_directories(dst_dir);
+    const auto src_file = src_dir / "file.txt";
+    {
+        std::ofstream ofs(src_file);
+        ofs << "data";
+    }
+    NSURL *const file_url = [NSURL fileURLWithFileSystemRepresentation:src_file.c_str()
+                                                           isDirectory:false
+                                                         relativeToURL:nil];
+    NSURL *const dst_dir_url = [NSURL fileURLWithFileSystemRepresentation:dst_dir.c_str()
+                                                              isDirectory:true
+                                                            relativeToURL:nil];
+    NSURL *const web_url = [NSURL URLWithString:@"https://example.com/file.txt"];
+    REQUIRE(file_url != nil);
+    REQUIRE(dst_dir_url != nil);
+    REQUIRE(web_url != nil);
+    REQUIRE_FALSE(web_url.isFileURL);
+
+    auto *const dst_panel = [[DragReceiverTestPanelStub alloc] initWithDirectory:(dst_dir.string() + "/")
+                                                                            host:env.host
+                                                                         uniform:true
+                                                                         entries:{}];
+
+    auto make_drag = [&](NSArray<NSURL *> *_urls, NSDragOperation _mask) {
+        auto *const drag = [DragReceiverTestDraggingInfo new];
+        drag.draggingSource = nil;
+        drag.draggingSourceOperationMask = _mask;
+        drag.draggingPasteboard =
+            AsPasteboard([[DragReceiverTestPasteboard alloc] initWithTypes:@[FilesDraggingSource.fileURLsDragUTI]
+                                                                      urls:_urls]);
+        return drag;
+    };
+
+    SECTION("Non-file URLs alone are rejected cleanly without throwing")
+    {
+        auto *const drag = make_drag(@[web_url], NSDragOperationEvery);
+        DragReceiver rx(AsPanel(dst_panel), AsDragInfo(drag), -1, *env.fs_man, *env.host, true, true);
+        CHECK(rx.Validate() == NSDragOperationNone);
+        CHECK(drag.numberOfValidItemsForDrop == 0);
+        CHECK_FALSE(rx.Receive());
+    }
+
+    SECTION("Leading non-file URL in mixed pasteboard is skipped while file URL is accepted")
+    {
+        auto *const drag = make_drag(@[web_url, file_url], NSDragOperationCopy);
+        DragReceiver rx(AsPanel(dst_panel), AsDragInfo(drag), -1, *env.fs_man, *env.host, true, true);
+        CHECK(rx.Validate() == NSDragOperationCopy);
+        CHECK(drag.numberOfValidItemsForDrop == 1);
+    }
+
+    SECTION("Self-drop onto destination folder is still rejected when preceded by a non-file URL")
+    {
+        auto *const drag = make_drag(@[web_url, dst_dir_url], NSDragOperationEvery);
+        DragReceiver rx(AsPanel(dst_panel), AsDragInfo(drag), -1, *env.fs_man, *env.host, true, true);
+        CHECK(rx.Validate() == NSDragOperationNone);
+    }
+}
+
 //@end

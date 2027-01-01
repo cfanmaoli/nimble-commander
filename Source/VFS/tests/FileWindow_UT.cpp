@@ -313,6 +313,56 @@ TEST_CASE(PREFIX "MoveWindow preserves existing buffer and position when ReadAt 
           content.substr(64, 32));
 }
 
+TEST_CASE(PREFIX "Non-overlapping random moves swap window/scratch buffers and preserve re-attach invariants")
+{
+    std::string content(4096, '\0');
+    for( size_t i = 0; i < content.size(); ++i )
+        content[i] = static_cast<char>((i * 37 + 13) & 0xFF);
+
+    const auto file = std::make_shared<TestGenericMemReadOnlyFile>(
+        "/swap.bin", nullptr, content.data(), content.size(), VFSFile::ReadParadigm::Random);
+    REQUIRE(file->Open(0));
+
+    FileWindow fw;
+    REQUIRE(fw.Attach(file, 256, 0));
+    const void *const ptr0 = fw.Window();
+    CHECK(std::memcmp(fw.Window(), content.data(), 256) == 0);
+
+    // Exact adjacent non-overlapping forward move (offset == WindowPos + WindowSize) swaps buffers.
+    REQUIRE(fw.MoveWindow(256));
+    const void *const ptr1 = fw.Window();
+    CHECK(ptr1 != ptr0);
+    CHECK(std::memcmp(fw.Window(), content.data() + 256, 256) == 0);
+
+    // Second non-overlapping move reuses the original buffer via pointer swap (zero reallocation).
+    REQUIRE(fw.MoveWindow(1024));
+    CHECK(fw.Window() == ptr0);
+    CHECK(std::memcmp(fw.Window(), content.data() + 1024, 256) == 0);
+
+    // Exact adjacent non-overlapping backward move (offset + WindowSize == WindowPos) swaps back.
+    REQUIRE(fw.MoveWindow(768));
+    CHECK(fw.Window() == ptr1);
+    CHECK(std::memcmp(fw.Window(), content.data() + 768, 256) == 0);
+
+    // Re-attaching with a smaller window size resets scratch cleanly without corrupting invariants.
+    REQUIRE(fw.Attach(file, 64, 0));
+    CHECK(fw.WindowSize() == 64);
+    REQUIRE(fw.MoveWindow(512));
+    CHECK(std::memcmp(fw.Window(), content.data() + 512, 64) == 0);
+    REQUIRE(fw.MoveWindow(128));
+    CHECK(std::memcmp(fw.Window(), content.data() + 128, 64) == 0);
+
+    // CommitPreparedWindow with a different size followed by non-overlapping moves stays valid.
+    auto prepared = FileWindow::PrepareWindowBuffer(file, 128, 2048);
+    REQUIRE(prepared);
+    fw.CommitPreparedWindow(std::move(*prepared));
+    CHECK(fw.WindowSize() == 128);
+    CHECK(fw.WindowPos() == 2048);
+    CHECK(std::memcmp(fw.Window(), content.data() + 2048, 128) == 0);
+    REQUIRE(fw.MoveWindow(3072));
+    CHECK(std::memcmp(fw.Window(), content.data() + 3072, 128) == 0);
+}
+
 } // namespace FileWindowTest
 
 #undef PREFIX

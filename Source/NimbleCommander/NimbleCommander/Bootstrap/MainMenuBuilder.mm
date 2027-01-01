@@ -130,6 +130,7 @@ MainMenuRefs BuildMainMenu(NSApplication *_app, id _app_delegate)
         AddItem(menu_3, @"Open With", @selector(onOpenFileWith:), nil, 11160, @"", 0, false, true);
         AddItem(menu_3, @"Always Open With", @selector(onAlwaysOpenFileWith:), nil, 11170, @"", 0, true, true);
         AddItem(menu_3, @"Execute in Terminal", @selector(onExecuteInTerminal:), nil, 11025, @"", 0, false, true);
+        AddItem(menu_3, @"Open in Terminal", @selector(onOpenInTerminal:), nil, 11026, @"", 0, false, true);
         AddItem(menu_3,
                 @"Reveal In Opposite Panel",
                 @selector(OnFileOpenInOppositePanel:),

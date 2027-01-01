@@ -3,6 +3,7 @@
 #include "TestEnv.h"
 #include <VFS/VFS.h>
 #include <VFS/ArcLA.h>
+#include <VFS/FileWindow.h>
 #include "../source/ArcLA/Internal.h" // FIXME!
 #include "../source/ArcHelper/Helper.h"
 #include "../source/ArcHelper/Host.h"
@@ -11,6 +12,12 @@
 #include <VFS/VFSGenericMemReadOnlyFile.h>
 #include <Base/WriteAtomically.h>
 #include <Base/algo.h>
+#include <atomic>
+#include <fstream>
+#include <libarchive/archive.h>
+#include <libarchive/archive_entry.h>
+#include <thread>
+#include <zlib.h>
 
 #define PREFIX "VFSArchive "
 
@@ -2694,6 +2701,704 @@ TEST_CASE(PREFIX "ArchiveHost invalidates pre-commit cached states across write 
     CHECK(host->IsWritable());
     CheckFileIs(*host, "/added.txt", "post-commit");
     CheckFileIs(*host, "/中文测试", "123\x0A");
+}
+
+namespace {
+
+std::vector<uint8_t> BuildRawZip(const std::vector<std::tuple<std::string, std::string, uint16_t>> &_entries)
+{
+    std::vector<uint8_t> out;
+    auto push_u16 = [&](uint16_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    };
+    auto push_u32 = [&](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+    };
+
+    struct CDInfo {
+        std::string name;
+        uint16_t method;
+        uint32_t crc;
+        uint32_t comp_sz;
+        uint32_t uncomp_sz;
+        uint32_t lfh_off;
+    };
+    std::vector<CDInfo> cds;
+
+    for( const auto &[name, content, method] : _entries ) {
+        const uint32_t crc =
+            content.empty()
+                ? 0u
+                : static_cast<uint32_t>(
+                      ::crc32(0u, reinterpret_cast<const Bytef *>(content.data()), static_cast<uInt>(content.size())));
+        std::vector<uint8_t> payload;
+        if( method == 0 ) {
+            payload.assign(content.begin(), content.end());
+        }
+        else {
+            REQUIRE(method == 8);
+            z_stream zs{};
+            REQUIRE(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+            auto end_z = at_scope_end([&] { deflateEnd(&zs); });
+            payload.resize(deflateBound(&zs, static_cast<uLong>(content.size())) + 16);
+            zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(content.data()));
+            zs.avail_in = static_cast<uInt>(content.size());
+            zs.next_out = payload.data();
+            zs.avail_out = static_cast<uInt>(payload.size());
+            REQUIRE(deflate(&zs, Z_FINISH) == Z_STREAM_END);
+            payload.resize(zs.total_out);
+        }
+
+        const uint32_t lfh_off = static_cast<uint32_t>(out.size());
+        push_u32(0x04034b50u);
+        push_u16(20);
+        push_u16(0x0800u); // UTF-8
+        push_u16(method);
+        push_u16(0);
+        push_u16(0x0021u);
+        push_u32(crc);
+        push_u32(static_cast<uint32_t>(payload.size()));
+        push_u32(static_cast<uint32_t>(content.size()));
+        push_u16(static_cast<uint16_t>(name.size()));
+        push_u16(0);
+        out.insert(out.end(), name.begin(), name.end());
+        out.insert(out.end(), payload.begin(), payload.end());
+
+        cds.push_back(CDInfo{
+            .name = name,
+            .method = method,
+            .crc = crc,
+            .comp_sz = static_cast<uint32_t>(payload.size()),
+            .uncomp_sz = static_cast<uint32_t>(content.size()),
+            .lfh_off = lfh_off,
+        });
+    }
+
+    const uint32_t cd_off = static_cast<uint32_t>(out.size());
+    for( const auto &cd : cds ) {
+        push_u32(0x02014b50u);
+        push_u16(0x0314u);
+        push_u16(20);
+        push_u16(0x0800u);
+        push_u16(cd.method);
+        push_u16(0);
+        push_u16(0x0021u);
+        push_u32(cd.crc);
+        push_u32(cd.comp_sz);
+        push_u32(cd.uncomp_sz);
+        push_u16(static_cast<uint16_t>(cd.name.size()));
+        push_u16(0);
+        push_u16(0);
+        push_u16(0);
+        push_u16(0);
+        push_u32(static_cast<uint32_t>(S_IFREG | 0644) << 16u);
+        push_u32(cd.lfh_off);
+        out.insert(out.end(), cd.name.begin(), cd.name.end());
+    }
+    const uint32_t cd_sz = static_cast<uint32_t>(out.size()) - cd_off;
+    push_u32(0x06054b50u);
+    push_u16(0);
+    push_u16(0);
+    push_u16(static_cast<uint16_t>(cds.size()));
+    push_u16(static_cast<uint16_t>(cds.size()));
+    push_u32(cd_sz);
+    push_u32(cd_off);
+    push_u16(0);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX
+          "O(1) direct ZIP STORE and DEFLATE reads support concurrent access, ReadAt, and strict CRC32/bounds checks")
+{
+    const TestDir dir;
+    std::string big_store(200'000, '\0');
+    std::string big_deflate(200'000, '\0');
+    for( size_t i = 0; i < big_store.size(); ++i ) {
+        big_store[i] = static_cast<char>((i * 31 + 7) & 0xFF);
+        big_deflate[i] = static_cast<char>('a' + (i % 26));
+    }
+
+    const std::vector<uint8_t> zip_bytes = BuildRawZip({
+        {"small_store.txt", "hello store", 0},
+        {"small_deflate.txt", "hello deflate repeated repeated repeated!", 8},
+        {"empty_store.txt", "", 0},
+        {"empty_deflate.txt", "", 8},
+        {"big_store.bin", big_store, 0},
+        {"big_deflate.bin", big_deflate, 8},
+    });
+
+    const auto zip_path = dir.directory / "fast_zip.zip";
+    REQUIRE(
+        nc::base::WriteAtomically(zip_path, {reinterpret_cast<const std::byte *>(zip_bytes.data()), zip_bytes.size()}));
+
+    auto host = std::make_shared<ArchiveHost>(zip_path.c_str(), TestEnv().vfs_native);
+
+    // Verify STORE supports Random ReadParadigm, ReadAt, Seek, and FileWindow!
+    {
+        const auto f = host->CreateFile("/big_store.bin").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->GetReadParadigm() == VFSFile::ReadParadigm::Random);
+        char slice[128] = {};
+        REQUIRE(f->ReadAt(150'000, slice, sizeof(slice)).value() == sizeof(slice));
+        CHECK(std::memcmp(slice, big_store.data() + 150'000, sizeof(slice)) == 0);
+        REQUIRE(f->Seek(50'000, VFSFile::Seek_Set).value() == 50'000);
+        REQUIRE(f->Read(slice, sizeof(slice)).value() == sizeof(slice));
+        CHECK(std::memcmp(slice, big_store.data() + 50'000, sizeof(slice)) == 0);
+
+        FileWindow fw;
+        REQUIRE(fw.Attach(f, 4096, 100'000));
+        CHECK(std::memcmp(fw.Window(), big_store.data() + 100'000, 4096) == 0);
+        REQUIRE(fw.MoveWindow(180'000));
+        CHECK(std::memcmp(fw.Window(), big_store.data() + 180'000, 4096) == 0);
+        fw.CloseFile();
+        REQUIRE(f->Close());
+    }
+
+    // Verify empty STORE and empty DEFLATE entries.
+    CheckFileIs(*host, "/empty_store.txt", "");
+    CheckFileIs(*host, "/empty_deflate.txt", "");
+    CheckFileIs(*host, "/small_store.txt", "hello store");
+    CheckFileIs(*host, "/small_deflate.txt", "hello deflate repeated repeated repeated!");
+    CheckFileIs(*host, "/big_deflate.bin", big_deflate);
+
+    // Concurrent multi-threaded reads across 8 threads.
+    std::atomic_bool all_ok{true};
+    std::vector<std::thread> workers;
+    workers.reserve(8);
+    for( int t = 0; t < 8; ++t ) {
+        workers.emplace_back([&, t] {
+            for( int iter = 0; iter < 10; ++iter ) {
+                const bool use_store = ((t + iter) & 1) == 0;
+                const char *name = use_store ? "/big_store.bin" : "/big_deflate.bin";
+                const std::string &expected = use_store ? big_store : big_deflate;
+                auto f = host->CreateFile(name).value();
+                if( !f->Open(VFSFlags::OF_Read) ) {
+                    all_ok.store(false, std::memory_order_relaxed);
+                    return;
+                }
+                auto data = f->ReadFile();
+                if( !data || data->size() != expected.size() ||
+                    std::memcmp(data->data(), expected.data(), expected.size()) != 0 ) {
+                    all_ok.store(false, std::memory_order_relaxed);
+                    return;
+                }
+                std::ignore = f->Close();
+            }
+        });
+    }
+    for( auto &th : workers )
+        th.join();
+    CHECK(all_ok.load(std::memory_order_relaxed));
+
+    // CRC32 corruption on STORE payload must fail ReadFile() with EIO.
+    {
+        std::vector<uint8_t> corrupt = zip_bytes;
+        const auto pos = std::ranges::search(corrupt, std::string_view{"hello store"});
+        REQUIRE(!pos.empty());
+        corrupt[static_cast<size_t>(pos.begin() - corrupt.begin()) + 2] ^= 0xFFu;
+        const auto bad_path = dir.directory / "bad_store_crc.zip";
+        REQUIRE(
+            nc::base::WriteAtomically(bad_path, {reinterpret_cast<const std::byte *>(corrupt.data()), corrupt.size()}));
+        auto bad_host = std::make_shared<ArchiveHost>(bad_path.c_str(), TestEnv().vfs_native);
+        auto f = bad_host->CreateFile("/small_store.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        const auto r = f->ReadFile();
+        REQUIRE_FALSE(r.has_value());
+        CHECK(r.error() == nc::Error{nc::Error::POSIX, EIO});
+    }
+
+    // Helper to locate both LFH and CD header offsets for an entry name in zip_bytes.
+    auto find_lfh_and_cd = [](const std::vector<uint8_t> &_zip, std::string_view _name) {
+        size_t lfh_off = std::string::npos;
+        size_t cd_off = std::string::npos;
+        auto it = _zip.begin();
+        while( true ) {
+            auto found = std::search(it, _zip.end(), _name.begin(), _name.end());
+            if( found == _zip.end() )
+                break;
+            const size_t idx = static_cast<size_t>(found - _zip.begin());
+            if( idx >= 30 && _zip[idx - 30] == 0x50 && _zip[idx - 29] == 0x4b && _zip[idx - 28] == 0x03 &&
+                _zip[idx - 27] == 0x04 ) {
+                lfh_off = idx - 30;
+            }
+            else if( idx >= 46 && _zip[idx - 46] == 0x50 && _zip[idx - 45] == 0x4b && _zip[idx - 44] == 0x01 &&
+                     _zip[idx - 43] == 0x02 ) {
+                cd_off = idx - 46;
+            }
+            it = found + 1;
+        }
+        REQUIRE(lfh_off != std::string::npos);
+        REQUIRE(cd_off != std::string::npos);
+        return std::pair{lfh_off, cd_off};
+    };
+
+    // CRC32 corruption on DEFLATE entry (consistent in LFH & CD so archive opens cleanly) must fail ReadFile() with
+    // EIO.
+    {
+        std::vector<uint8_t> corrupt = zip_bytes;
+        const auto [lfh_off, cd_off] = find_lfh_and_cd(corrupt, "small_deflate.txt");
+        corrupt[lfh_off + 14] ^= 0x01u; // corrupt LFH crc32
+        corrupt[cd_off + 16] ^= 0x01u;  // corrupt CD crc32 identically
+        const auto bad_path = dir.directory / "bad_deflate_crc.zip";
+        REQUIRE(
+            nc::base::WriteAtomically(bad_path, {reinterpret_cast<const std::byte *>(corrupt.data()), corrupt.size()}));
+        auto bad_host = std::make_shared<ArchiveHost>(bad_path.c_str(), TestEnv().vfs_native);
+        auto f = bad_host->CreateFile("/small_deflate.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        const auto r = f->ReadFile();
+        REQUIRE_FALSE(r.has_value());
+        CHECK(r.error() == nc::Error{nc::Error::POSIX, EIO});
+    }
+
+    // Corrupt LFH magic must fail Open() with EIO.
+    {
+        std::vector<uint8_t> corrupt = zip_bytes;
+        // Open ArchiveHost on valid zip first? No, mutate after finding LFH of entry 0 (offset 0) ->
+        // libarchive reads CD (not LFH) on listing in seekable mode, so ArchiveHost opens and LFH magic
+        // check catches corruption on Open()!
+        corrupt[0] = 0xDE;
+        corrupt[1] = 0xAD;
+        const auto bad_path = dir.directory / "bad_lfh_magic.zip";
+        REQUIRE(
+            nc::base::WriteAtomically(bad_path, {reinterpret_cast<const std::byte *>(corrupt.data()), corrupt.size()}));
+        try {
+            auto bad_host = std::make_shared<ArchiveHost>(bad_path.c_str(), TestEnv().vfs_native);
+            auto f = bad_host->CreateFile("/small_store.txt").value();
+            const auto open_rc = f->Open(VFSFlags::OF_Read);
+            REQUIRE_FALSE(open_rc.has_value());
+            CHECK(open_rc.error() == nc::Error{nc::Error::POSIX, EIO});
+        } catch( const nc::ErrorException & ) {
+            // Also acceptable if libarchive rejects the archive during open.
+        }
+    }
+
+    // DEFLATE uncompressed-length mismatch (over-producing: header claims 10 bytes, stream produces 41) must fail with
+    // EIO.
+    {
+        std::vector<uint8_t> corrupt = zip_bytes;
+        const auto [lfh_off, cd_off] = find_lfh_and_cd(corrupt, "small_deflate.txt");
+        corrupt[lfh_off + 22] = 10;
+        corrupt[lfh_off + 23] = 0;
+        corrupt[lfh_off + 24] = 0;
+        corrupt[lfh_off + 25] = 0;
+        corrupt[cd_off + 24] = 10;
+        corrupt[cd_off + 25] = 0;
+        corrupt[cd_off + 26] = 0;
+        corrupt[cd_off + 27] = 0;
+        const auto bad_path = dir.directory / "bad_deflate_len_over.zip";
+        REQUIRE(
+            nc::base::WriteAtomically(bad_path, {reinterpret_cast<const std::byte *>(corrupt.data()), corrupt.size()}));
+        auto bad_host = std::make_shared<ArchiveHost>(bad_path.c_str(), TestEnv().vfs_native);
+        auto f = bad_host->CreateFile("/small_deflate.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        const auto r = f->ReadFile();
+        REQUIRE_FALSE(r.has_value());
+        CHECK(r.error() == nc::Error{nc::Error::POSIX, EIO});
+    }
+
+    // DEFLATE uncompressed-length mismatch (under-producing: header claims 100 bytes, stream ends at 41) must fail with
+    // EIO.
+    {
+        std::vector<uint8_t> corrupt = zip_bytes;
+        const auto [lfh_off, cd_off] = find_lfh_and_cd(corrupt, "small_deflate.txt");
+        corrupt[lfh_off + 22] = 100;
+        corrupt[lfh_off + 23] = 0;
+        corrupt[lfh_off + 24] = 0;
+        corrupt[lfh_off + 25] = 0;
+        corrupt[cd_off + 24] = 100;
+        corrupt[cd_off + 25] = 0;
+        corrupt[cd_off + 26] = 0;
+        corrupt[cd_off + 27] = 0;
+        const auto bad_path = dir.directory / "bad_deflate_len_under.zip";
+        REQUIRE(
+            nc::base::WriteAtomically(bad_path, {reinterpret_cast<const std::byte *>(corrupt.data()), corrupt.size()}));
+        auto bad_host = std::make_shared<ArchiveHost>(bad_path.c_str(), TestEnv().vfs_native);
+        auto f = bad_host->CreateFile("/small_deflate.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        const auto r = f->ReadFile();
+        REQUIRE_FALSE(r.has_value());
+        CHECK(r.error() == nc::Error{nc::Error::POSIX, EIO});
+    }
+
+    // Out-of-bounds LFH extra_len (payload_offset + comp_size > cd_offset) must fail Open() with EIO.
+    {
+        std::vector<uint8_t> corrupt = zip_bytes;
+        // Entry 0 LFH extra_len is at offset 28..29; set to 0xFFFF.
+        corrupt[28] = 0xFF;
+        corrupt[29] = 0xFF;
+        const auto bad_path = dir.directory / "bad_lfh_bounds.zip";
+        REQUIRE(
+            nc::base::WriteAtomically(bad_path, {reinterpret_cast<const std::byte *>(corrupt.data()), corrupt.size()}));
+        try {
+            auto bad_host = std::make_shared<ArchiveHost>(bad_path.c_str(), TestEnv().vfs_native);
+            auto f = bad_host->CreateFile("/small_store.txt").value();
+            const auto open_rc = f->Open(VFSFlags::OF_Read);
+            REQUIRE_FALSE(open_rc.has_value());
+            CHECK(open_rc.error() == nc::Error{nc::Error::POSIX, EIO});
+        } catch( const nc::ErrorException & ) {
+        }
+    }
+}
+
+TEST_CASE(PREFIX
+          "O(1) uncompressed TAR direct reads handle ustar, PAX long names, GNU long names, and concurrent ReadAt")
+{
+    const TestDir dir;
+    const std::string long_dir = "very_long_directory_component_" + std::string(90, 'd');
+    const std::string long_file = "very_long_filename_exceeding_100_bytes_" + std::string(90, 'f') + ".bin";
+    const std::string long_rel = long_dir + "/" + long_file;
+    const std::string payload_a = "ustar_payload_alpha_0123456789";
+    std::string payload_b(98304, '\0');
+    for( size_t i = 0; i < payload_b.size(); ++i )
+        payload_b[i] = static_cast<char>((i * 19 + 3) & 0xFF);
+
+    auto write_tar = [&](const std::string &_tar_name, const int _format) {
+        const std::string full = (dir.directory / _tar_name).native();
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        if( _format == 0 )
+            REQUIRE(archive_write_set_format_ustar(a) == ARCHIVE_OK);
+        else if( _format == 1 )
+            REQUIRE(archive_write_set_format_pax(a) == ARCHIVE_OK);
+        else
+            REQUIRE(archive_write_set_format_gnutar(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_add_filter_none(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, full.c_str()) == ARCHIVE_OK);
+
+        auto add_reg = [&](const std::string &_path, std::string_view _data) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _path.c_str());
+            archive_entry_set_filetype(ae, AE_IFREG);
+            archive_entry_set_perm(ae, 0644);
+            archive_entry_set_size(ae, static_cast<la_int64_t>(_data.size()));
+            archive_entry_set_mtime(ae, 1700000000, 123456789);
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            if( !_data.empty() )
+                REQUIRE(archive_write_data(a, _data.data(), _data.size()) == static_cast<la_ssize_t>(_data.size()));
+        };
+
+        add_reg("alpha.txt", payload_a);
+        if( _format != 0 )
+            add_reg(long_rel, payload_b);
+        add_reg("trailing.bin", payload_b);
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+        return full;
+    };
+
+    for( const auto &[name, fmt] :
+         std::vector<std::pair<std::string, int>>{{"test_ustar.tar", 0}, {"test_pax.tar", 1}, {"test_gnu.tar", 2}} ) {
+        INFO("TAR format: " << name);
+        const std::string tar_path = write_tar(name, fmt);
+        auto host = std::make_shared<ArchiveHost>(tar_path.c_str(), TestEnv().vfs_native);
+
+        CheckFileIs(*host, "/alpha.txt", payload_a);
+        if( fmt != 0 )
+            CheckFileIs(*host, "/" + long_rel, payload_b);
+        CheckFileIs(*host, "/trailing.bin", payload_b);
+
+        // Verify Random ReadParadigm + ReadAt + Seek + concurrent reads!
+        const auto f = host->CreateFile("/trailing.bin").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->GetReadParadigm() == VFSFile::ReadParadigm::Random);
+        char chunk[256] = {};
+        REQUIRE(f->ReadAt(40'000, chunk, sizeof(chunk)).value() == sizeof(chunk));
+        CHECK(std::memcmp(chunk, payload_b.data() + 40'000, sizeof(chunk)) == 0);
+        REQUIRE(f->Seek(80'000, VFSFile::Seek_Set).value() == 80'000);
+        REQUIRE(f->Read(chunk, sizeof(chunk)).value() == sizeof(chunk));
+        CHECK(std::memcmp(chunk, payload_b.data() + 80'000, sizeof(chunk)) == 0);
+        REQUIRE(f->Close());
+
+        std::atomic_bool ok{true};
+        std::vector<std::thread> threads;
+        for( int t = 0; t < 4; ++t ) {
+            threads.emplace_back([&, t] {
+                const std::string target = (fmt != 0 && (t & 1) == 1) ? ("/" + long_rel) : "/trailing.bin";
+                auto rf = host->CreateFile(target).value();
+                if( !rf->Open(VFSFlags::OF_Read) ) {
+                    ok.store(false, std::memory_order_relaxed);
+                    return;
+                }
+                const auto got = rf->ReadFile();
+                if( !got || got->size() != payload_b.size() ||
+                    std::memcmp(got->data(), payload_b.data(), payload_b.size()) != 0 ) {
+                    ok.store(false, std::memory_order_relaxed);
+                }
+                std::ignore = rf->Close();
+            });
+        }
+        for( auto &th : threads )
+            th.join();
+        CHECK(ok.load(std::memory_order_relaxed));
+    }
+}
+
+TEST_CASE(PREFIX "ArchiveHost::ResolvePath handles symlink-free fast path and directory symlink traversal")
+{
+    const TestDir dir;
+    const std::string tar_path = (dir.directory / "resolve_path.tar").native();
+    {
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        REQUIRE(archive_write_set_format_pax(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_add_filter_none(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, tar_path.c_str()) == ARCHIVE_OK);
+
+        auto add = [&](const char *_path, mode_t _type, std::string_view _body_or_link) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _path);
+            archive_entry_set_filetype(ae, _type);
+            archive_entry_set_perm(ae, _type == AE_IFDIR ? 0755 : 0644);
+            if( _type == AE_IFLNK ) {
+                archive_entry_set_symlink(ae, std::string(_body_or_link).c_str());
+                archive_entry_set_size(ae, 0);
+            }
+            else if( _type == AE_IFREG ) {
+                archive_entry_set_size(ae, static_cast<la_int64_t>(_body_or_link.size()));
+            }
+            else {
+                archive_entry_set_size(ae, 0);
+            }
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            if( _type == AE_IFREG && !_body_or_link.empty() )
+                REQUIRE(archive_write_data(a, _body_or_link.data(), _body_or_link.size()) ==
+                        static_cast<la_ssize_t>(_body_or_link.size()));
+        };
+
+        add("real/", AE_IFDIR, "");
+        add("real/nested/", AE_IFDIR, "");
+        add("real/nested/target.txt", AE_IFREG, "deep_value");
+        add("dir_link", AE_IFLNK, "real/nested");
+        add("file_link", AE_IFLNK, "real/nested/target.txt");
+        add("broken_link", AE_IFLNK, "does/not/exist");
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+    }
+
+    auto host = std::make_shared<ArchiveHost>(tar_path.c_str(), TestEnv().vfs_native);
+
+    // Symlink-free ancestor path hits O(1) fast path.
+    CheckFileIs(*host, "/real/nested/target.txt", "deep_value");
+    // Final-component symlink in symlink-free dir hits O(1) fast path + symlink resolution.
+    CheckFileIs(*host, "/file_link", "deep_value");
+    // Intermediate directory symlink falls through to zero-alloc component traversal.
+    CheckFileIs(*host, "/dir_link/target.txt", "deep_value");
+    CheckFileIs(*host, "//dir_link//target.txt", "deep_value");
+    // Missing entries and broken symlinks return ENOENT cleanly.
+    CHECK_FALSE(host->Stat("/real/nested/missing.txt", 0).has_value());
+    CHECK_FALSE(host->Stat("/broken_link", 0).has_value());
+    CHECK_FALSE(host->Stat("/broken_link/child", 0).has_value());
+}
+
+TEST_CASE(PREFIX "DirectTar and DirectZipStore guard EOF on past-end Seek and reject Seek overflow")
+{
+    const TestDir dir;
+    const std::string payload_a = "entry_alpha_1234";
+    const std::string payload_b = "SECRET_TRAILING_ARCHIVE_BYTES_SHOULD_NEVER_LEAK";
+
+    // 1. Uncompressed TAR (DirectTar)
+    const std::string tar_path = (dir.directory / "seek_bounds.tar").native();
+    {
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        REQUIRE(archive_write_set_format_ustar(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_add_filter_none(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, tar_path.c_str()) == ARCHIVE_OK);
+
+        auto add_reg = [&](const char *_name, std::string_view _body) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _name);
+            archive_entry_set_filetype(ae, AE_IFREG);
+            archive_entry_set_perm(ae, 0644);
+            archive_entry_set_size(ae, static_cast<la_int64_t>(_body.size()));
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            REQUIRE(archive_write_data(a, _body.data(), _body.size()) == static_cast<la_ssize_t>(_body.size()));
+        };
+        add_reg("first.txt", payload_a);
+        add_reg("second.txt", payload_b);
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+    }
+
+    // 2. Stored ZIP (DirectZipStore)
+    const std::string zip_path = (dir.directory / "seek_bounds.zip").native();
+    {
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        REQUIRE(archive_write_set_format_zip(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_set_options(a, "zip:compression=store") == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, zip_path.c_str()) == ARCHIVE_OK);
+
+        auto add_reg = [&](const char *_name, std::string_view _body) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _name);
+            archive_entry_set_filetype(ae, AE_IFREG);
+            archive_entry_set_perm(ae, 0644);
+            archive_entry_set_size(ae, static_cast<la_int64_t>(_body.size()));
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            REQUIRE(archive_write_data(a, _body.data(), _body.size()) == static_cast<la_ssize_t>(_body.size()));
+        };
+        add_reg("first.txt", payload_a);
+        add_reg("second.txt", payload_b);
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+    }
+
+    for( const std::string &arc_path : {tar_path, zip_path} ) {
+        INFO("Archive: " << arc_path);
+        auto host = std::make_shared<ArchiveHost>(arc_path.c_str(), TestEnv().vfs_native);
+        auto f = host->CreateFile("/first.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        REQUIRE(f->GetReadParadigm() == VFSFile::ReadParadigm::Random);
+
+        // Seeking past m_Size must return 0 bytes on Read() and never leak trailing archive bytes.
+        REQUIRE(f->Seek(static_cast<off_t>(payload_a.size() + 64), VFSFile::Seek_Set).value() == payload_a.size() + 64);
+        char buf[64];
+        std::memset(buf, 0xCC, sizeof(buf));
+        const auto past_read = f->Read(buf, sizeof(buf));
+        REQUIRE(past_read.has_value());
+        CHECK(*past_read == 0);
+        CHECK(f->Eof());
+
+        // Extreme Seek offsets must return EINVAL without signed-overflow UB.
+        const auto cur_ovf = f->Seek(std::numeric_limits<off_t>::max(), VFSFile::Seek_Cur);
+        REQUIRE_FALSE(cur_ovf.has_value());
+        CHECK(cur_ovf.error() == nc::Error{nc::Error::POSIX, EINVAL});
+
+        const auto end_ovf = f->Seek(std::numeric_limits<off_t>::max(), VFSFile::Seek_End);
+        REQUIRE_FALSE(end_ovf.has_value());
+        CHECK(end_ovf.error() == nc::Error{nc::Error::POSIX, EINVAL});
+
+        const auto neg_set = f->Seek(-1, VFSFile::Seek_Set);
+        REQUIRE_FALSE(neg_set.has_value());
+        CHECK(neg_set.error() == nc::Error{nc::Error::POSIX, EINVAL});
+
+        // Seeking back to 0 must still read the exact original payload cleanly.
+        REQUIRE(f->Seek(0, VFSFile::Seek_Set).value() == 0);
+        const auto full = f->ReadFile();
+        REQUIRE(full.has_value());
+        CHECK(std::string_view(reinterpret_cast<const char *>(full->data()), full->size()) == payload_a);
+        REQUIRE(f->Close());
+    }
+}
+
+TEST_CASE(PREFIX "ResolvePath fast path strips trailing slash on symlink target")
+{
+    const TestDir dir;
+    const std::string tar_path = (dir.directory / "trailing_slash_sym.tar").native();
+    {
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        REQUIRE(archive_write_set_format_pax(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_add_filter_none(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, tar_path.c_str()) == ARCHIVE_OK);
+
+        auto add = [&](const char *_path, mode_t _type, std::string_view _body_or_link) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _path);
+            archive_entry_set_filetype(ae, _type);
+            archive_entry_set_perm(ae, _type == AE_IFDIR ? 0755 : 0644);
+            if( _type == AE_IFLNK ) {
+                archive_entry_set_symlink(ae, std::string(_body_or_link).c_str());
+                archive_entry_set_size(ae, 0);
+            }
+            else if( _type == AE_IFREG ) {
+                archive_entry_set_size(ae, static_cast<la_int64_t>(_body_or_link.size()));
+            }
+            else {
+                archive_entry_set_size(ae, 0);
+            }
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            if( _type == AE_IFREG && !_body_or_link.empty() )
+                REQUIRE(archive_write_data(a, _body_or_link.data(), _body_or_link.size()) ==
+                        static_cast<la_ssize_t>(_body_or_link.size()));
+        };
+
+        add("target_dir/", AE_IFDIR, "");
+        add("target_dir/inside.txt", AE_IFREG, "ok");
+        add("dir_link_slash", AE_IFLNK, "target_dir/");
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+    }
+
+    auto host = std::make_shared<ArchiveHost>(tar_path.c_str(), TestEnv().vfs_native);
+    const auto st = host->Stat("/dir_link_slash", 0);
+    REQUIRE(st.has_value());
+    CHECK(S_ISDIR(st->mode));
+    CheckFileIs(*host, "/dir_link_slash/inside.txt", "ok");
+}
+
+TEST_CASE(PREFIX "ZIP fast-read index excludes companions of sibling ._ and ./__MACOSX AppleDouble entries")
+{
+    const TestDir dir;
+    const std::string zip_path = (dir.directory / "appledouble_companions.zip").native();
+    {
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        REQUIRE(archive_write_set_format_zip(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_set_options(a, "zip:compression=store") == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, zip_path.c_str()) == ARCHIVE_OK);
+
+        auto add_reg = [&](const char *_name, std::string_view _body) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _name);
+            archive_entry_set_filetype(ae, AE_IFREG);
+            archive_entry_set_perm(ae, 0644);
+            archive_entry_set_size(ae, static_cast<la_int64_t>(_body.size()));
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            REQUIRE(archive_write_data(a, _body.data(), _body.size()) == static_cast<la_ssize_t>(_body.size()));
+        };
+
+        add_reg("dir/item.txt", "sibling-body");
+        add_reg("dir/._item.txt", "ad-stub");
+        add_reg("root.txt", "root-body");
+        add_reg("./__MACOSX/._root.txt", "ad-stub");
+        add_reg("plain.txt", "plain-body");
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+    }
+
+    auto host = std::make_shared<ArchiveHost>(zip_path.c_str(), TestEnv().vfs_native);
+
+    // Plain entry without any AppleDouble companion still uses the O(1) DirectZipStore fast path.
+    {
+        auto f = host->CreateFile("/plain.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->GetReadParadigm() == VFSFile::ReadParadigm::Random);
+        REQUIRE(f->Close());
+    }
+
+    // Companion of sibling dir/._item.txt must be excluded from DirectZipStore (uses libarchive Sequential).
+    {
+        auto f = host->CreateFile("/dir/item.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->GetReadParadigm() == VFSFile::ReadParadigm::Sequential);
+        const auto data = f->ReadFile().value();
+        CHECK(std::string_view(reinterpret_cast<const char *>(data.data()), data.size()) == "sibling-body");
+        REQUIRE(f->Close());
+    }
+
+    // Companion of ./__MACOSX/._root.txt must be excluded from DirectZipStore (uses libarchive Sequential).
+    {
+        auto f = host->CreateFile("/root.txt").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->GetReadParadigm() == VFSFile::ReadParadigm::Sequential);
+        const auto data = f->ReadFile().value();
+        CHECK(std::string_view(reinterpret_cast<const char *>(data.data()), data.size()) == "root-body");
+        REQUIRE(f->Close());
+    }
 }
 
 } // namespace VFSArchiveTest

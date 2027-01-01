@@ -23,11 +23,17 @@ public:
     [[nodiscard]] utility::Encoding Encoding() const;
     void SetEncoding(utility::Encoding _encoding);
 
+    struct DecodedBuffer {
+        std::unique_ptr<UniChar[]> chars;
+        // Length is `size + 1` with byte_indices[size] == bytes_length so WorkingSet can share zero-copy.
+        std::unique_ptr<uint32_t[]> byte_indices;
+        size_t size = 0;
+        size_t bytes_length = 0;
+    };
+
     struct PreparedWindow {
         nc::vfs::FileWindow::PreparedWindow raw;
-        std::unique_ptr<UniChar[]> decode_buffer;
-        std::unique_ptr<uint32_t[]> decode_index;
-        size_t decode_size = 0;
+        std::shared_ptr<DecodedBuffer> decoded;
         utility::Encoding encoding = utility::Encoding::ENCODING_INVALID;
     };
 
@@ -68,6 +74,7 @@ public:
     [[nodiscard]] const UniChar *UniChars() const;              // decoded buffer
     [[nodiscard]] const uint32_t *UniCharToByteIndeces() const; // byte indeces within file window of decoded unichars
     [[nodiscard]] uint32_t UniCharsSize() const;                // decoded buffer size in unichars
+    [[nodiscard]] std::shared_ptr<const DecodedBuffer> SharedDecodedBuffer() const noexcept;
 
     // Returns a filename component of the underlying VFS file's path
     [[nodiscard]] std::filesystem::path FileName() const;
@@ -78,17 +85,8 @@ private:
     std::shared_ptr<nc::vfs::FileWindow> m_FileWindow;
     utility::Encoding m_Encoding;
 
-    // decoded buffer with unichars
-    // useful size of m_DecodedBufferSize
-    std::unique_ptr<UniChar[]> m_DecodeBuffer;
-
-    // array indexing every m_DecodeBuffer unicode character into a
-    // byte offset within original file window
-    // useful size of m_DecodedBufferSize
-    std::unique_ptr<uint32_t[]> m_DecodeBufferIndx;
-
-    // amount of unichars
-    size_t m_DecodedBufferSize = 0;
+    // Immutable shared decoded buffer replaced atomically on DecodeBuffer()/CommitPreparedWindow().
+    std::shared_ptr<const DecodedBuffer> m_Decoded;
 };
 
 inline uint64_t DataBackend::FileSize() const
@@ -113,17 +111,22 @@ inline uint64_t DataBackend::RawSize() const
 
 inline const UniChar *DataBackend::UniChars() const
 {
-    return m_DecodeBuffer.get();
+    return m_Decoded ? m_Decoded->chars.get() : nullptr;
 }
 
 inline const uint32_t *DataBackend::UniCharToByteIndeces() const
 {
-    return m_DecodeBufferIndx.get();
+    return m_Decoded ? m_Decoded->byte_indices.get() : nullptr;
 }
 
 inline uint32_t DataBackend::UniCharsSize() const
 {
-    return static_cast<uint32_t>(m_DecodedBufferSize);
+    return m_Decoded ? static_cast<uint32_t>(m_Decoded->size) : 0;
+}
+
+inline std::shared_ptr<const DataBackend::DecodedBuffer> DataBackend::SharedDecodedBuffer() const noexcept
+{
+    return m_Decoded;
 }
 
 inline bool DataBackend::IsFullCoverage() const

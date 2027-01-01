@@ -1,17 +1,13 @@
-// Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2014-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <VFSIcon/QLThumbnailsCacheImpl.h>
 #include <VFSIcon/Log.h>
+#include "RequestTimeoutManager.h"
 #include <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #include <sys/stat.h>
 #include <Base/algo.h>
+#include <utility>
 
 namespace nc::vfsicon {
-
-static dispatch_queue_t QLNativeTimeoutQueue()
-{
-    static dispatch_queue_t queue = dispatch_queue_create("nc.vfsicon.ql-timeout", DISPATCH_QUEUE_SERIAL);
-    return queue;
-}
 
 static void hash_combine(size_t & /*unused*/)
 {
@@ -149,25 +145,22 @@ NSImage *QLThumbnailsCacheImpl::ThumbnailIfHas(const std::string &_filename, int
 {
     Log::Trace("ThumbnailIfHas(): called for '{}' ({}px)", _filename, _px_size);
     const auto temp_key = Key{std::string_view{_filename}, _px_size, Key::no_ownership};
-    const auto lock = std::lock_guard{m_ItemsLock};
-    if( m_Items.count(temp_key) != 0 ) { // O(1)
+    const auto lock = std::lock_guard{m_State->items_lock};
+    if( auto *const found = m_State->items.find(temp_key) ) { // single O(1) lookup
         Log::Trace("ThumbnailIfHas(): found a cached entry for '{}' ({}px)", _filename, _px_size);
-        const auto &info = m_Items[temp_key]; // O(1)
-        assert(info != nullptr);
-        return info->image;
+        assert(*found != nullptr);
+        return (*found)->image;
     }
-    else {
-        Log::Trace("ThumbnailIfHas(): doesn't have a cached entry for '{}' ({}px)", _filename, _px_size);
-        return nil;
-    }
+    Log::Trace("ThumbnailIfHas(): doesn't have a cached entry for '{}' ({}px)", _filename, _px_size);
+    return nil;
 }
 
 NSImage *QLThumbnailsCacheImpl::ThumbnailIfFresh(const std::string &_filename, int _px_size, const FileStateHint &_hint)
 {
     const auto temp_key = Key{std::string_view{_filename}, _px_size, Key::no_ownership};
-    const auto lock = std::lock_guard{m_ItemsLock};
-    if( m_Items.count(temp_key) != 0 ) {
-        const auto &info = m_Items[temp_key];
+    const auto lock = std::lock_guard{m_State->items_lock};
+    if( auto *const found = m_State->items.find(temp_key) ) {
+        const auto &info = *found;
         assert(info != nullptr);
         if( info->file_size == _hint.size && info->mtime == _hint.mtime && info->flags == _hint.flags &&
             info->image != nil )
@@ -184,15 +177,15 @@ void QLThumbnailsCacheImpl::StoreThumbnail(const std::string &_filename,
     if( _image == nil )
         return;
     const auto temp_key = Key{std::string_view{_filename}, _px_size, Key::no_ownership};
-    const auto lock = std::lock_guard{m_ItemsLock};
+    const auto lock = std::lock_guard{m_State->items_lock};
     base::intrusive_ptr<Info> info;
-    if( m_Items.count(temp_key) ) {
-        info = m_Items[temp_key];
+    if( auto *const found = m_State->items.find(temp_key) ) {
+        info = *found;
     }
     else {
         auto key = Key{_filename, _px_size};
         info = base::intrusive_ptr{new Info};
-        m_Items.insert(std::move(key), info);
+        m_State->items.insert(std::move(key), info);
     }
     assert(info != nullptr);
     info->image = _image;
@@ -201,7 +194,9 @@ void QLThumbnailsCacheImpl::StoreThumbnail(const std::string &_filename,
     info->flags = _hint.flags;
 }
 
-QLThumbnailsCacheImpl::QLThumbnailsCacheImpl() = default;
+QLThumbnailsCacheImpl::QLThumbnailsCacheImpl() : m_State(std::make_shared<State>())
+{
+}
 
 QLThumbnailsCacheImpl::~QLThumbnailsCacheImpl() = default;
 
@@ -219,16 +214,17 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
         return;
     }
 
+    const auto state = m_State;
     const auto temp_key = Key{std::string_view{_filename}, _px_size, Key::no_ownership};
-    std::unique_lock lock{m_ItemsLock};
+    std::unique_lock lock{state->items_lock};
     base::intrusive_ptr<Info> info;
-    if( m_Items.count(temp_key) ) {
-        info = m_Items[temp_key];
+    if( auto *const found = state->items.find(temp_key) ) {
+        info = *found;
     }
     else {
         auto key = Key{_filename, _px_size};
         info = base::intrusive_ptr{new Info};
-        m_Items.insert(std::move(key), info);
+        state->items.insert(std::move(key), info);
     }
     assert(info != nullptr);
 
@@ -256,7 +252,7 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
         std::vector<ThumbnailCallback> waiters;
         NSImage *result_image = nil;
         {
-            const std::lock_guard guard{m_ItemsLock};
+            const std::lock_guard guard{state->items_lock};
             if( info->generation != generation )
                 return;
             info->generation++;
@@ -269,12 +265,28 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
         return;
     }
 
+    struct TimeoutSlot {
+        std::mutex lock;
+        uint64_t token = 0;
+        bool finished = false;
+    };
+    auto timeout_slot = std::make_shared<TimeoutSlot>();
+
     const CGSize size = NSMakeSize(_px_size, _px_size);
     QLThumbnailGenerationRequest *const request = GenerateQuickLookThumbnailAsync(url, size, ^(NSImage *image) {
+      uint64_t token_to_unregister = 0;
+      {
+          const std::lock_guard slot_guard{timeout_slot->lock};
+          timeout_slot->finished = true;
+          token_to_unregister = std::exchange(timeout_slot->token, 0);
+      }
+      if( token_to_unregister != 0 )
+          detail::RequestTimeoutManager::Shared().Unregister(token_to_unregister);
+
       std::vector<ThumbnailCallback> waiters;
       NSImage *result_image = nil;
       {
-          const std::lock_guard guard{m_ItemsLock};
+          const std::lock_guard guard{state->items_lock};
           if( info->generation != generation )
               return; // timed out or superseded by a newer request
           if( image != nil ) {
@@ -297,22 +309,40 @@ void QLThumbnailsCacheImpl::ProduceThumbnailAsync(const std::string &_filename,
           waiter(result_image);
     });
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), QLNativeTimeoutQueue(), ^{
-      std::vector<ThumbnailCallback> waiters;
-      NSImage *result_image = nil;
-      {
-          const std::lock_guard guard{m_ItemsLock};
-          if( info->generation != generation )
-              return;
-          info->generation++;
-          result_image = info->image;
-          waiters = std::move(info->waiters);
-          info->is_in_work.clear();
-      }
-      [[QLThumbnailGenerator sharedGenerator] cancelRequest:request];
-      for( auto &waiter : waiters )
-          waiter(result_image);
-    });
+    bool already_finished = false;
+    {
+        const std::lock_guard slot_guard{timeout_slot->lock};
+        already_finished = timeout_slot->finished;
+    }
+    if( !already_finished ) {
+        const uint64_t token = detail::RequestTimeoutManager::Shared().Register(
+            std::chrono::seconds{15}, [state, info, generation, request] {
+                std::vector<ThumbnailCallback> waiters;
+                NSImage *result_image = nil;
+                {
+                    const std::lock_guard guard{state->items_lock};
+                    if( info->generation != generation )
+                        return;
+                    info->generation++;
+                    result_image = info->image;
+                    waiters = std::move(info->waiters);
+                    info->is_in_work.clear();
+                }
+                [[QLThumbnailGenerator sharedGenerator] cancelRequest:request];
+                for( auto &waiter : waiters )
+                    waiter(result_image);
+            });
+        bool race_finished = false;
+        {
+            const std::lock_guard slot_guard{timeout_slot->lock};
+            if( timeout_slot->finished )
+                race_finished = true;
+            else
+                timeout_slot->token = token;
+        }
+        if( race_finished )
+            detail::RequestTimeoutManager::Shared().Unregister(token);
+    }
 }
 
 } // namespace nc::vfsicon

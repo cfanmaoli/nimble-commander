@@ -15,6 +15,7 @@
 #include "ArchiveModeView.h"
 #include "HexModeView.h"
 #include "PreviewModeView.h"
+#include "TableModeView.h"
 #include "TextModeView.h"
 #include "Theme.h"
 #include "ViewerFooter.h"
@@ -33,6 +34,7 @@ static const auto g_ConfigArchiveDefaultMode = "viewer.archiveDefaultMode";
 static const auto g_ConfigQuickLookPreferredExtensions = "viewer.quickLookPreferredExtensions";
 static const auto g_ConfigQuickLookHazardousExtensionsList = "filePanel.presentation.quickLookHazardousExtensionsList";
 static constexpr uint64_t g_MaxVFSPreviewExtractBytes = 64ULL * 1024 * 1024;
+static constexpr CGFloat g_ViewerFooterHeight = 20.;
 
 static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) noexcept
 {
@@ -88,10 +90,16 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     nc::viewer::hl::SettingsStorage *m_HighlightingSettings;
     std::unique_ptr<nc::viewer::Theme> m_Theme;
     std::array<nc::config::Token, 1> m_ConfigObservers;
+    void (^m_OnArchiveStateChanged)(void);
+    void (^m_OnRequestModeSwitch)(nc::viewer::ViewMode);
+    void (^m_OnTableSearchResultsChanged)(size_t, size_t, bool, bool, NSString *);
 }
 
 @synthesize verticalPositionPercentage = m_VerticalPositionPercentage;
 @synthesize hotkeyDelegate;
+@synthesize onArchiveStateChanged = m_OnArchiveStateChanged;
+@synthesize onRequestModeSwitch = m_OnRequestModeSwitch;
+@synthesize onTableSearchResultsChanged = m_OnTableSearchResultsChanged;
 
 - (id)initWithFrame:(NSRect)frame
              tempStorage:(nc::utility::TemporaryFileStorage &)_temp_storage
@@ -158,9 +166,9 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
                                                                  options:0
                                                                  metrics:nil
                                                                    views:views]];
-    [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[m_Footer(==20)]-(==0)-|"
+    [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[m_Footer(==height)]-(==0)-|"
                                                                  options:0
-                                                                 metrics:nil
+                                                                 metrics:@{@"height": @(g_ViewerFooterHeight)}
                                                                    views:views]];
     [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(>=20)-[m_SearchView]-(==34)-|"
                                                                  options:0
@@ -203,7 +211,7 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 - (void)resetCursorRects
 {
     if( m_View && ![m_View isKindOfClass:NCViewerPreviewModeView.class] &&
-        ![m_View isKindOfClass:NCViewerArchiveModeView.class] ) {
+        ![m_View isKindOfClass:NCViewerArchiveModeView.class] && ![m_View isKindOfClass:NCViewerTableModeView.class] ) {
         [self addCursorRect:m_View.frame cursor:NSCursor.IBeamCursor];
     }
 }
@@ -217,6 +225,11 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [preview_view releasePreviewForUnmount];
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view cancelBackgroundWork];
+    m_OnArchiveStateChanged = nil;
+    m_OnRequestModeSwitch = nil;
+    m_OnTableSearchResultsChanged = nil;
     m_View = nil;
     [self unpinActivePreviewPath];
 }
@@ -313,6 +326,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
             [preview_view releasePreviewForUnmount];
         if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
             [archive_view cancelInspection];
+        if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+            [table_view cancelBackgroundWork];
         [m_View removeFromSuperview];
         m_View = nil;
     }
@@ -345,6 +360,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         m_PreviewExtractTicket->fetch_add(1, std::memory_order_acq_rel);
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view cancelBackgroundWork];
     [m_View removeFromSuperview];
     m_View = nil;
     m_Data = nullptr;
@@ -367,6 +384,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [preview_view releasePreviewForUnmount];
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         [archive_view cancelInspection];
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view cancelBackgroundWork];
 }
 
 - (bool)isAtTheEnd
@@ -376,9 +395,16 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 
 - (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
 {
+    [self replaceFile:std::move(_file) targetMode:std::nullopt];
+}
+
+- (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+         targetMode:(std::optional<nc::viewer::ViewMode>)_target_mode
+{
     using namespace nc::viewer;
+    const bool switching_mode = _target_mode.has_value() && (m_View == nil || *_target_mode != self.mode);
     const uint64_t current_position = self.verticalPositionInBytes;
-    const bool attach_to_bottom = m_Config->GetBool(g_ConfigStickToBottomOnRefresh) &&
+    const bool attach_to_bottom = !switching_mode && m_Config->GetBool(g_ConfigStickToBottomOnRefresh) &&
                                   [m_View respondsToSelector:@selector(isAtTheEnd)] && [m_View isAtTheEnd];
 
     [self cancelPendingWindowMoves];
@@ -388,9 +414,16 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [preview_view releasePreviewForUnmount];
     [self unpinActivePreviewPath];
 
+    const auto encoding = m_Data ? m_Data->Encoding() : nc::utility::Encoding::ENCODING_UTF8;
     m_File = _file;
-    m_Data = std::make_shared<DataBackend>(m_File, m_Data->Encoding());
+    m_Data = std::make_shared<DataBackend>(m_File, encoding);
     m_Footer.fileSize = m_File->FileSize();
+
+    if( switching_mode ) {
+        self.mode = *_target_mode;
+        return;
+    }
+
     if( [m_View respondsToSelector:@selector(attachToNewBackend:)] ) {
         [m_View attachToNewBackend:m_Data];
 
@@ -405,6 +438,9 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     }
     else if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) ) {
         [archive_view attachToNewFile:m_File];
+    }
+    else if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view attachToNewFile:m_File];
     }
 }
 
@@ -462,12 +498,19 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         return ViewMode::Preview;
     if( [m_View isKindOfClass:NCViewerArchiveModeView.class] )
         return ViewMode::Archive;
+    if( [m_View isKindOfClass:NCViewerTableModeView.class] )
+        return ViewMode::Table;
     return ViewMode::Text;
 }
 
 - (void)setMode:(nc::viewer::ViewMode)_mode
 {
     using namespace nc::viewer;
+    if( !m_Data || !m_File ) {
+        if( m_Footer.mode != self.mode )
+            m_Footer.mode = self.mode;
+        return;
+    }
     if( _mode == ViewMode::Text && [m_View isKindOfClass:NCViewerTextModeView.class] )
         return;
     if( _mode == ViewMode::Hex && [m_View isKindOfClass:NCViewerHexModeView.class] )
@@ -476,12 +519,15 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         return;
     if( _mode == ViewMode::Archive && [m_View isKindOfClass:NCViewerArchiveModeView.class] )
         return;
+    if( _mode == ViewMode::Table && [m_View isKindOfClass:NCViewerTableModeView.class] )
+        return;
 
     NSResponder *const current_fr = self.window ? self.window.firstResponder : nil;
     const auto is_first_responder =
         m_View && current_fr != nil &&
         (current_fr == m_View || current_fr == self.keyboardResponder ||
          (nc::objc_cast<NSView>(current_fr) != nil && [static_cast<NSView *>(current_fr) isDescendantOf:m_View]));
+    const auto previous_offset = static_cast<int64_t>(m_VerticalPositionInBytes);
 
     [self cancelPendingWindowMoves];
 
@@ -495,6 +541,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
             [self unpinActivePreviewPath];
         if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
             [archive_view cancelInspection];
+        if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+            [table_view cancelBackgroundWork];
         [m_View removeFromSuperview];
     }
 
@@ -511,12 +559,14 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         m_View = view;
     }
     if( _mode == ViewMode::Hex ) {
-        auto view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
-                                                       backend:m_Data
-                                                         theme:*m_Theme];
-        view.delegate = self;
+        // Apply preferences before installing the delegate, and use the actual viewport
+        // so restoring the file position below doesn't seek for a placeholder size.
+        const auto size = self.bounds.size;
+        const auto frame = NSMakeRect(0., 0., size.width, std::max<CGFloat>(0., size.height - g_ViewerFooterHeight));
+        auto view = [[NCViewerHexModeView alloc] initWithFrame:frame backend:m_Data theme:*m_Theme];
         view.bytesPerRowMode = m_HexBytesPerRowMode;
         view.inspectorVisible = m_HexInspectorVisible;
+        view.delegate = self;
         [self addFillingSubview:view];
         m_View = view;
     }
@@ -542,15 +592,52 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
                                                              theme:*m_Theme];
         __weak NCViewerView *const weak_self = self;
         view.onRequestModeSwitch = ^(ViewMode _target_mode) {
-          if( NCViewerView *const me = weak_self )
-              me.mode = _target_mode;
+          if( NCViewerView *const me = weak_self ) {
+              if( me->m_OnRequestModeSwitch )
+                  me->m_OnRequestModeSwitch(_target_mode);
+              else
+                  me.mode = _target_mode;
+          }
+        };
+        view.onInspectionStateChanged = ^{
+          if( NCViewerView *const me = weak_self ) {
+              if( me->m_OnArchiveStateChanged )
+                  me->m_OnArchiveStateChanged();
+          }
         };
         [self addFillingSubview:view];
         m_View = view;
     }
+    if( _mode == ViewMode::Table ) {
+        auto view = [[NCViewerTableModeView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) file:m_File theme:*m_Theme];
+        [self addFillingSubview:view];
+        m_View = view;
+        __weak NCViewerView *const weak_self = self;
+        view.onRequestModeSwitch = ^(ViewMode _target_mode) {
+          if( NCViewerView *const me = weak_self ) {
+              if( me->m_OnRequestModeSwitch )
+                  me->m_OnRequestModeSwitch(_target_mode);
+              else
+                  me.mode = _target_mode;
+          }
+        };
+        view.onFooterPositionChanged = ^(NSString *_position) {
+          if( NCViewerView *const me = weak_self; me != nil && me.mode == ViewMode::Table )
+              me->m_Footer.filePosition = _position ?: @"";
+        };
+        view.onSearchResultsChanged = ^(
+            size_t current_index, size_t total_matches, bool capped, bool invalid_regex, NSString *error_message) {
+          if( NCViewerView *const me = weak_self; me != nil && me.mode == ViewMode::Table ) {
+              if( me->m_OnTableSearchResultsChanged )
+                  me->m_OnTableSearchResultsChanged(current_index, total_matches, capped, invalid_regex, error_message);
+          }
+        };
+    }
 
     if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] )
-        [m_View scrollToGlobalBytesOffset:static_cast<int64_t>(m_VerticalPositionInBytes)];
+        [m_View scrollToGlobalBytesOffset:previous_offset];
+    if( [m_View isKindOfClass:NCViewerHexModeView.class] )
+        [m_View selectionHasChanged];
 
     if( [m_View respondsToSelector:@selector(setHighlightingLanguage:)] )
         [m_View setHighlightingLanguage:m_HighlightingLanguage];
@@ -703,11 +790,81 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
     return 0;
 }
 
+- (bool)isArchiveLoading
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.isLoading;
+    return false;
+}
+
+- (bool)isArchiveFiltering
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.isFiltering;
+    return false;
+}
+
+- (bool)isArchiveTruncated
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.isTruncated;
+    return false;
+}
+
+- (nc::vfs::ArchiveInspectionStatus)archiveInspectionStatus
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.status;
+    return nc::vfs::ArchiveInspectionStatus::NotAnArchive;
+}
+
+- (size_t)archiveFilteredMatchCount
+{
+    if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
+        return archive_view.filteredMatchCount;
+    return 0;
+}
+
 - (size_t)archiveEntryCount
 {
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         return archive_view.entryCount;
     return 0;
+}
+
+- (void)scrollTableToRow:(uint64_t)_display_row
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view scrollToRow:_display_row];
+}
+
+- (void)setTableSearchQuery:(NSString *)_query
+              caseSensitive:(bool)_case_sensitive
+                    isRegex:(bool)_is_regex
+                 completion:(void (^)(size_t, size_t, bool, bool, NSString *))_completion
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view setSearchQuery:_query caseSensitive:_case_sensitive isRegex:_is_regex completion:_completion];
+        return;
+    }
+    if( _completion )
+        _completion(0, 0, false, false, nil);
+}
+
+- (void)navigateTableSearchMatchForward:(bool)_forward completion:(void (^)(size_t, size_t, bool))_completion
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view navigateSearchMatchForward:_forward completion:_completion];
+        return;
+    }
+    if( _completion )
+        _completion(0, 0, false);
+}
+
+- (void)clearTableSearch
+{
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        [table_view clearSearch];
 }
 
 - (uint64_t)verticalPositionInBytes
@@ -727,6 +884,10 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 
 - (void)scrollToVerticalPosition:(double)_p
 {
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view scrollToVerticalFraction:_p];
+        return;
+    }
     if( [m_View respondsToSelector:@selector(scrollToGlobalBytesOffset:)] ) {
         const auto offset = int64_t(double(m_File->FileSize()) * _p);
         [m_View scrollToGlobalBytesOffset:offset];
@@ -762,21 +923,15 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         return;
     }
 
-    const uint32_t *offset = std::lower_bound(
-        m_Data->UniCharToByteIndeces(), m_Data->UniCharToByteIndeces() + m_Data->UniCharsSize(), start - window_pos);
-    assert(offset < m_Data->UniCharToByteIndeces() + m_Data->UniCharsSize());
-
-    const uint32_t *tail = std::lower_bound(
-        m_Data->UniCharToByteIndeces(), m_Data->UniCharToByteIndeces() + m_Data->UniCharsSize(), end - window_pos);
-    assert(tail <= m_Data->UniCharToByteIndeces() + m_Data->UniCharsSize());
-
-    int startindex = int(offset - m_Data->UniCharToByteIndeces());
-    int endindex = int(tail - m_Data->UniCharToByteIndeces());
-    assert(startindex >= 0 && startindex < static_cast<long>(m_Data->UniCharsSize()));
-    assert(endindex >= 0 && endindex <= static_cast<long>(m_Data->UniCharsSize()));
-
     m_SelectionInWindow = CFRangeMake(start - window_pos, end - start);
-    m_SelectionInWindowUnichars = CFRangeMake(startindex, endindex - startindex);
+
+    // A raw selection can contain only continuation bytes. Both endpoints may be at the
+    // end of the decoded indices, while the byte selection is still valid.
+    const auto *const first = m_Data->UniCharToByteIndeces();
+    const auto *const last = first + m_Data->UniCharsSize();
+    const auto *const offset = std::lower_bound(first, last, start - window_pos);
+    const auto *const tail = std::lower_bound(offset, last, end - window_pos);
+    m_SelectionInWindowUnichars = CFRangeMake(offset - first, tail - offset);
 }
 
 - (CFRange)selectionInFile
@@ -830,10 +985,15 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
         [archive_view copy:_sender];
         return;
     }
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) ) {
+        [table_view copy:_sender];
+        return;
+    }
     if( !m_Data )
         return;
 
-    if( m_SelectionInWindow.location >= 0 && m_SelectionInWindow.length > 0 ) {
+    [self UpdateSelectionRange];
+    if( m_SelectionInWindowUnichars.location >= 0 && m_SelectionInWindowUnichars.length > 0 ) {
         NSString *str = [[NSString alloc] initWithCharacters:m_Data->UniChars() + m_SelectionInWindowUnichars.location
                                                       length:m_SelectionInWindowUnichars.length];
         NSPasteboard *pasteBoard = NSPasteboard.generalPasteboard;
@@ -1112,6 +1272,8 @@ static ViewMode ArchiveDefaultModeFromConfig(const nc::config::Config &_config) 
 {
     if( auto *archive_view = nc::objc_cast<NCViewerArchiveModeView>(m_View) )
         return archive_view.keyboardResponder;
+    if( auto *table_view = nc::objc_cast<NCViewerTableModeView>(m_View) )
+        return table_view.keyboardResponder;
     return m_View;
 }
 

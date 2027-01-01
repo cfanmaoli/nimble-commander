@@ -29,6 +29,7 @@ public:
         uint32_t flags = 0;
         uint64_t ext_flags = 0; // EF_xxx
         int64_t size = 0;       // will be -1 if absent
+        bool no_xattrs = false; // true iff EF_NO_XATTRS was explicitly reported by kernel
     };
 
     using Callback = std::function<void(const CallbackParams &_params)>;

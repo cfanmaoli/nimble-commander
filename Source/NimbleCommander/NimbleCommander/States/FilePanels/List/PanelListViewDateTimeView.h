@@ -8,6 +8,7 @@
 @property(nonatomic) time_t time;
 @property(nonatomic) nc::utility::AdaptiveDateFormatting::Style style;
 
+- (void)setTime:(time_t)_time style:(nc::utility::AdaptiveDateFormatting::Style)_style;
 - (void)buildPresentation;
 - (void)dateChanged;
 

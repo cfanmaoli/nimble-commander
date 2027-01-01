@@ -1,7 +1,6 @@
 // Copyright (C) 2019-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "TextModeFrame.h"
 #include <Base/algo.h>
-#include <Utility/CharInfo.h>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -10,7 +9,7 @@ namespace nc::viewer {
 
 TextModeFrame::TextModeFrame(const Source &_source)
     : m_WorkingSet{_source.working_set}, m_Highlighting{_source.working_set_highlighting},
-      m_Font{base::CFPtr<CTFontRef>{_source.font}}, m_FontInfo{_source.font_info},
+      m_Font{base::CFPtr<CTFontRef>{_source.font}}, m_TabSpaces{_source.tab_spaces}, m_FontInfo{_source.font_info},
       m_WrappingWidth{_source.wrapping_width}
 {
     assert(m_WorkingSet != nullptr);
@@ -30,17 +29,15 @@ TextModeFrame::TextModeFrame(const Source &_source)
     const int *const byte_offsets = m_WorkingSet->CharactersByteOffsets();
 
     const double effective_wrap = std::max(_source.wrapping_width, monospace_width);
-    const auto starts_and_lengths =
-        SplitStringIntoLines(raw_chars, raw_len, effective_wrap, monospace_width, tab_width);
-    m_Lines.reserve(starts_and_lengths.size());
-    for( const auto &[start, len] : starts_and_lengths ) {
+    const auto split = SplitStringIntoLinesWithWidest(raw_chars, raw_len, effective_wrap, monospace_width, tab_width);
+    m_Lines.reserve(split.lines.size());
+    for( const auto &[start, len] : split.lines ) {
         m_Lines.emplace_back(start, len, byte_offsets[start], byte_offsets[start + len] - byte_offsets[start], nullptr);
     }
 
-    // Measure exact typographic width only for top candidate widest lines (or all lines when small),
-    // instead of eagerly shaping thousands of off-screen CTLineRefs on construction.
+    // Measure exact typographic width only for top-8 widest candidate lines tracked during line splitting
+    // (or all lines when small), avoiding both eager CTLine creation and a second character scan.
     double max_width = 0.0;
-    const int tab_spaces = std::max(1, _source.tab_spaces);
     if( !m_Lines.empty() ) {
         if( m_Lines.size() <= 64 ) {
             for( int i = 0; i < static_cast<int>(m_Lines.size()); ++i ) {
@@ -50,40 +47,10 @@ TextModeFrame::TextModeFrame(const Source &_source)
             }
         }
         else {
-            // Find top-8 candidate widest lines by visual column estimate (skipping combining marks
-            // and using exact integer tab columns) and measure them with CoreText.
-            struct Candidate {
-                int est_cols = -1;
-                int index = -1;
-            };
-            std::array<Candidate, 8> top{};
-            for( int i = 0; i < static_cast<int>(m_Lines.size()); ++i ) {
-                const auto &ln = m_Lines[i];
-                const int end = ln.UniCharsEnd();
-                int cols = 0;
-                for( int c_idx = ln.UniCharsStart(); c_idx < end; ++c_idx ) {
-                    const char16_t c = raw_chars[c_idx];
-                    if( c == 0x0A || c == 0x0D )
-                        continue;
-                    if( c == 0x09 )
-                        cols += tab_spaces - (cols % tab_spaces);
-                    else if( c < 0x0080 )
-                        cols += 1;
-                    else if( utility::CharInfo::IsUnicodeCombiningCharacter(c) )
-                        continue;
-                    else
-                        cols += (utility::CharInfo::WCWidthMin1(c) == 1 ? 1 : 2);
-                }
-                if( cols > top.back().est_cols ) {
-                    top.back() = {.est_cols = cols, .index = i};
-                    std::ranges::sort(top,
-                                      [](const Candidate &a, const Candidate &b) { return a.est_cols > b.est_cols; });
-                }
-            }
-            for( const auto &cand : top ) {
-                if( cand.index < 0 )
+            for( const int line_idx : split.widest_line_indices ) {
+                if( line_idx < 0 || line_idx >= static_cast<int>(m_Lines.size()) )
                     continue;
-                const auto ctline = MaterializeLine(cand.index);
+                const auto ctline = MaterializeLine(line_idx);
                 const double w = CTLineGetTypographicBounds(ctline.get(), nullptr, nullptr, nullptr);
                 max_width = std::max(max_width, w);
             }
@@ -106,11 +73,26 @@ void TextModeFrame::UpdateHighlighting(std::shared_ptr<const TextModeWorkingSetH
     const std::lock_guard lock{m_CacheMutex};
     m_Highlighting = std::move(_highlighting);
     m_HasStyles = m_Highlighting && m_Highlighting->Status() == TextModeWorkingSetHighlighting::Status::Done;
+    ++m_CacheGeneration;
     m_CTLineMap.clear();
     m_CTLineLRU.clear();
 }
 
-base::CFPtr<CTLineRef> TextModeFrame::BuildCTLineForIndex(int _index) const
+void TextModeFrame::UpdateForegroundColors(const std::array<CGColorRef, hl::kStyleCount> &_colors)
+{
+    const std::lock_guard lock{m_CacheMutex};
+    for( size_t i = 0; i < m_ForegroundColors.size(); ++i ) {
+        if( _colors[i] != nullptr )
+            m_ForegroundColors[i] = base::CFPtr<CGColorRef>{_colors[i]};
+        else
+            m_ForegroundColors[i].reset();
+    }
+    ++m_CacheGeneration;
+    m_CTLineMap.clear();
+    m_CTLineLRU.clear();
+}
+
+base::CFPtr<CTLineRef> TextModeFrame::BuildCTLineForIndex(int _index, const StyleSnapshot &_snapshot) const
 {
     const auto &line = m_Lines.at(_index);
     const int start = line.UniCharsStart();
@@ -126,17 +108,17 @@ base::CFPtr<CTLineRef> TextModeFrame::BuildCTLineForIndex(int _index) const
         base::CFPtr<CFMutableAttributedStringRef>::adopt(CFAttributedStringCreateMutable(kCFAllocatorDefault, len));
     const CFRange full_range = CFRangeMake(0, len);
     CFAttributedStringReplaceString(attr_string.get(), CFRangeMake(0, 0), line_str.get());
-    if( m_ForegroundColors[0] )
+    if( _snapshot.foreground_colors[0] )
         CFAttributedStringSetAttribute(
-            attr_string.get(), full_range, kCTForegroundColorAttributeName, m_ForegroundColors[0].get());
+            attr_string.get(), full_range, kCTForegroundColorAttributeName, _snapshot.foreground_colors[0].get());
     if( m_Font )
         CFAttributedStringSetAttribute(attr_string.get(), full_range, kCTFontAttributeName, m_Font.get());
     if( m_ParagraphStyle )
         CFAttributedStringSetAttribute(
             attr_string.get(), full_range, kCTParagraphStyleAttributeName, m_ParagraphStyle.get());
 
-    if( m_HasStyles && m_Highlighting ) {
-        const std::span<const hl::Style> styles = m_Highlighting->Styles();
+    if( _snapshot.has_styles && _snapshot.highlighting ) {
+        const std::span<const hl::Style> styles = _snapshot.highlighting->Styles();
         const size_t avail_end = std::min<size_t>(styles.size(), static_cast<size_t>(start + len));
         size_t run_start = 0;
         hl::Style current = hl::Style::Default;
@@ -144,7 +126,9 @@ base::CFPtr<CTLineRef> TextModeFrame::BuildCTLineForIndex(int _index) const
             if( run_end <= run_start || current == hl::Style::Default )
                 return;
             const size_t style_idx = static_cast<size_t>(std::to_underlying(current));
-            const auto color = (style_idx < m_ForegroundColors.size()) ? m_ForegroundColors[style_idx].get() : nullptr;
+            const auto color = (style_idx < _snapshot.foreground_colors.size())
+                                   ? _snapshot.foreground_colors[style_idx].get()
+                                   : nullptr;
             if( color != nullptr ) {
                 CFAttributedStringSetAttribute(
                     attr_string.get(),
@@ -170,30 +154,41 @@ base::CFPtr<CTLineRef> TextModeFrame::BuildCTLineForIndex(int _index) const
 
 base::CFPtr<CTLineRef> TextModeFrame::MaterializeLine(int _index) const
 {
-    {
+    while( true ) {
+        StyleSnapshot snapshot;
+        {
+            const std::lock_guard lock{m_CacheMutex};
+            if( const auto it = m_CTLineMap.find(_index); it != m_CTLineMap.end() ) {
+                m_CTLineLRU.splice(m_CTLineLRU.begin(), m_CTLineLRU, it->second);
+                return it->second->second;
+            }
+            snapshot.generation = m_CacheGeneration;
+            snapshot.foreground_colors = m_ForegroundColors;
+            snapshot.highlighting = m_Highlighting;
+            snapshot.has_styles = m_HasStyles;
+        }
+
+        base::CFPtr<CTLineRef> built = BuildCTLineForIndex(_index, snapshot);
+
         const std::lock_guard lock{m_CacheMutex};
+        if( snapshot.generation != m_CacheGeneration )
+            continue;
+
         if( const auto it = m_CTLineMap.find(_index); it != m_CTLineMap.end() ) {
             m_CTLineLRU.splice(m_CTLineLRU.begin(), m_CTLineLRU, it->second);
             return it->second->second;
         }
-    }
 
-    base::CFPtr<CTLineRef> built = BuildCTLineForIndex(_index);
-    const std::lock_guard lock{m_CacheMutex};
-    if( const auto it = m_CTLineMap.find(_index); it != m_CTLineMap.end() ) {
-        m_CTLineLRU.splice(m_CTLineLRU.begin(), m_CTLineLRU, it->second);
-        return it->second->second;
-    }
+        m_CTLineLRU.emplace_front(_index, built);
+        m_CTLineMap[_index] = m_CTLineLRU.begin();
 
-    m_CTLineLRU.emplace_front(_index, built);
-    m_CTLineMap[_index] = m_CTLineLRU.begin();
-
-    while( m_CTLineLRU.size() > kMaxCachedCTLines ) {
-        const auto &victim = m_CTLineLRU.back();
-        m_CTLineMap.erase(victim.first);
-        m_CTLineLRU.pop_back();
+        while( m_CTLineLRU.size() > kMaxCachedCTLines ) {
+            const auto &victim = m_CTLineLRU.back();
+            m_CTLineMap.erase(victim.first);
+            m_CTLineLRU.pop_back();
+        }
+        return built;
     }
-    return built;
 }
 
 int TextModeFrame::CharIndexForPosition(CGPoint _position) const
@@ -275,6 +270,33 @@ const TextModeWorkingSet &TextModeFrame::WorkingSet() const noexcept
 const nc::utility::FontGeometryInfo &TextModeFrame::FontGeometryInfo() const noexcept
 {
     return m_FontInfo;
+}
+
+CTFontRef TextModeFrame::Font() const noexcept
+{
+    return m_Font.get();
+}
+
+int TextModeFrame::TabSpaces() const noexcept
+{
+    return m_TabSpaces;
+}
+
+base::CFPtr<CGColorRef> TextModeFrame::ForegroundColor(hl::Style _style) const
+{
+    const std::lock_guard lock{m_CacheMutex};
+    const size_t idx = static_cast<size_t>(std::to_underlying(_style));
+    if( idx < m_ForegroundColors.size() && m_ForegroundColors[idx] )
+        return m_ForegroundColors[idx];
+    return m_ForegroundColors[0];
+}
+
+std::shared_ptr<const TextModeWorkingSetHighlighting> TextModeFrame::Highlighting() const
+{
+    const std::lock_guard lock{m_CacheMutex};
+    if( m_HasStyles && m_Highlighting )
+        return m_Highlighting;
+    return nullptr;
 }
 
 CGSize TextModeFrame::Bounds() const noexcept

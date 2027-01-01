@@ -87,6 +87,12 @@ static NSString *TitleForData(const data::Model *_data);
 @synthesize fileCollectorStorage = m_FileCollectorStorage;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
 
+- (void)setFileCollectorStorage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_storage
+{
+    m_FileCollectorStorage = std::move(_storage);
+    [m_ToolbarDelegate setFileCollectorStorage:m_FileCollectorStorage];
+}
+
 - (instancetype)initBaseWithFrame:(NSRect)frameRect
                           andPool:(nc::ops::Pool &)_pool
                      panelFactory:(std::function<PanelController *()>)_panel_factory
@@ -298,11 +304,11 @@ static NSString *TitleForData(const data::Model *_data);
     m_SeparatorLine.borderColor = nc::CurrentTheme()->FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
 
-    m_ToolbarDelegate =
-        [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
-                                                       actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
-                                                                operationsPool:self.operationsPool
-                                                          fileCollectorStorage:NCAppDelegate.me.fileCollectorStorage];
+    m_ToolbarDelegate = [[MainWindowFilePanelsStateToolbarDelegate alloc]
+           initWithToolsStorage:NCAppDelegate.me.externalTools
+        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
+                 operationsPool:self.operationsPool
+           fileCollectorStorage:[NCAppDelegate.me fileCollectorStorageIfLoaded]];
 
     auto views = NSDictionaryOfVariableBindings(m_SeparatorLine, m_SplitView);
     auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]-(==0)-|",
@@ -559,7 +565,7 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
 
     ui.AddMember(g_ResorationUISelectedRightTab, nc::config::Value(_state.rightTabbedHolder.selectedIndex));
 
-    const auto right_side_selected = [_state isRightController:_state.activePanelController];
+    const auto right_side_selected = [_state isRightController:_state.targetPanelController];
     ui.AddMember(g_ResorationUIFocusedSide, MakeStandaloneString(right_side_selected ? "right" : "left"));
 
     return ui;
@@ -666,8 +672,10 @@ static const std::string &SessionTag()
                     if( self.window )
                         [self ActivatePanelByController:focus];
                     // if not - memorize it, will set on Assigned
-                    else
+                    else {
                         m_LastResponder = focus.view;
+                        m_LastFocusedPanelController = focus;
+                    }
                 }
             }
         }
@@ -753,6 +761,8 @@ static const std::string &SessionTag()
     }
     else {
         [m_QLPanelAdaptor closeIfOwnedBy:self];
+        if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel )
+            [m_QLPanelAdaptor closeIfOwnedBy:collector];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
@@ -988,6 +998,14 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         [m_OverlayHost setCachedOverlay:terminal forIdentifier:NCPanelOverlayIdentifierTerminal];
         __weak MainWindowFilePanelState *weak_self = self;
         __weak FilePanelOverlappedTerminal *weak_terminal = terminal;
+        terminal.onShellFirstPrompt = [weak_self, weak_terminal] {
+            MainWindowFilePanelState *const me = weak_self;
+            FilePanelOverlappedTerminal *const active_terminal = weak_terminal;
+            if( me == nil || active_terminal == nil || me.terminalInOppositePanel != active_terminal )
+                return;
+            if( PanelController *const owner = me.panelOwningTerminalInOppositePanel )
+                [me synchronizeTerminalInOppositePanelWithPanel:owner];
+        };
         terminal.onShellDied = [weak_self, weak_terminal] {
             // The user has ended the shell, e.g. with "exit" - forget the session and bring the panel back.
             MainWindowFilePanelState *const me = weak_self;
@@ -1057,7 +1075,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
 
     if( !m_FileCollectorStorage )
-        m_FileCollectorStorage = NCAppDelegate.me.fileCollectorStorage;
+        self.fileCollectorStorage = NCAppDelegate.me.fileCollectorStorage;
 
     FileCollectorOverlay *collector = nc::objc_cast<FileCollectorOverlay>(
         [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierFileCollector]);
@@ -1069,6 +1087,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
                                                          config:GlobalConfig()];
         [m_OverlayHost setCachedOverlay:collector forIdentifier:NCPanelOverlayIdentifierFileCollector];
     }
+    collector.previewAdaptor = m_QLPanelAdaptor;
 
     if( ![m_OverlayHost showOverlay:collector onSide:side owner:_panel transient:false] )
         return nil;
@@ -1161,7 +1180,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return false;
     if( !panel.isUniform || !panel.vfs->IsNativeFS() )
         return false;
-    [terminal changeWorkingDirectory:panel.currentDirectoryPath];
+    [terminal forceChangeWorkingDirectory:panel.currentDirectoryPath];
     return true;
 }
 
@@ -1203,7 +1222,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return;
     if( !GlobalConfig().GetBool(g_ConfigOppositePanelTerminalFollowsFolder) )
         return;
-    if( _pc.isUniform && _pc.vfs->IsNativeFS() && terminal.isShellVirgin )
+    if( _pc.isUniform && _pc.vfs->IsNativeFS() && (terminal.isShellVirgin || terminal.isChDirInProgress) )
         [terminal changeWorkingDirectory:_pc.currentDirectoryPath];
 }
 
@@ -1212,6 +1231,8 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     [_panel cancelPreviewSizeCalculation];
     [m_OverlayHost dismissTransientOverlayForOwner:_panel];
     [m_QLPanelAdaptor closeIfOwnedBy:self];
+    if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel )
+        [m_QLPanelAdaptor closeIfOwnedBy:collector];
 }
 
 - (void)onShowTabsSettingChanged
@@ -1434,6 +1455,15 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (int)bidForHandlingKeyDown:(NSEvent *)_event forPanelView:(PanelView *) [[maybe_unused]] _panel_view
 {
+    constexpr NSEventModifierFlags kEscDisallowedMods =
+        NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if( _event.keyCode == 53 && (_event.modifierFlags & kEscDisallowedMods) == 0 ) {
+        if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel;
+            collector != nil && m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == collector ) {
+            return nc::panel::view::BiddingPriority::Default;
+        }
+    }
+
     const auto character = _event.charactersIgnoringModifiers;
     if( character.length == 0 )
         return nc::panel::view::BiddingPriority::Skip;
@@ -1448,6 +1478,16 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)handleKeyDown:(NSEvent *)_event forPanelView:(PanelView *) [[maybe_unused]] _panel_view
 {
+    constexpr NSEventModifierFlags kEscDisallowedMods =
+        NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if( _event.keyCode == 53 && (_event.modifierFlags & kEscDisallowedMods) == 0 ) {
+        if( FileCollectorOverlay *const collector = self.fileCollectorInOppositePanel;
+            collector != nil && m_QLPanelAdaptor.isVisible && m_QLPanelAdaptor.owner == collector ) {
+            [m_QLPanelAdaptor closeIfOwnedBy:collector];
+            return;
+        }
+    }
+
     const auto character = _event.charactersIgnoringModifiers;
     if( character.length == 0 )
         return;

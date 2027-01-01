@@ -933,6 +933,10 @@ int TrashItemAtPath(const char *_path) noexcept
             if( error != nil && [error.domain isEqualToString:NSPOSIXErrorDomain] ) {
                 errno = static_cast<int>(error.code);
             }
+            else if( error != nil && [error.domain isEqualToString:NSCocoaErrorDomain] &&
+                     error.code == NSFeatureUnsupportedError ) {
+                errno = ENOTSUP;
+            }
             else {
                 errno = EPERM;
             }

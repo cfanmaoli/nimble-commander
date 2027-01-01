@@ -43,7 +43,7 @@ DEBUG_INFORMATION_FORMAT[config=Debug]   = dwarf
 DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
 
 GCC_OPTIMIZATION_LEVEL[config=Debug]   = 0
-GCC_OPTIMIZATION_LEVEL[config=Release] = s
+GCC_OPTIMIZATION_LEVEL[config=Release] = 2
 
 // comment these to allow meaningful assembly view:
 LLVM_LTO[config=Debug]   = NO

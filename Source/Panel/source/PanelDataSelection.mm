@@ -4,8 +4,11 @@
 #include "PanelData.h"
 #include "PanelDataItemVolatileData.h"
 #include <VFS/VFS.h>
+#include <pstld/pstld.h>
 
 namespace nc::panel::data {
+
+static constexpr size_t g_ParallelSelectionMaskThreshold = 10'000;
 
 SelectionBuilder::SelectionBuilder(const Model &_pd, bool _ignore_dirs_on_mask)
     : m_Data(_pd), m_IgnoreDirectoriesOnMaskSelection(_ignore_dirs_on_mask)
@@ -17,13 +20,14 @@ std::vector<bool> SelectionBuilder::SelectionByExtension(const std::string &_ext
     auto &comparison = utility::ExtensionLowercaseComparison::Instance();
     const auto extension = comparison.ExtensionToLowercase(_extension);
     const auto empty = extension.empty();
-    const auto count = m_Data.SortedEntriesCount();
+    const auto &sorted = m_Data.SortedDirectoryEntries();
+    const size_t count = sorted.size();
 
     std::vector<bool> selection(count);
     const auto &listing = m_Data.Listing();
-    for( int i = 0, e = count; i != e; ++i ) {
-        const auto raw_index = m_Data.RawIndexForSortIndex(i);
-        selection[i] = m_Data.VolatileDataAtRawPosition(raw_index).is_selected();
+    for( size_t i = 0; i != count; ++i ) {
+        const unsigned raw_index = sorted[i];
+        selection[i] = m_Data.VolatileDataAtRawPosition(static_cast<int>(raw_index)).is_selected();
 
         if( m_IgnoreDirectoriesOnMaskSelection && listing.IsDir(raw_index) )
             continue;
@@ -44,12 +48,29 @@ std::vector<bool> SelectionBuilder::SelectionByExtension(const std::string &_ext
 
 std::vector<bool> SelectionBuilder::SelectionByMask(const utility::FileMask &_mask, bool _result_selection) const
 {
-    const auto count = m_Data.SortedEntriesCount();
+    const auto &sorted = m_Data.SortedDirectoryEntries();
+    const size_t count = sorted.size();
     std::vector<bool> selection(count);
     const auto &listing = m_Data.Listing();
-    for( int i = 0, e = count; i != e; ++i ) {
-        const auto raw_index = m_Data.RawIndexForSortIndex(i);
-        selection[i] = m_Data.VolatileDataAtRawPosition(raw_index).is_selected();
+
+    if( count >= g_ParallelSelectionMaskThreshold ) {
+        std::vector<uint8_t> flags(count);
+        pstld::transform(sorted.begin(), sorted.end(), flags.begin(), [&](const unsigned _raw_index) -> uint8_t {
+            bool sel = m_Data.VolatileDataAtRawPosition(static_cast<int>(_raw_index)).is_selected();
+            if( m_IgnoreDirectoriesOnMaskSelection && listing.IsDir(_raw_index) )
+                return sel ? 1U : 0U;
+            if( _mask.MatchName(listing.DisplayFilename(_raw_index)) )
+                sel = _result_selection;
+            return sel ? 1U : 0U;
+        });
+        for( size_t i = 0; i != count; ++i )
+            selection[i] = (flags[i] != 0U);
+        return selection;
+    }
+
+    for( size_t i = 0; i != count; ++i ) {
+        const unsigned raw_index = sorted[i];
+        selection[i] = m_Data.VolatileDataAtRawPosition(static_cast<int>(raw_index)).is_selected();
 
         if( m_IgnoreDirectoriesOnMaskSelection && listing.IsDir(raw_index) )
             continue;

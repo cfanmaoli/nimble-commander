@@ -4,6 +4,7 @@
 #include <Utility/StringExtras.h>
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace nc::core {
 
@@ -14,29 +15,44 @@ ServicesHandler::ServicesHandler(Navigator _navigator, VFSHostPtr _native_host)
     assert(m_NativeHost && m_NativeHost->IsNativeFS());
 }
 
-static NSURL *ExtractFirstURL(NSPasteboard *_pboard)
+static std::optional<std::string> ExtractFilePathFromURL(NSURL *_url)
 {
-    for( NSPasteboardItem *item in _pboard.pasteboardItems )
-        if( const auto url_string = [item stringForType:NSPasteboardTypeFileURL] )
-            if( const auto url = [NSURL URLWithString:url_string] )
-                return url;
-    return nil;
+    if( _url == nil || !_url.isFileURL )
+        return std::nullopt;
+    if( _url.host.length != 0 && [_url.host caseInsensitiveCompare:@"localhost"] != NSOrderedSame )
+        return std::nullopt;
+    NSString *const path = _url.path;
+    if( path.length == 0 || !path.isAbsolutePath )
+        return std::nullopt;
+    const char *const fs_rep = path.fileSystemRepresentationSafe;
+    if( fs_rep == nullptr || fs_rep[0] == '\0' )
+        return std::nullopt;
+    return std::string{fs_rep};
+}
+
+static std::optional<std::string> ExtractFirstFilePath(NSPasteboard *_pboard)
+{
+    for( NSPasteboardItem *item in _pboard.pasteboardItems ) {
+        if( const auto url_string = [item stringForType:NSPasteboardTypeFileURL] ) {
+            if( const auto url = [NSURL URLWithString:url_string] ) {
+                if( auto path = ExtractFilePathFromURL(url) )
+                    return path;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 void ServicesHandler::OpenFolder(NSPasteboard *_pboard,
                                  [[maybe_unused]] NSString *_user_data,
                                  [[maybe_unused]] __strong NSString **_error)
 {
-    const auto url = ExtractFirstURL(_pboard);
-    if( !url )
+    const auto path = ExtractFirstFilePath(_pboard);
+    if( !path )
         return;
 
-    auto fs_representation = url.fileSystemRepresentation;
-    if( !fs_representation )
-        return;
-
-    if( m_NativeHost->IsDirectory(fs_representation, 0) )
-        GoToFolder(fs_representation);
+    if( m_NativeHost->IsDirectory(*path, 0) )
+        GoToFolder(*path);
 }
 
 void ServicesHandler::GoToFolder(const std::string &_path)
@@ -116,9 +132,10 @@ void ServicesHandler::RevealItem(NSPasteboard *_pboard,
     std::vector<std::string> paths;
     for( NSPasteboardItem *item in _pboard.pasteboardItems ) {
         if( const auto url_string = [item stringForType:NSPasteboardTypeFileURL] ) {
-            if( const auto url = [NSURL URLWithString:url_string] )
-                if( auto path = url.fileSystemRepresentation )
-                    paths.emplace_back(path);
+            if( const auto url = [NSURL URLWithString:url_string] ) {
+                if( auto path = ExtractFilePathFromURL(url) )
+                    paths.emplace_back(std::move(*path));
+            }
         }
     }
     RevealItems(paths);

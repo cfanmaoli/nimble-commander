@@ -24,6 +24,15 @@ TEST_CASE(PREFIX "Routes source code and text files to Text mode")
     CHECK(DefaultModeForFileType("/tmp/config.json", true) == ViewMode::Text);
 }
 
+TEST_CASE(PREFIX "Routes CSV, TSV, and TAB files to Table mode")
+{
+    CHECK(ClassifyViewerFileType("/tmp/data.csv") == FileTypeGroup::Table);
+    CHECK(DefaultModeForFileType("/tmp/data.csv") == ViewMode::Table);
+    CHECK(DefaultModeForFileType("/tmp/data.CSV", true) == ViewMode::Table);
+    CHECK(DefaultModeForFileType("/tmp/export.tsv") == ViewMode::Table);
+    CHECK(DefaultModeForFileType("/tmp/records.tab") == ViewMode::Table);
+}
+
 TEST_CASE(PREFIX "Routes images, PDFs, Office documents, and media to Preview (QuickLook) mode")
 {
     CHECK(ClassifyViewerFileType("/tmp/report.pdf") == FileTypeGroup::PDFAndImage);
@@ -63,6 +72,13 @@ TEST_CASE(PREFIX "Routes archive formats to Archive mode while keeping Office ZI
     CHECK(DefaultModeForFileType("/tmp/slides.pptx") == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/book.epub") == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/doc.pages") == ViewMode::Preview);
+
+    // Unmetered legacy compression/package extensions must not route to Archive inspection mode.
+    CHECK(ClassifyViewerFileType("/tmp/old.lz") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/old.tlz") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/old.lzo") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/pkg.rpm") != FileTypeGroup::Archive);
+    CHECK(ClassifyViewerFileType("/tmp/old.z") != FileTypeGroup::Archive);
 }
 
 TEST_CASE(PREFIX "Leaves unknown and binary extensions to content analysis")
@@ -95,11 +111,13 @@ TEST_CASE(PREFIX "Applies quicklook_preferred_extensions overrides and wildcard"
 {
     using nc::viewer::FileTypeModeOptions;
 
-    const FileTypeModeOptions opts{.quicklook_preferred_extensions = "md, .HTML ; yml, zip"};
+    const FileTypeModeOptions opts{.quicklook_preferred_extensions = "md, .HTML ; yml, zip, csv"};
     CHECK(DefaultModeForFileType("/tmp/notes.md", true, opts) == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/index.html", true, opts) == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/config.YML", true, opts) == ViewMode::Preview);
     CHECK(DefaultModeForFileType("/tmp/bundle.zip", false, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/data.csv", false, opts) == ViewMode::Preview);
+    CHECK(DefaultModeForFileType("/tmp/data.tsv", false, opts) == ViewMode::Table);
     CHECK(DefaultModeForFileType("/tmp/main.cpp", true, opts) == ViewMode::Text);
     CHECK(DefaultModeForFileType("/tmp/config.json", true, opts) == ViewMode::Text);
     CHECK(DefaultModeForFileType("/tmp/archive.bin", false, opts) == std::nullopt);

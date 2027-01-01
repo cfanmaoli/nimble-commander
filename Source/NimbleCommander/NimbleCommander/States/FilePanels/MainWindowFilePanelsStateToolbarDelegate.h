@@ -23,6 +23,7 @@ class Pool;
                       operationsPool:(nc::ops::Pool &)_pool
                 fileCollectorStorage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_collector_storage;
 
+- (void)setFileCollectorStorage:(std::shared_ptr<nc::panel::FileCollectorStorage>)_collector_storage;
 - (void)updateFileCollectorState;
 
 @property(nonatomic, readonly) NSToolbar *toolbar;

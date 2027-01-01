@@ -1,14 +1,23 @@
-// Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CompressionJob.h"
+#include "../NativeBulkScan.h"
+#include <Base/StackAllocator.h>
 #include <Base/UnorderedUtil.h>
 #include <Base/algo.h>
+#include <RoutedIO/RoutedIO.h>
+#include <VFS/Native.h>
 #include <ankerl/unordered_dense.h>
 #include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
 #include <Utility/PathManip.h>
 #include <VFS/AppleDoubleEA.h>
 #include <sys/param.h>
+#include <sys/xattr.h>
+#include <typeinfo>
+#include <unistd.h>
 #include <fmt/format.h>
 
 namespace nc::ops {
@@ -75,6 +84,63 @@ const char *TarFilterOptionName(CompressionMethod _method) noexcept
             return nullptr;
     }
 }
+
+// Non-owning VFSFile adapter exposing extended attributes directly from an already-open native FD
+// so BuildAppleDoubleFromEA() can read xattrs without re-opening the path.
+class OpenFDXAttrFile final : public VFSFile
+{
+public:
+    OpenFDXAttrFile(std::string_view _path, const VFSHostPtr &_host, int _fd) : VFSFile(_path, _host), m_FD(_fd) {}
+
+    void XAttrIterateNames(const XAttrIterateNamesCallback &_handler) const override
+    {
+        if( m_FD < 0 || !_handler )
+            return;
+        char stack_buf[4096];
+        std::vector<char> heap_buf;
+        const char *data = stack_buf;
+        ssize_t ret = ::flistxattr(m_FD, stack_buf, sizeof(stack_buf), 0);
+        if( ret < 0 && errno == ERANGE ) {
+            for( int attempt = 0; attempt < 4; ++attempt ) {
+                const ssize_t needed = ::flistxattr(m_FD, nullptr, 0, 0);
+                if( needed <= 0 )
+                    return;
+                heap_buf.resize(static_cast<size_t>(needed));
+                ret = ::flistxattr(m_FD, heap_buf.data(), heap_buf.size(), 0);
+                if( ret >= 0 ) {
+                    data = heap_buf.data();
+                    break;
+                }
+                if( errno != ERANGE )
+                    return;
+            }
+        }
+        if( ret <= 0 )
+            return;
+        for( const char *s = data, *const e = data + ret; s < e; ) {
+            const std::string_view name{s};
+            if( !_handler(name) )
+                break;
+            s += name.size() + 1;
+        }
+    }
+
+    std::expected<size_t, Error>
+    XAttrGet(const std::string_view _xattr_name, void *_buffer, const size_t _buf_size) const override
+    {
+        if( m_FD < 0 )
+            return std::unexpected(Error{Error::POSIX, EINVAL});
+        StackAllocator alloc;
+        const std::pmr::string name(_xattr_name, &alloc);
+        const ssize_t ret = ::fgetxattr(m_FD, name.c_str(), _buffer, _buf_size, 0, 0);
+        if( ret < 0 )
+            return std::unexpected(Error{Error::POSIX, errno});
+        return static_cast<size_t>(ret);
+    }
+
+private:
+    int m_FD = -1;
+};
 
 } // namespace
 
@@ -148,6 +214,10 @@ CompressionJob::CompressionJob(std::vector<VFSListingItem> _src_files,
 
 CompressionJob::~CompressionJob()
 {
+    if( m_ArchiveEntry != nullptr ) {
+        archive_entry_free(m_ArchiveEntry);
+        m_ArchiveEntry = nullptr;
+    }
     if( m_Archive != nullptr ) {
         archive_write_free(m_Archive);
         m_Archive = nullptr;
@@ -161,6 +231,15 @@ CompressionJob::~CompressionJob()
     }
     if( m_TargetCreated && !m_TargetCommitted && IsStopped() && m_DstVFS )
         std::ignore = m_DstVFS->Unlink(m_TargetArchivePath);
+}
+
+struct archive_entry *CompressionJob::PrepareArchiveEntry()
+{
+    if( m_ArchiveEntry == nullptr )
+        m_ArchiveEntry = archive_entry_new();
+    else
+        archive_entry_clear(m_ArchiveEntry);
+    return m_ArchiveEntry;
 }
 
 void CompressionJob::Perform()
@@ -460,8 +539,7 @@ CompressionJob::ProcessSymlinkItem(int _index, const std::string &_relative_path
         }
     }
 
-    const auto entry = archive_entry_new();
-    const auto entry_cleanup = at_scope_end([&] { archive_entry_free(entry); });
+    const auto entry = PrepareArchiveEntry();
     archive_entry_set_pathname(entry, _relative_path.c_str());
     archive_entry_copy_stat(entry, stat);
     archive_entry_set_symlink(entry, symlink.c_str());
@@ -481,28 +559,53 @@ CompressionJob::ProcessDirectoryItem(int _index, const std::string &_relative_pa
     const auto meta = m_Source->metas[_index];
     auto &vfs = *m_Source->base_hosts[meta.base_vfs_indx];
 
+    bool known_no_xattrs = false;
+    struct ::stat native_stat{};
+    bool have_native_stat = false;
     VFSStat vfs_stat;
-    while( true ) {
-        const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, VFSFlags::F_NoFollow);
-        if( exp_stat ) {
-            vfs_stat = *exp_stat;
-            break;
+
+    if( CanUseNativeBulkScan(vfs) ) {
+        while( true ) {
+            if( LStatNativePathWithXAttrHint(_full_path.c_str(), native_stat, known_no_xattrs) == 0 ) {
+                have_native_stat = true;
+                break;
+            }
+            switch( m_SourceAccessError(Error{Error::POSIX, errno}, _full_path, vfs) ) {
+                case SourceAccessErrorResolution::Stop:
+                    Stop();
+                    return StepResult::Stopped;
+                case SourceAccessErrorResolution::Skip:
+                    return StepResult::Skipped;
+                case SourceAccessErrorResolution::Retry:
+                    continue;
+            }
         }
-        switch( m_SourceAccessError(exp_stat.error(), _full_path, vfs) ) {
-            case SourceAccessErrorResolution::Stop:
-                Stop();
-                return StepResult::Stopped;
-            case SourceAccessErrorResolution::Skip:
-                return StepResult::Skipped;
-            case SourceAccessErrorResolution::Retry:
-                continue;
+    }
+    else {
+        while( true ) {
+            const std::expected<VFSStat, Error> exp_stat = vfs.Stat(_full_path, VFSFlags::F_NoFollow);
+            if( exp_stat ) {
+                vfs_stat = *exp_stat;
+                break;
+            }
+            switch( m_SourceAccessError(exp_stat.error(), _full_path, vfs) ) {
+                case SourceAccessErrorResolution::Stop:
+                    Stop();
+                    return StepResult::Stopped;
+                case SourceAccessErrorResolution::Skip:
+                    return StepResult::Skipped;
+                case SourceAccessErrorResolution::Retry:
+                    continue;
+            }
         }
     }
 
-    auto entry = archive_entry_new();
-    const auto entry_cleanup = at_scope_end([&] { archive_entry_free(entry); });
+    const auto entry = PrepareArchiveEntry();
     archive_entry_set_pathname(entry, _relative_path.c_str());
-    archive_entry_copy_stat(entry, vfs_stat);
+    if( have_native_stat )
+        ::archive_entry_copy_stat(entry, &native_stat);
+    else
+        archive_entry_copy_stat(entry, vfs_stat);
     const auto head_write_rc = archive_write_header(m_Archive, entry);
     if( head_write_rc < 0 ) {
         m_TargetWriteError(m_TargetFileLastError.value_or(Error{Error::POSIX, EINVAL}), m_TargetArchivePath, *m_DstVFS);
@@ -510,12 +613,17 @@ CompressionJob::ProcessDirectoryItem(int _index, const std::string &_relative_pa
         return StepResult::Stopped;
     }
 
-    if( !IsEncrypted() ) {
+    if( !IsEncrypted() && !known_no_xattrs ) {
         // we can't support encrypted EAs due to lack of read support in LA
         const std::expected<std::shared_ptr<VFSFile>, Error> src_file = vfs.CreateFile(_full_path);
         if( src_file && (*src_file)->Open(VFSFlags::OF_Read | VFSFlags::OF_Directory) ) {
             const std::string name_wo_slash = {std::begin(_relative_path), std::end(_relative_path) - 1};
-            WriteEAsIfAny(**src_file, m_Archive, name_wo_slash);
+            if( !WriteEAsIfAny(**src_file, m_Archive, name_wo_slash) ) {
+                m_TargetWriteError(
+                    m_TargetFileLastError.value_or(Error{Error::POSIX, EIO}), m_TargetArchivePath, *m_DstVFS);
+                Stop();
+                return StepResult::Stopped;
+            }
         }
     }
 
@@ -527,6 +635,157 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
 {
     const auto meta = m_Source->metas[_index];
     auto &vfs = *m_Source->base_hosts[meta.base_vfs_indx];
+
+    if( vfs.IsNativeFS() && typeid(vfs) == typeid(vfs::NativeHost) ) {
+        auto &io = routedio::RoutedIO::Default;
+        int fd = -1;
+        NativeFDStatWithHints fd_hints{};
+
+        while( true ) {
+            int open_flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_SHLOCK;
+            fd = io.open(_full_path.c_str(), open_flags);
+            if( fd < 0 ) {
+                open_flags &= ~O_SHLOCK;
+                fd = io.open(_full_path.c_str(), open_flags);
+            }
+            if( fd >= 0 ) {
+                int stat_err = 0;
+                bool stat_ok = (FStatNativeFDWithHints(fd, fd_hints) == 0);
+                if( !stat_ok )
+                    stat_err = errno;
+                if( stat_ok && (fd_hints.st.st_flags & SF_DATALESS) != 0 ) {
+                    // Reopen without O_NONBLOCK or O_SHLOCK to materialize cloud-only FileProvider files.
+                    ::close(fd);
+                    fd = io.open(_full_path.c_str(), open_flags & ~(O_NONBLOCK | O_SHLOCK));
+                    if( fd >= 0 ) {
+                        stat_ok = (FStatNativeFDWithHints(fd, fd_hints) == 0);
+                        if( !stat_ok ) {
+                            stat_err = errno;
+                        }
+                        else if( (fd_hints.st.st_flags & SF_DATALESS) != 0 && fd_hints.st.st_size == 0 ) {
+                            // Materialization failed to hydrate the dataless stub.
+                            stat_ok = false;
+                            stat_err = EIO;
+                        }
+                    }
+                    else {
+                        stat_ok = false;
+                        stat_err = errno;
+                    }
+                }
+                else if( stat_ok ) {
+                    const int fl = ::fcntl(fd, F_GETFL);
+                    if( fl >= 0 )
+                        std::ignore = ::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+                }
+
+                if( stat_ok && S_ISREG(fd_hints.st.st_mode) )
+                    break;
+
+                const int err = stat_ok ? (S_ISDIR(fd_hints.st.st_mode) ? EISDIR : EINVAL) : stat_err;
+                if( fd >= 0 ) {
+                    ::close(fd);
+                    fd = -1;
+                }
+                errno = err;
+            }
+            switch( m_SourceAccessError(Error{Error::POSIX, errno}, _full_path, vfs) ) {
+                case SourceAccessErrorResolution::Stop:
+                    Stop();
+                    return StepResult::Stopped;
+                case SourceAccessErrorResolution::Skip:
+                    return StepResult::Skipped;
+                case SourceAccessErrorResolution::Retry:
+                    continue;
+            }
+        }
+        const auto close_fd = at_scope_end([&] {
+            if( fd >= 0 )
+                ::close(fd);
+        });
+
+        const auto entry = PrepareArchiveEntry();
+        archive_entry_set_pathname(entry, _relative_path.c_str());
+        ::archive_entry_copy_stat(entry, &fd_hints.st);
+        const auto head_write_rc = archive_write_header(m_Archive, entry);
+        if( head_write_rc < 0 ) {
+            m_TargetWriteError(
+                m_TargetFileLastError.value_or(Error{Error::POSIX, EINVAL}), m_TargetArchivePath, *m_DstVFS);
+            Stop();
+            return StepResult::Stopped;
+        }
+
+        if( !m_ReadBuffer )
+            m_ReadBuffer = std::make_unique<char[]>(m_ReadBufferCapacity);
+
+        uint64_t remaining = static_cast<uint64_t>(std::max<off_t>(fd_hints.st.st_size, 0));
+        while( remaining > 0 ) {
+            if( BlockIfPaused(); IsStopped() )
+                return StepResult::Stopped;
+
+            const size_t to_read = static_cast<size_t>(std::min<uint64_t>(remaining, m_ReadBufferCapacity));
+            const ssize_t n_read = ::read(fd, m_ReadBuffer.get(), to_read);
+            if( n_read < 0 ) {
+                if( errno == EINTR )
+                    continue;
+                switch( m_SourceReadError(Error{Error::POSIX, errno}, _full_path, vfs) ) {
+                    case SourceReadErrorResolution::Stop:
+                        Stop();
+                        return StepResult::Stopped;
+                    case SourceReadErrorResolution::Skip:
+                        return StepResult::Skipped;
+                }
+            }
+            if( n_read == 0 )
+                break;
+
+            remaining -= static_cast<uint64_t>(n_read);
+            ssize_t to_write = n_read;
+            const char *write_ptr = m_ReadBuffer.get();
+            ssize_t la_rc = 0;
+            do {
+                la_rc = archive_write_data(m_Archive, write_ptr, static_cast<size_t>(to_write));
+                if( la_rc > 0 ) {
+                    to_write -= la_rc;
+                    write_ptr += la_rc;
+                }
+                else {
+                    la_rc = -1;
+                    break;
+                }
+            } while( to_write > 0 );
+
+            if( la_rc < 0 ) {
+                m_TargetWriteError(
+                    m_TargetFileLastError.value_or(Error{Error::POSIX, EINVAL}), m_TargetArchivePath, *m_DstVFS);
+                Stop();
+                return StepResult::Stopped;
+            }
+
+            Statistics().CommitProcessed(Statistics::SourceType::Bytes, static_cast<uint64_t>(n_read));
+        }
+
+        if( remaining > 0 ) {
+            // Source shrunk or hit early EOF after archive_write_header() already declared the full
+            // size; abort cleanly rather than letting libarchive zero-pad TAR or emit a truncated entry.
+            std::ignore = m_SourceReadError(Error{Error::POSIX, EIO}, _full_path, vfs);
+            Stop();
+            return StepResult::Stopped;
+        }
+
+        if( !IsEncrypted() && !fd_hints.known_no_xattrs ) {
+            // Read xattrs directly from the already-open FD without re-opening the path.
+            OpenFDXAttrFile fd_xattrs{_full_path, vfs.shared_from_this(), fd};
+            if( !WriteEAsIfAny(fd_xattrs, m_Archive, _relative_path) ) {
+                m_TargetWriteError(
+                    m_TargetFileLastError.value_or(Error{Error::POSIX, EIO}), m_TargetArchivePath, *m_DstVFS);
+                Stop();
+                return StepResult::Stopped;
+            }
+        }
+
+        return StepResult::Done;
+    }
 
     VFSStat stat;
     while( true ) {
@@ -570,9 +829,7 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
         }
     }
 
-    const auto entry = archive_entry_new();
-    const auto entry_cleanup = at_scope_end([&] { archive_entry_free(entry); });
-
+    const auto entry = PrepareArchiveEntry();
     archive_entry_set_pathname(entry, _relative_path.c_str());
     archive_entry_copy_stat(entry, stat);
     const auto head_write_rc = archive_write_header(m_Archive, entry);
@@ -626,7 +883,12 @@ CompressionJob::ProcessRegularItem(int _index, const std::string &_relative_path
 
     if( !IsEncrypted() ) {
         // we can't support encrypted EAs due to lack of read support in LA
-        WriteEAsIfAny(src_file, m_Archive, _relative_path);
+        if( !WriteEAsIfAny(src_file, m_Archive, _relative_path) ) {
+            m_TargetWriteError(
+                m_TargetFileLastError.value_or(Error{Error::POSIX, EIO}), m_TargetArchivePath, *m_DstVFS);
+            Stop();
+            return StepResult::Stopped;
+        }
     }
 
     return StepResult::Done;
@@ -655,14 +917,138 @@ const std::string &CompressionJob::TargetArchivePath() const
 std::optional<CompressionJob::Source> CompressionJob::ScanItems()
 {
     Source source;
+    std::vector<char> bulk_scratch;
     for( const auto &item : m_InitialListingItems )
-        if( !ScanItem(item, source) )
+        if( !ScanItem(item, source, bulk_scratch) )
             return std::nullopt;
 
     return std::move(source);
 }
 
-bool CompressionJob::ScanItem(const VFSListingItem &_item, Source &_ctx)
+bool CompressionJob::ScanDirectoryContents(const std::string &_dir_path,
+                                           unsigned _vfs_no,
+                                           unsigned _basepath_no,
+                                           const base::chained_strings::node *_dir_node,
+                                           Source &_ctx,
+                                           std::vector<char> &_bulk_scratch)
+{
+    auto &vfs = *_ctx.base_hosts[_vfs_no];
+    if( CanUseNativeBulkScan(vfs) ) {
+        while( true ) {
+            auto bulk =
+                ReadNativeDirBulk(_dir_path, BulkScanAttrs::Basic, /*_follow_symlinks=*/false, _bulk_scratch, [this] {
+                    if( BlockIfPaused(); IsStopped() )
+                        return true;
+                    return false;
+                });
+            if( bulk.status == BulkScanStatus::Cancelled || IsStopped() )
+                return false;
+            if( bulk.status == BulkScanStatus::Unsupported )
+                break; // fall back to IterateDirectoryListing + Stat
+            if( bulk.status == BulkScanStatus::AccessError ) {
+                switch( m_SourceScanError(Error{Error::POSIX, bulk.error_code}, _dir_path, vfs) ) {
+                    case SourceScanErrorResolution::Stop:
+                        Stop();
+                        return false;
+                    case SourceScanErrorResolution::Skip:
+                        return true;
+                    case SourceScanErrorResolution::Retry:
+                        continue;
+                }
+            }
+
+            for( const auto &entry : bulk.entries ) {
+                if( BlockIfPaused(); IsStopped() )
+                    return false;
+
+                const std::string child_full = fmt::format("{}/{}", _dir_path, entry.name);
+                if( entry.error != 0 ) {
+                    switch( m_SourceScanError(Error{Error::POSIX, entry.error}, child_full, vfs) ) {
+                        case SourceScanErrorResolution::Stop:
+                            Stop();
+                            return false;
+                        case SourceScanErrorResolution::Skip:
+                            continue;
+                        case SourceScanErrorResolution::Retry:
+                            if( !ScanItem(
+                                    child_full, entry.name, _vfs_no, _basepath_no, _dir_node, _ctx, _bulk_scratch) )
+                                return false;
+                            continue;
+                    }
+                }
+
+                Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
+
+                if( S_ISREG(entry.stat.mode) ) {
+                    Source::ItemMeta meta;
+                    meta.base_vfs_indx = static_cast<uint16_t>(_vfs_no);
+                    meta.base_path_indx = _basepath_no;
+                    _ctx.metas.emplace_back(meta);
+                    _ctx.filenames.push_back(entry.name, _dir_node);
+                    Statistics().CommitEstimated(Statistics::SourceType::Bytes, entry.stat.size);
+                }
+                else if( S_ISLNK(entry.stat.mode) ) {
+                    Source::ItemMeta meta;
+                    meta.base_vfs_indx = static_cast<uint16_t>(_vfs_no);
+                    meta.base_path_indx = _basepath_no;
+                    meta.flags = Source::ItemFlags::symlink;
+                    _ctx.metas.emplace_back(meta);
+                    _ctx.filenames.push_back(entry.name, _dir_node);
+                }
+                else if( S_ISDIR(entry.stat.mode) ) {
+                    Source::ItemMeta meta;
+                    meta.base_vfs_indx = static_cast<uint16_t>(_vfs_no);
+                    meta.base_path_indx = _basepath_no;
+                    meta.flags = Source::ItemFlags::is_dir;
+                    _ctx.metas.emplace_back(meta);
+                    _ctx.filenames.push_back(entry.name + "/", _dir_node);
+                    const auto subdir_node = &_ctx.filenames.back();
+                    if( !ScanDirectoryContents(child_full, _vfs_no, _basepath_no, subdir_node, _ctx, _bulk_scratch) )
+                        return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    std::vector<std::string> directory_entries;
+    while( true ) {
+        const auto callback = [&](const VFSDirEnt &_dirent) {
+            if( BlockIfPaused(); IsStopped() )
+                return false;
+            directory_entries.emplace_back(_dirent.name);
+            return true;
+        };
+        const std::expected<void, Error> rc = vfs.IterateDirectoryListing(_dir_path, callback);
+        if( IsStopped() )
+            return false;
+        if( rc )
+            break;
+        switch( m_SourceScanError(rc.error(), _dir_path, vfs) ) {
+            case SourceScanErrorResolution::Stop:
+                Stop();
+                return false;
+            case SourceScanErrorResolution::Skip:
+                return true;
+            case SourceScanErrorResolution::Retry:
+                continue;
+        }
+    }
+
+    for( const std::string &filename : directory_entries )
+        if( !ScanItem(fmt::format("{}/{}", _dir_path, filename),
+                      filename,
+                      _vfs_no,
+                      _basepath_no,
+                      _dir_node,
+                      _ctx,
+                      _bulk_scratch) )
+            return false;
+
+    return true;
+}
+
+bool CompressionJob::ScanItem(const VFSListingItem &_item, Source &_ctx, std::vector<char> &_bulk_scratch)
 {
     if( BlockIfPaused(); IsStopped() )
         return false;
@@ -691,39 +1077,9 @@ bool CompressionJob::ScanItem(const VFSListingItem &_item, Source &_ctx)
         meta.flags = Source::ItemFlags::is_dir;
         _ctx.metas.emplace_back(meta);
         _ctx.filenames.push_back(std::string{_item.Filename()} + "/", nullptr);
-        auto &host = *_item.Host();
-
-        std::vector<std::string> directory_entries;
-        while( true ) {
-            const auto callback = [&](const VFSDirEnt &_dirent) {
-                if( BlockIfPaused(); IsStopped() )
-                    return false;
-                directory_entries.emplace_back(_dirent.name);
-                return true;
-            };
-            const std::expected<void, Error> rc = host.IterateDirectoryListing(_item.Path(), callback);
-            if( IsStopped() )
-                return false;
-            if( rc )
-                break;
-            switch( m_SourceScanError(rc.error(), _item.Path(), host) ) {
-                case SourceScanErrorResolution::Stop:
-                    Stop();
-                    return false;
-                case SourceScanErrorResolution::Skip:
-                    return true;
-                case SourceScanErrorResolution::Retry:
-                    continue;
-            }
-        }
-
         const auto directory_node = &_ctx.filenames.back();
-        for( const std::string &filename : directory_entries ) {
-            const auto scan_ok = ScanItem(
-                _item.Path() + "/" + filename, filename, meta.base_vfs_indx, meta.base_path_indx, directory_node, _ctx);
-            if( !scan_ok )
-                return false;
-        }
+        return ScanDirectoryContents(
+            _item.Path(), meta.base_vfs_indx, meta.base_path_indx, directory_node, _ctx, _bulk_scratch);
     }
     return true;
 }
@@ -733,7 +1089,8 @@ bool CompressionJob::ScanItem(const std::string &_full_path,
                               unsigned _vfs_no,
                               unsigned _basepath_no,
                               const base::chained_strings::node *_prefix,
-                              Source &_ctx)
+                              Source &_ctx,
+                              std::vector<char> &_bulk_scratch)
 {
     if( BlockIfPaused(); IsStopped() )
         return false;
@@ -783,40 +1140,8 @@ bool CompressionJob::ScanItem(const std::string &_full_path,
         meta.flags = Source::ItemFlags::is_dir;
         _ctx.metas.emplace_back(meta);
         _ctx.filenames.push_back(_filename + "/", _prefix);
-
-        std::vector<std::string> directory_entries;
-        while( true ) {
-            const auto callback = [&](const VFSDirEnt &_dirent) {
-                if( BlockIfPaused(); IsStopped() )
-                    return false;
-                directory_entries.emplace_back(_dirent.name);
-                return true;
-            };
-            const std::expected<void, Error> rc = vfs->IterateDirectoryListing(_full_path, callback);
-            if( IsStopped() )
-                return false;
-            if( rc )
-                break;
-            switch( m_SourceScanError(rc.error(), _full_path, *vfs) ) {
-                case SourceScanErrorResolution::Stop:
-                    Stop();
-                    return false;
-                case SourceScanErrorResolution::Skip:
-                    return true;
-                case SourceScanErrorResolution::Retry:
-                    continue;
-            }
-        }
-
         const auto directory_node = &_ctx.filenames.back();
-        for( const std::string &filename : directory_entries )
-            if( !ScanItem(fmt::format("{}/{}", _full_path, filename),
-                          filename,
-                          meta.base_vfs_indx,
-                          meta.base_path_indx,
-                          directory_node,
-                          _ctx) )
-                return false;
+        return ScanDirectoryContents(_full_path, _vfs_no, _basepath_no, directory_node, _ctx, _bulk_scratch);
     }
 
     return true;
@@ -892,27 +1217,22 @@ bool CompressionJob::WriteEAs(struct archive *_a,
                               std::string_view _name)
 {
     const std::string metadata_path = fmt::format("__MACOSX/{}._{}", _path, _name);
-    struct archive_entry *entry = archive_entry_new();
+    struct archive_entry *const entry = PrepareArchiveEntry();
     archive_entry_set_pathname(entry, metadata_path.c_str());
-    archive_entry_set_size(entry, _md.size());
+    archive_entry_set_size(entry, static_cast<la_int64_t>(_md.size()));
     archive_entry_set_filetype(entry, AE_IFREG);
     archive_entry_set_perm(entry, 0644);
-    if( archive_write_header(_a, entry) < 0 ) {
-        archive_entry_free(entry);
+    if( archive_write_header(_a, entry) < 0 )
         return false;
-    }
     const auto *write_ptr = _md.data();
     size_t to_write = _md.size();
     while( to_write > 0 ) {
         const ssize_t ret = archive_write_data(_a, write_ptr, to_write);
-        if( ret <= 0 ) {
-            archive_entry_free(entry);
+        if( ret <= 0 )
             return false;
-        }
         write_ptr += ret;
         to_write -= static_cast<size_t>(ret);
     }
-    archive_entry_free(entry);
 
     return true;
 }

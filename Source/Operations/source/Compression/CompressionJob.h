@@ -63,13 +63,20 @@ private:
 
     void Perform() override;
     std::optional<Source> ScanItems();
-    bool ScanItem(const VFSListingItem &_item, Source &_ctx);
+    bool ScanItem(const VFSListingItem &_item, Source &_ctx, std::vector<char> &_bulk_scratch);
     bool ScanItem(const std::string &_full_path,
                   const std::string &_filename,
                   unsigned _vfs_no,
                   unsigned _basepath_no,
                   const base::chained_strings::node *_prefix,
-                  Source &_ctx);
+                  Source &_ctx,
+                  std::vector<char> &_bulk_scratch);
+    bool ScanDirectoryContents(const std::string &_dir_path,
+                               unsigned _vfs_no,
+                               unsigned _basepath_no,
+                               const base::chained_strings::node *_dir_node,
+                               Source &_ctx,
+                               std::vector<char> &_bulk_scratch);
     bool BuildArchive(const std::string &_proposed_arcname);
     void ProcessItems();
     void ProcessItem(const base::chained_strings::node &_node, int _index);
@@ -79,6 +86,7 @@ private:
 
     std::string FindSuitableFilename(const std::string &_proposed_arcname) const;
     bool IsEncrypted() const noexcept;
+    struct ::archive_entry *PrepareArchiveEntry();
 
     static ssize_t WriteCallback(struct archive *_archive, void *_client_data, const void *_buffer, size_t _length);
     static int CloseCallback(struct archive *_archive, void *_client_data);
@@ -86,9 +94,8 @@ private:
     ssize_t WriteCallback(struct archive *_archive, const void *_buffer, size_t _length);
     bool FlushWriteBuffer();
 
-    static bool
-    WriteEAs(struct ::archive *_a, std::span<const std::byte> _md, std::string_view _path, std::string_view _name);
-    static bool WriteEAsIfAny(VFSFile &_src, struct ::archive *_a, std::string_view _source_fn);
+    bool WriteEAs(struct ::archive *_a, std::span<const std::byte> _md, std::string_view _path, std::string_view _name);
+    bool WriteEAsIfAny(VFSFile &_src, struct ::archive *_a, std::string_view _source_fn);
     static void archive_entry_copy_stat(struct ::archive_entry *_ae, const VFSStat &_vfs_stat);
 
     std::vector<VFSListingItem> m_InitialListingItems;
@@ -99,6 +106,7 @@ private:
     CompressionOptions m_Options;
 
     struct ::archive *m_Archive = nullptr;
+    struct ::archive_entry *m_ArchiveEntry = nullptr;
     std::shared_ptr<VFSFile> m_TargetFile;
     static constexpr size_t m_WriteBufferCapacity = size_t{256} * 1024;
     static constexpr size_t m_ReadBufferCapacity = size_t{256} * 1024;

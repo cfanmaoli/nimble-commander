@@ -1,5 +1,6 @@
 // Copyright (C) 2026 NC Fork contributors. Subject to GNU General Public License version 3.
 #include "FileCollectorOverlay.h"
+#include "QuickLookPanel.h"
 #include "../DragReceiver.h"
 #include "../DragSender.h"
 #include "../FilesDraggingSource.h"
@@ -21,8 +22,10 @@
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Alert.h>
+#include <NimbleCommander/Core/ExternalTerminal.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/GeneralUI/AskForPasswordWindowController.h>
 #include <NimbleCommander/States/MainWindowController.h>
 #include <Operations/Copying.h>
 #include <Panel/PanelDataFilter.h>
@@ -30,11 +33,14 @@
 #include <Utility/ActionShortcut.h>
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/ByteCountFormatter.h>
+#include <Utility/ExtensionLowercaseComparison.h>
 #include <Utility/ObjCpp.h>
 #include <Utility/Pinyin.h>
 #include <Utility/StringExtras.h>
 #include <VFS/Native.h>
+#include <VFS/VFSArchiveProxy.h>
 #include <VFS/VFSListingInput.h>
+#include <VFS/VFSPath.h>
 #include <QuartzCore/QuartzCore.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <algorithm>
@@ -128,10 +134,30 @@ bool MatchesActionShortcut(nc::utility::ActionShortcut _event_sc,
     });
 }
 
-bool HasFilenameExtension(std::string_view _filename) noexcept
+std::string_view FilenameExtension(std::string_view _filename) noexcept
 {
     const size_t dot = _filename.rfind('.');
-    return dot != std::string_view::npos && dot > 0 && dot + 1 < _filename.size();
+    if( dot == std::string_view::npos || dot == 0 || dot + 1 >= _filename.size() )
+        return {};
+    return _filename.substr(dot + 1);
+}
+
+bool HasFilenameExtension(std::string_view _filename) noexcept
+{
+    return !FilenameExtension(_filename).empty();
+}
+
+bool IsArchiveFilename(std::string_view _filename, const nc::config::Config *_config) noexcept
+{
+    const auto ext = FilenameExtension(_filename);
+    if( ext.empty() )
+        return false;
+    if( _config != nullptr && _config->Has("filePanel.general.archivesExtensionsWhitelist") ) {
+        const nc::utility::ExtensionsLowercaseList archive_extensions(
+            _config->GetString("filePanel.general.archivesExtensionsWhitelist"));
+        return archive_extensions.contains(ext);
+    }
+    return nc::panel::IsExtensionInArchivesWhitelist(ext);
 }
 
 NSString *Loc(NSString *_key)
@@ -327,10 +353,14 @@ IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> 
         return base;
 
     const bool is_unmounted = (_item.status == CollectedItemStatus::Unmounted);
+    NSString *const badged_key = [key stringByAppendingString:(is_unmounted ? @"#unmounted" : @"#missing")];
+    if( NSImage *const cached_badged = [_cache objectForKey:badged_key] )
+        return cached_badged;
+
     NSString *const symbol_name = is_unmounted ? @"eject.circle.fill" : @"exclamationmark.circle.fill";
     NSColor *const badge_color = is_unmounted ? NSColor.systemOrangeColor : NSColor.systemRedColor;
 
-    return [NSImage
+    NSImage *const badged = [NSImage
          imageWithSize:NSMakeSize(24, 24)
                flipped:NO
         drawingHandler:^BOOL(NSRect _rect) {
@@ -350,6 +380,9 @@ IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> 
           }
           return YES;
         }];
+    if( badged != nil )
+        [_cache setObject:badged forKey:badged_key];
+    return badged;
 }
 
 std::vector<CollectedItemInput> ExtractNativeItemsFromPasteboard(NSPasteboard *_pb, size_t *_non_native_count)
@@ -467,11 +500,9 @@ NSColor *UnmountedTintColor(bool _is_dark)
     return [NSColor.systemOrangeColor colorWithAlphaComponent:_is_dark ? 0.14 : 0.08];
 }
 
-bool ThemeIsDark(const nc::Theme &_theme)
+bool ThemeIsDark(const nc::Theme &_theme) noexcept
 {
-    const NSAppearanceName matched =
-        [_theme.Appearance() bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
-    return [matched isEqualToString:NSAppearanceNameDarkAqua];
+    return _theme.AppearanceType() == nc::ThemeAppearance::Dark;
 }
 
 NSButton *MakeCompactIconButton(NSString *_symbol, NSString *_tooltip, id _target, SEL _action)
@@ -2221,10 +2252,12 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     nc::config::Config *m_Config;
     std::unique_ptr<FileCollectorWatcher> m_Watcher;
     __weak PanelController *m_OwnerPanel;
+    __weak NCPanelQLPanelAdaptor *m_PreviewAdaptor;
 
     // Subscriptions
     nc::base::ObservableBase::ObservationTicket m_StorageCollectionsTicket;
     nc::base::ObservableBase::ObservationTicket m_StorageStatusTicket;
+    FileCollectorStorage::PersistenceStatusTicket m_StoragePersistenceTicket;
     nc::base::ObservableBase::ObservationTicket m_ThemeTicket;
     std::array<nc::config::Token, 5> m_QuickSearchConfigTokens;
 
@@ -2284,6 +2317,12 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     NSButton *m_QuickFilterClearButton;
     NCFileCollectorSeparatorLine *m_TabSeparator;
 
+    NSView *m_PersistenceBanner;
+    NSImageView *m_PersistenceBannerIcon;
+    NSTextField *m_PersistenceBannerLabel;
+    NCFileCollectorSeparatorLine *m_PersistenceBannerSeparator;
+    NSLayoutConstraint *m_PersistenceBannerHeightConstraint;
+
     NSView *m_NoticeBar;
     NSTextField *m_NoticeLabel;
 
@@ -2302,6 +2341,8 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     NSButton *m_MoveButton;
     NSButton *m_ClearButton;
 }
+
+@synthesize previewAdaptor = m_PreviewAdaptor;
 
 - (instancetype)initWithFrame:(NSRect)_frame
                       storage:(std::shared_ptr<FileCollectorStorage>)_storage
@@ -2348,6 +2389,13 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             dispatch_to_main_queue([weak_self] {
                 if( FileCollectorOverlay *const me = weak_self )
                     [me reloadAll];
+            });
+        });
+
+        m_StoragePersistenceTicket = m_Storage->ObservePersistenceStatus([weak_self](bool /*_failed*/) {
+            dispatch_to_main_queue([weak_self] {
+                if( FileCollectorOverlay *const me = weak_self )
+                    [me updatePersistenceBanner];
             });
         });
 
@@ -2445,8 +2493,16 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_OwnerPanel = _new_owner;
 }
 
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if( self.window == nil )
+        [m_PreviewAdaptor closeIfOwnedBy:self];
+}
+
 - (void)overlayDidDetach
 {
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [m_TabScrollView stopAutoScroll];
     [m_TableView clearHoveredRow];
     [NCPanelFilenameHoverController.shared hideImmediately];
@@ -2460,6 +2516,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 
 - (void)teardownOverlay
 {
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [m_TabScrollView stopAutoScroll];
     [m_TableView clearHoveredRow];
     ++m_SoftTimeoutGen;
@@ -2474,6 +2531,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_Watcher->StopWatching();
     m_StorageCollectionsTicket = {};
     m_StorageStatusTicket = {};
+    m_StoragePersistenceTicket = {};
     m_ThemeTicket = {};
     m_QuickSearchConfigTokens = {};
     m_PendingRenameCollectionId.clear();
@@ -2605,6 +2663,36 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_TabSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
     m_TabSeparator.translatesAutoresizingMaskIntoConstraints = false;
 
+    // Persistent warning banner for unreadable storage file or disk write failures (hidden when healthy)
+    m_PersistenceBanner = [[NSView alloc] initWithFrame:NSZeroRect];
+    m_PersistenceBanner.translatesAutoresizingMaskIntoConstraints = false;
+    m_PersistenceBanner.wantsLayer = true;
+    m_PersistenceBanner.layer.masksToBounds = true;
+    m_PersistenceBanner.hidden = true;
+
+    m_PersistenceBannerIcon = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    m_PersistenceBannerIcon.translatesAutoresizingMaskIntoConstraints = false;
+    m_PersistenceBannerIcon.imageScaling = NSImageScaleProportionallyDown;
+    NSImageSymbolConfiguration *const warn_cfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightSemibold];
+    m_PersistenceBannerIcon.image = [[NSImage imageWithSystemSymbolName:@"exclamationmark.triangle.fill"
+                                               accessibilityDescription:nil] imageWithSymbolConfiguration:warn_cfg];
+
+    m_PersistenceBannerLabel = [NSTextField labelWithString:@""];
+    m_PersistenceBannerLabel.translatesAutoresizingMaskIntoConstraints = false;
+    m_PersistenceBannerLabel.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    m_PersistenceBannerLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    m_PersistenceBannerLabel.maximumNumberOfLines = 1;
+    [m_PersistenceBannerLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    m_PersistenceBannerSeparator = [[NCFileCollectorSeparatorLine alloc] initWithFrame:NSZeroRect];
+    m_PersistenceBannerSeparator.translatesAutoresizingMaskIntoConstraints = false;
+
+    [m_PersistenceBanner addSubview:m_PersistenceBannerIcon];
+    [m_PersistenceBanner addSubview:m_PersistenceBannerLabel];
+    [m_PersistenceBanner addSubview:m_PersistenceBannerSeparator];
+
     // Transient notice bar (hidden by default)
     m_NoticeBar = [[NSView alloc] initWithFrame:NSZeroRect];
     m_NoticeBar.translatesAutoresizingMaskIntoConstraints = false;
@@ -2730,6 +2818,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 
     [self addSubview:tab_bar];
     [self addSubview:m_TabSeparator];
+    [self addSubview:m_PersistenceBanner];
     [self addSubview:m_ListContainer];
     [self addSubview:m_FooterSeparator];
     [self addSubview:footer_bar];
@@ -2737,6 +2826,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     m_OverflowWidthConstraint = [m_OverflowTabsButton.widthAnchor constraintEqualToConstant:0.0];
     m_OverflowTrailingConstraint =
         [m_OverflowTabsButton.trailingAnchor constraintEqualToAnchor:m_AddTabButton.leadingAnchor constant:0.0];
+    m_PersistenceBannerHeightConstraint = [m_PersistenceBanner.heightAnchor constraintEqualToConstant:0.0];
 
     [NSLayoutConstraint activateConstraints:@[
         // Tab bar
@@ -2796,8 +2886,30 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         [m_TabSeparator.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [m_TabSeparator.heightAnchor constraintEqualToConstant:1.0],
 
+        // Persistent persistence-status warning banner
+        [m_PersistenceBanner.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
+        [m_PersistenceBanner.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [m_PersistenceBanner.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        m_PersistenceBannerHeightConstraint,
+
+        [m_PersistenceBannerIcon.leadingAnchor constraintEqualToAnchor:m_PersistenceBanner.leadingAnchor constant:10.0],
+        [m_PersistenceBannerIcon.centerYAnchor constraintEqualToAnchor:m_PersistenceBanner.centerYAnchor],
+        [m_PersistenceBannerIcon.widthAnchor constraintEqualToConstant:13.0],
+        [m_PersistenceBannerIcon.heightAnchor constraintEqualToConstant:13.0],
+
+        [m_PersistenceBannerLabel.leadingAnchor constraintEqualToAnchor:m_PersistenceBannerIcon.trailingAnchor
+                                                               constant:6.0],
+        [m_PersistenceBannerLabel.trailingAnchor constraintEqualToAnchor:m_PersistenceBanner.trailingAnchor
+                                                                constant:-10.0],
+        [m_PersistenceBannerLabel.centerYAnchor constraintEqualToAnchor:m_PersistenceBanner.centerYAnchor],
+
+        [m_PersistenceBannerSeparator.leadingAnchor constraintEqualToAnchor:m_PersistenceBanner.leadingAnchor],
+        [m_PersistenceBannerSeparator.trailingAnchor constraintEqualToAnchor:m_PersistenceBanner.trailingAnchor],
+        [m_PersistenceBannerSeparator.bottomAnchor constraintEqualToAnchor:m_PersistenceBanner.bottomAnchor],
+        [m_PersistenceBannerSeparator.heightAnchor constraintEqualToConstant:1.0],
+
         // List container
-        [m_ListContainer.topAnchor constraintEqualToAnchor:m_TabSeparator.bottomAnchor],
+        [m_ListContainer.topAnchor constraintEqualToAnchor:m_PersistenceBanner.bottomAnchor],
         [m_ListContainer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [m_ListContainer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [m_ListContainer.bottomAnchor constraintEqualToAnchor:m_FooterSeparator.topAnchor],
@@ -2868,8 +2980,12 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         item.target = self;
         [menu addItem:item];
     };
-    add(Loc(@"Reveal in Opposite Panel"), @selector(onContextReveal:));
     add(Loc(@"Open"), @selector(onContextOpen:));
+    add(Loc(@"Reveal in Opposite Panel"), @selector(onContextReveal:));
+    add(NSLocalizedStringFromTable(@"Open in Terminal",
+                                   @"FilePanelsContextMenu",
+                                   "Menu item title for opening a folder in the default external terminal"),
+        @selector(onContextOpenInTerminal:));
     [menu addItem:NSMenuItem.separatorItem];
     add(Loc(@"Copy to Opposite Panel"), @selector(onCopyToOpposite:));
     add(Loc(@"Move to Opposite Panel"), @selector(onMoveToOpposite:));
@@ -2933,7 +3049,10 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             [pill setThemeSnapshot:theme];
     }
 
+    [self updatePersistenceBannerAppearance];
     [m_EmptyView applyTheme:*theme];
+    if( m_PreviewAdaptor != nil && m_PreviewAdaptor.owner == self )
+        [m_PreviewAdaptor applyTheme];
     if( !m_VisibleIndices.empty() )
         [m_TableView reloadData];
 }
@@ -3071,6 +3190,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         [self updateSummaryAndEmptyState];
         [m_TableView reloadData];
         [self selectRowForPath:prev_path];
+        [self updateOwnedPreviewIfVisible];
     }
 
     if( _restore_focus )
@@ -3080,6 +3200,20 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 - (void)reloadAll
 {
     const std::string prev_active_id = m_ActiveId;
+    const auto prev_tab = m_ActiveTab;
+    ankerl::unordered_dense::set<std::string, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
+        prev_selected_paths;
+    if( prev_tab && !prev_active_id.empty() ) {
+        NSIndexSet *const sel = m_TableView.selectedRowIndexes;
+        for( NSUInteger row = sel.firstIndex; row != NSNotFound; row = [sel indexGreaterThanIndex:row] ) {
+            if( row < m_VisibleIndices.size() ) {
+                const size_t idx = m_VisibleIndices[row];
+                if( idx < prev_tab->items.size() )
+                    prev_selected_paths.insert(prev_tab->items[idx].path);
+            }
+        }
+    }
+
     m_TabSummaries = m_Storage->CollectionSummaries();
     m_ActiveId = m_Storage->ActiveCollectionId();
     m_ActiveTab = m_Storage->ActiveCollectionSnapshot();
@@ -3099,10 +3233,24 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 
     [self updateQuickFilterBarVisibility];
+    [self updatePersistenceBanner];
     [self rebuildTabPills];
     [self rebuildVisibleIndices];
     [self updateSummaryAndEmptyState];
     [m_TableView reloadData];
+    if( prev_active_id == m_ActiveId && !prev_selected_paths.empty() ) {
+        if( const CollectionTab *const tab = [self currentTab] ) {
+            NSMutableIndexSet *const restored = [NSMutableIndexSet indexSet];
+            for( size_t row = 0; row < m_VisibleIndices.size(); ++row ) {
+                const size_t idx = m_VisibleIndices[row];
+                if( idx < tab->items.size() && prev_selected_paths.contains(tab->items[idx].path) )
+                    [restored addIndex:row];
+            }
+            if( ![m_TableView.selectedRowIndexes isEqualToIndexSet:restored] )
+                [m_TableView selectRowIndexes:restored byExtendingSelection:false];
+        }
+    }
+    [self updateOwnedPreviewIfVisible];
 }
 
 - (void)updateTabBarOverflowLayoutPreservingOffset:(std::optional<CGFloat>)_preserve_offset
@@ -3390,12 +3538,19 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         matched.reserve(std::min<size_t>(tab_snapshot->items.size(), 1024));
         ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
             dir_cache;
-        for( size_t i = 0; i < tab_snapshot->items.size(); ++i ) {
-            if( (i & 255u) == 0 && filter_gen->load(std::memory_order_acquire) != gen )
+        constexpr size_t kAutoreleaseBatchSize = 1024;
+        const size_t total = tab_snapshot->items.size();
+        for( size_t base = 0; base < total; base += kAutoreleaseBatchSize ) {
+            if( filter_gen->load(std::memory_order_acquire) != gen )
                 return;
+            const size_t end = std::min(base + kAutoreleaseBatchSize, total);
             @autoreleasepool {
-                if( MatchesFilter(tab_snapshot->items[i], *filter, &dir_cache) )
-                    matched.push_back(i);
+                for( size_t i = base; i < end; ++i ) {
+                    if( (i & 255u) == 0 && filter_gen->load(std::memory_order_acquire) != gen )
+                        return;
+                    if( MatchesFilter(tab_snapshot->items[i], *filter, &dir_cache) )
+                        matched.push_back(i);
+                }
             }
         }
         if( filter_gen->load(std::memory_order_acquire) != gen )
@@ -3419,6 +3574,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             else if( !me->m_VisibleIndices.empty() && me->m_TableView.selectedRowIndexes.count == 0 ) {
                 [me->m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:false];
             }
+            [me updateOwnedPreviewIfVisible];
         });
     });
 }
@@ -3465,6 +3621,54 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     else {
         m_EmptyView.hidden = true;
     }
+}
+
+- (void)updatePersistenceBannerAppearance
+{
+    const auto theme = m_ThemesManager ? m_ThemesManager->SelectedTheme() : nullptr;
+    const bool is_dark = theme ? ThemeIsDark(*theme) : false;
+    const bool blocked = m_Storage && m_Storage->PersistenceIsBlocked();
+    NSColor *const tint = blocked ? NSColor.systemOrangeColor : NSColor.systemRedColor;
+    void (^const apply)(void) = ^{
+      self->m_PersistenceBanner.layer.backgroundColor = [tint colorWithAlphaComponent:is_dark ? 0.16 : 0.10].CGColor;
+      self->m_PersistenceBannerIcon.contentTintColor = tint;
+      self->m_PersistenceBannerLabel.textColor = NSColor.labelColor;
+      self->m_PersistenceBannerSeparator.lineColor = [tint colorWithAlphaComponent:is_dark ? 0.30 : 0.25];
+    };
+    if( theme )
+        [theme->Appearance() performAsCurrentDrawingAppearance:apply];
+    else
+        apply();
+}
+
+- (void)updatePersistenceBanner
+{
+    if( !m_Storage ) {
+        m_PersistenceBanner.hidden = true;
+        m_PersistenceBannerHeightConstraint.constant = 0.0;
+        m_PersistenceBannerLabel.stringValue = @"";
+        m_PersistenceBannerLabel.toolTip = nil;
+        return;
+    }
+
+    const bool blocked = m_Storage->PersistenceIsBlocked();
+    const bool write_failed = m_Storage->HasPersistenceFailure();
+    if( !blocked && !write_failed ) {
+        m_PersistenceBanner.hidden = true;
+        m_PersistenceBannerHeightConstraint.constant = 0.0;
+        m_PersistenceBannerLabel.stringValue = @"";
+        m_PersistenceBannerLabel.toolTip = nil;
+        return;
+    }
+
+    NSString *const msg =
+        blocked ? Loc(@"Saved collections file is unreadable; changes are temporary and won't overwrite it.")
+                : Loc(@"Collection changes could not be saved to disk.");
+    m_PersistenceBannerLabel.stringValue = msg;
+    m_PersistenceBannerLabel.toolTip = msg;
+    m_PersistenceBanner.hidden = false;
+    m_PersistenceBannerHeightConstraint.constant = 26.0;
+    [self updatePersistenceBannerAppearance];
 }
 
 - (void)showNotice:(NSString *)_message
@@ -3850,6 +4054,92 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 }
 
+- (bool)isPreviewOwnedAndVisible
+{
+    return m_PreviewAdaptor != nil && m_PreviewAdaptor.isVisible && m_PreviewAdaptor.owner == self;
+}
+
+- (std::optional<CollectedItem>)focusedCollectedItem
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return std::nullopt;
+    NSInteger row = m_TableView.selectedRow;
+    if( row < 0 && m_TableView.selectedRowIndexes.count > 0 )
+        row = static_cast<NSInteger>(m_TableView.selectedRowIndexes.firstIndex);
+    if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
+        return std::nullopt;
+    const size_t idx = m_VisibleIndices[static_cast<size_t>(row)];
+    if( idx >= tab->items.size() )
+        return std::nullopt;
+    return tab->items[idx];
+}
+
+- (void)updateOwnedPreviewIfVisible
+{
+    if( ![self isPreviewOwnedAndVisible] )
+        return;
+    const auto focused = [self focusedCollectedItem];
+    if( !focused ) {
+        [m_PreviewAdaptor previewVFSItem:{} forPanel:nil];
+        return;
+    }
+    if( focused->status == CollectedItemStatus::Missing ) {
+        [m_PreviewAdaptor showStatusMessage:Loc(@"Item is missing from disk.")
+                                      title:[NSString stringWithUTF8StdString:focused->filename]];
+        return;
+    }
+    if( focused->status == CollectedItemStatus::Unmounted ) {
+        [m_PreviewAdaptor showStatusMessage:Loc(@"Volume is unmounted.")
+                                      title:[NSString stringWithUTF8StdString:focused->filename]];
+        return;
+    }
+    const nc::vfs::VFSPath vfs_path{m_NativeHost->SharedPtr(), focused->path};
+    [m_PreviewAdaptor previewVFSItem:vfs_path forPanel:nil];
+}
+
+- (void)toggleQuickLookPreview
+{
+    if( m_PreviewAdaptor == nil ) {
+        NSBeep();
+        return;
+    }
+    if( [self isPreviewOwnedAndVisible] ) {
+        [m_PreviewAdaptor closeAndRestoreFocus];
+        return;
+    }
+    const auto focused = [self focusedCollectedItem];
+    if( !focused )
+        return;
+    if( focused->status == CollectedItemStatus::Missing || focused->status == CollectedItemStatus::Unmounted ) {
+        [self showNotice:Loc(@"Selected item is missing or unmounted.")];
+        NSBeep();
+        return;
+    }
+
+    __weak FileCollectorOverlay *const weak_self = self;
+    [m_PreviewAdaptor
+          showForOwner:self
+          parentWindow:self.window
+        onRestoreFocus:^{
+          if( FileCollectorOverlay *const me = weak_self; me != nil && me.window != nil && me.superview != nil ) {
+              [me.window makeFirstResponder:me->m_TableView];
+          }
+        }];
+    const nc::vfs::VFSPath vfs_path{m_NativeHost->SharedPtr(), focused->path};
+    [m_PreviewAdaptor previewVFSItem:vfs_path forPanel:nil];
+}
+
+- (std::vector<size_t>)contextActionModelIndices
+{
+    const NSInteger clicked = m_TableView.clickedRow;
+    if( clicked >= 0 && static_cast<size_t>(clicked) < m_VisibleIndices.size() &&
+        ![m_TableView isRowSelected:clicked] ) {
+        return {m_VisibleIndices[static_cast<size_t>(clicked)]};
+    }
+    return [self selectedOrAllModelIndices:false];
+}
+
 - (void)revealItemInOwnerPanel:(const CollectedItem &)_item
 {
     PanelController *const owner = m_OwnerPanel;
@@ -3866,11 +4156,12 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         request->RequestFocusedEntry = _item.filename;
     }
     request->PerformAsynchronous = true;
+    [m_PreviewAdaptor closeIfOwnedBy:self];
     [owner GoToDirWithContext:request];
     [owner.state ActivatePanelByController:owner];
 }
 
-- (void)onRowDoubleClick:(id) [[maybe_unused]] _sender
+- (void)revealFocusedItemInOwnerPanel
 {
     const NSInteger row = m_TableView.clickedRow >= 0 ? m_TableView.clickedRow : m_TableView.selectedRow;
     if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
@@ -3882,35 +4173,90 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     }
 }
 
-- (void)onContextReveal:(id) [[maybe_unused]] _sender
+- (void)openDirectoryInOwnerPanel:(const CollectedItem &)_item
 {
-    [self onRowDoubleClick:nil];
+    PanelController *const owner = m_OwnerPanel;
+    if( owner == nil )
+        return;
+
+    auto request = std::make_shared<DirectoryChangeRequest>();
+    request->VFS = m_NativeHost->SharedPtr();
+    request->RequestedDirectory = _item.path;
+    request->PerformAsynchronous = true;
+    request->InitiatedByUser = true;
+    [m_PreviewAdaptor closeIfOwnedBy:self];
+    [owner GoToDirWithContext:request];
+    [owner.state ActivatePanelByController:owner];
 }
 
-- (void)onContextOpen:(id) [[maybe_unused]] _sender
+- (void)openArchiveInOwnerPanel:(const CollectedItem &)_item
 {
-    const CollectionTab *const tab = [self currentTab];
-    if( !tab )
+    PanelController *const owner = m_OwnerPanel;
+    if( owner == nil )
         return;
-    NSMutableArray<NSURL *> *const urls = [[NSMutableArray alloc] init];
-    for( const size_t idx : [self selectedOrAllModelIndices:false] ) {
-        if( idx >= tab->items.size() )
-            continue;
-        const auto &item = tab->items[idx];
-        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted )
-            continue;
-        NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:item.path.c_str()
-                                                          isDirectory:item.is_dir
-                                                        relativeToURL:nil];
-        if( url != nil )
-            [urls addObject:url];
-    }
-    if( urls.count == 0 )
+
+    const uint64_t expected_epoch = [owner navigationEpoch];
+    const std::string path = _item.path;
+    const std::string filename = _item.filename;
+    const VFSHostPtr host = m_NativeHost->SharedPtr();
+    __weak PanelController *const weak_owner = owner;
+    __weak FileCollectorOverlay *const weak_self = self;
+    auto task = [path, filename, host, weak_owner, weak_self, expected_epoch](const std::function<bool()> &_cancelled) {
+        if( _cancelled && _cancelled() )
+            return;
+
+        bool pwd_cancelled = false;
+        const auto pwd_ask = [filename, _cancelled, &pwd_cancelled] {
+            if( _cancelled && _cancelled() )
+                return std::string{};
+            std::string p;
+            if( RunAskForPasswordModalWindow(filename, p) )
+                return p;
+            pwd_cancelled = true;
+            return std::string{};
+        };
+
+        const auto arhost = nc::vfs::VFSArchiveProxy::OpenFileAsArchive(path, host, pwd_ask, _cancelled);
+        if( _cancelled && _cancelled() )
+            return;
+
+        if( arhost ) {
+            const auto request = std::make_shared<DirectoryChangeRequest>();
+            request->RequestedDirectory = "/";
+            request->VFS = arhost;
+            request->PerformAsynchronous = true;
+            request->InitiatedByUser = true;
+            dispatch_to_main_queue([request, weak_owner, weak_self, expected_epoch] {
+                PanelController *const strong_owner = weak_owner;
+                if( strong_owner == nil || [strong_owner navigationEpoch] != expected_epoch )
+                    return;
+                if( FileCollectorOverlay *const me = weak_self )
+                    [me->m_PreviewAdaptor closeIfOwnedBy:me];
+                [strong_owner GoToDirWithContext:request];
+                [strong_owner.state ActivatePanelByController:strong_owner];
+            });
+        }
+        else if( !pwd_cancelled ) {
+            dispatch_to_main_queue([weak_self] {
+                if( FileCollectorOverlay *const me = weak_self ) {
+                    [me showNotice:Loc(@"Could not open archive.")];
+                    NSBeep();
+                }
+            });
+        }
+    };
+
+    [owner commitCancelableLoadingTask:std::move(task)];
+}
+
+- (void)openURLsWithWorkspace:(NSArray<NSURL *> *)_urls
+{
+    if( _urls.count == 0 )
         return;
-    if( urls.count > kOpenItemsConfirmThreshold ) {
+    if( _urls.count > kOpenItemsConfirmThreshold ) {
         NCAlert *const alert = [[NCAlert alloc] init];
         alert.messageText = [NSString
-            stringWithFormat:Loc(@"Are you sure you want to open %zu items?"), static_cast<size_t>(urls.count)];
+            stringWithFormat:Loc(@"Are you sure you want to open %zu items?"), static_cast<size_t>(_urls.count)];
         alert.informativeText = Loc(@"Opening many items at once may slow down your Mac.");
         [alert addButtonWithTitle:Loc(@"Open")];
         [alert addButtonWithTitle:Loc(@"Cancel")];
@@ -3918,8 +4264,129 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
             return;
     }
     NSWorkspaceOpenConfiguration *const config = [NSWorkspaceOpenConfiguration configuration];
-    for( NSURL *const url in urls )
-        [NSWorkspace.sharedWorkspace openURL:url configuration:config completionHandler:nil];
+    for( NSURL *const url in _urls ) {
+        [NSWorkspace.sharedWorkspace openURL:url
+                               configuration:config
+                           completionHandler:^(NSRunningApplication *_app, NSError *_error) {
+                             if( _app == nil && _error != nil )
+                                 dispatch_to_main_queue([] { NSBeep(); });
+                           }];
+    }
+}
+
+- (void)openModelIndices:(const std::vector<size_t> &)_indices
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab || _indices.empty() )
+        return;
+
+    std::vector<const CollectedItem *> valid_items;
+    valid_items.reserve(_indices.size());
+    size_t skipped = 0;
+    for( const size_t idx : _indices ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto &item = tab->items[idx];
+        if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted ) {
+            ++skipped;
+            continue;
+        }
+        valid_items.push_back(&item);
+    }
+
+    if( valid_items.empty() ) {
+        if( skipped > 0 ) {
+            [self showNotice:Loc(@"Selected item is missing or unmounted.")];
+            NSBeep();
+        }
+        return;
+    }
+
+    std::optional<bool> single_live_is_dir;
+    if( valid_items.size() == 1 ) {
+        const CollectedItem &item = *valid_items.front();
+        struct stat st{};
+        if( ::stat(item.path.c_str(), &st) != 0 ) {
+            [self showNotice:Loc(@"Selected item is missing or unmounted.")];
+            NSBeep();
+            return;
+        }
+        const bool live_is_dir = S_ISDIR(st.st_mode);
+        single_live_is_dir = live_is_dir;
+        if( m_OwnerPanel != nil ) {
+            if( live_is_dir ) {
+                NSString *const ns_path = [NSString stringWithUTF8StdString:item.path];
+                const bool is_package = ns_path != nil && [NSWorkspace.sharedWorkspace isFilePackageAtPath:ns_path];
+                if( !is_package ) {
+                    [self openDirectoryInOwnerPanel:item];
+                    return;
+                }
+            }
+            else if( IsArchiveFilename(item.filename, m_Config) ) {
+                [self openArchiveInOwnerPanel:item];
+                return;
+            }
+        }
+    }
+
+    NSMutableArray<NSURL *> *const urls = [NSMutableArray arrayWithCapacity:valid_items.size()];
+    for( const CollectedItem *const item : valid_items ) {
+        const bool is_dir =
+            (valid_items.size() == 1 && single_live_is_dir.has_value()) ? *single_live_is_dir : item->is_dir;
+        NSURL *const url = [NSURL fileURLWithFileSystemRepresentation:item->path.c_str()
+                                                          isDirectory:is_dir
+                                                        relativeToURL:nil];
+        if( url != nil )
+            [urls addObject:url];
+    }
+    [self openURLsWithWorkspace:urls];
+    if( skipped > 0 )
+        [self showNotice:[NSString stringWithFormat:Loc(@"Skipped %zu missing item(s)."), skipped]];
+}
+
+- (void)onRowDoubleClick:(id)_sender
+{
+    const NSInteger row = (_sender == m_TableView)
+                              ? m_TableView.clickedRow
+                              : (m_TableView.clickedRow >= 0 ? m_TableView.clickedRow : m_TableView.selectedRow);
+    if( row < 0 || static_cast<size_t>(row) >= m_VisibleIndices.size() )
+        return;
+    [self openModelIndices:{m_VisibleIndices[static_cast<size_t>(row)]}];
+}
+
+- (void)onContextReveal:(id) [[maybe_unused]] _sender
+{
+    [self revealFocusedItemInOwnerPanel];
+}
+
+- (void)onContextOpen:(id) [[maybe_unused]] _sender
+{
+    [self openModelIndices:[self contextActionModelIndices]];
+}
+
+- (std::optional<std::string>)openableTerminalFolderPathForContext
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return std::nullopt;
+    const auto indices = [self contextActionModelIndices];
+    if( indices.size() != 1 )
+        return std::nullopt;
+    const size_t idx = indices.front();
+    if( idx >= tab->items.size() )
+        return std::nullopt;
+    const auto &item = tab->items[idx];
+    if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted )
+        return std::nullopt;
+    if( !nc::core::IsOpenableTerminalFolderPath(item.path) )
+        return std::nullopt;
+    return item.path;
+}
+
+- (void)onContextOpenInTerminal:(id) [[maybe_unused]] _sender
+{
+    if( const auto folder = [self openableTerminalFolderPathForContext]; folder && m_Config != nullptr )
+        nc::core::OpenDirectoryInExternalTerminal(*folder, *m_Config, self.window);
 }
 
 - (void)onContextCopyPaths:(id) [[maybe_unused]] _sender
@@ -3927,7 +4394,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     const CollectionTab *const tab = [self currentTab];
     if( !tab )
         return;
-    const auto indices = [self selectedOrAllModelIndices:false];
+    const auto indices = [self contextActionModelIndices];
     if( indices.empty() )
         return;
     std::string joined;
@@ -3955,7 +4422,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 
 - (void)onContextRemove:(id) [[maybe_unused]] _sender
 {
-    const auto indices = [self selectedOrAllModelIndices:false];
+    const auto indices = [self contextActionModelIndices];
     if( indices.empty() )
         return;
     const size_t removed = m_Storage->RemoveIndices(m_ActiveId, indices);
@@ -3963,6 +4430,21 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         [self showNotice:[NSString stringWithFormat:Loc(@"Removed %zu item(s) · ⌘Z to Undo"), removed]];
         [self.window makeFirstResponder:m_TableView];
     }
+}
+
+- (bool)hasValidContextActionItems
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return false;
+    for( const size_t idx : [self contextActionModelIndices] ) {
+        if( idx >= tab->items.size() )
+            continue;
+        const auto status = tab->items[idx].status;
+        if( status != CollectedItemStatus::Missing && status != CollectedItemStatus::Unmounted )
+            return true;
+    }
+    return false;
 }
 
 - (bool)canCopySelectedItems
@@ -4003,6 +4485,20 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         return m_Storage && m_Storage->CanRedo();
     if( _item.action == @selector(copy:) )
         return [self canCopySelectedItems];
+    if( _item.action == @selector(onContextOpen:) )
+        return [self hasValidContextActionItems];
+    if( _item.action == @selector(onContextReveal:) )
+        return m_TableView.clickedRow >= 0 || m_TableView.selectedRow >= 0;
+    if( _item.action == @selector(onContextOpenInTerminal:) ) {
+        const auto folder = [self openableTerminalFolderPathForContext];
+        const bool can_open = folder.has_value() && m_Config != nullptr;
+        _item.hidden = !can_open;
+        if( can_open )
+            _item.title = nc::core::OpenInExternalTerminalMenuTitle(*m_Config);
+        return can_open;
+    }
+    if( _item.action == @selector(onContextCopyPaths:) || _item.action == @selector(onContextRemove:) )
+        return ![self contextActionModelIndices].empty();
     if( _item.action == @selector(onMainMenuPerformFindAction:) )
         return YES;
     return YES;
@@ -4043,6 +4539,11 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
                 return YES;
             }
             if( fr == m_TableView ) {
+                if( (_event.modifierFlags & NSEventModifierFlagCommand) != 0 &&
+                    MatchesActionShortcut(event_sc, "panel.show_preview", " ", m_Config) ) {
+                    [self toggleQuickLookPreview];
+                    return YES;
+                }
                 const auto norm_event_sc = NormalizeBackspaceShortcut(event_sc);
                 const bool is_cmd_backspace =
                     norm_event_sc.modifiers == nc::utility::NSEventModifierFlagsHolder{NSEventModifierFlagCommand} &&
@@ -4067,18 +4568,31 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     const unsigned short key = _event.keyCode;
     NSString *const chars_raw = _event.charactersIgnoringModifiers ?: @"";
 
-    // Esc clears active quick filter first
-    if( key == 53 && (m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput) ) {
-        [self clearQuickFilterRestoreFocus:true];
+    // Esc clears active quick filter first, then dismisses an owned floating preview
+    if( key == 53 ) {
+        if( m_QuickFilterQuery.length > 0 || m_QuickFilterExplicitInput ) {
+            [self clearQuickFilterRestoreFocus:true];
+            return true;
+        }
+        if( [self isPreviewOwnedAndVisible] ) {
+            [m_PreviewAdaptor closeAndRestoreFocus];
+            return true;
+        }
+    }
+
+    // Space (or custom panel.show_preview shortcut) toggles unified floating preview
+    const nc::utility::ActionShortcut event_sc{nc::utility::ActionShortcut::EventData{_event}};
+    if( MatchesActionShortcut(event_sc, "panel.show_preview", " ", m_Config) ) {
+        [self toggleQuickLookPreview];
         return true;
     }
 
-    // Return / Enter
+    // Return / Enter opens (executes) selected item(s); Shift+Return reveals in opposite panel
     if( key == 36 || key == 76 ) {
         if( mods & NSEventModifierFlagShift )
-            [self onContextOpen:nil];
+            [self revealFocusedItemInOwnerPanel];
         else
-            [self onRowDoubleClick:nil];
+            [self openModelIndices:[self selectedOrAllModelIndices:false]];
         return true;
     }
     // F5 (Copy to opposite) / F6 (Move to opposite)
@@ -4198,6 +4712,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     else if( m_QuickSearchSoftFiltering && !m_SoftMatchIndices.empty() ) {
         [self selectSoftMatchAtCursor];
     }
+    [self updateOwnedPreviewIfVisible];
 }
 
 - (void)applyQuickFilterQuery:(NSString *)_query allowDebounce:(bool)_allow_debounce
@@ -4284,6 +4799,11 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _tv
 {
     return static_cast<NSInteger>(m_VisibleIndices.size());
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *) [[maybe_unused]] _notification
+{
+    [self updateOwnedPreviewIfVisible];
 }
 
 - (NSTableRowView *)tableView:(NSTableView *) [[maybe_unused]] _tv rowViewForRow:(NSInteger)_row

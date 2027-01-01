@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <climits>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -25,55 +27,212 @@ namespace nc::core {
 
 struct ParallelFileSearch::Impl {
     std::thread worker;
-    std::atomic<int32_t> cancel{0};
+    alignas(128) std::atomic<int32_t> cancel{0};
     std::atomic<bool> running{false};
-    std::atomic<uint64_t> files_seen{0};
+    alignas(128) std::atomic<uint64_t> files_seen{0};
     std::atomic<uint64_t> dirs_seen{0};
     std::atomic<uint64_t> matches{0};
-    std::mutex queue_mutex;
+    alignas(128) std::mutex queue_mutex;
     std::condition_variable queue_cv;
 };
 
 namespace {
 
-void SplitRelativePath(std::string_view _relative, std::string &_name, std::string &_dir)
+constexpr int64_t kLookInThrottleMs = 40;
+constexpr size_t kBulkBufSize = size_t{1024} * 1024;
+
+int64_t MonotonicMs() noexcept
 {
-    if( !_relative.empty() && _relative.front() == '/' )
-        _relative.remove_prefix(1);
-    const size_t slash = _relative.find_last_of('/');
-    if( slash == std::string_view::npos ) {
-        _name.assign(_relative);
-        _dir.clear();
-        return;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+int FstatatByNameView(int _dir_fd, std::string_view _name, struct stat &_st, int _flags) noexcept
+{
+    char stack_buf[NAME_MAX + 1];
+    if( _name.size() < sizeof(stack_buf) ) {
+        std::memcpy(stack_buf, _name.data(), _name.size());
+        stack_buf[_name.size()] = '\0';
+        return ::fstatat(_dir_fd, stack_buf, &_st, _flags);
     }
-    _name.assign(_relative.substr(slash + 1));
-    _dir.assign(_relative.substr(0, slash + 1));
+    std::string heap_name{_name};
+    return ::fstatat(_dir_fd, heap_name.c_str(), &_st, _flags);
 }
 
 struct SearchContext {
-    ParallelFileSearch::Impl *impl = nullptr;
+    ParallelFileSearch::Impl *impl;
     std::string root;
     utility::FileMask mask;
-    bool invalid_mask = false;
-    bool search_files = true;
-    bool search_dirs = false;
-    bool go_into_subdirs = true;
+    bool invalid_mask;
+    bool search_files;
+    bool search_dirs;
+    bool go_into_subdirs;
     std::optional<uint64_t> min_size;
     std::optional<uint64_t> max_size;
     ParallelFileSearch::FoundCallback found;
     std::function<void()> finish;
     ParallelFileSearch::LookInCallback looking_in;
+    std::mutex mutex;
     std::mutex look_in_mutex;
-    std::mutex mutex; // the callbacks must stay serial
+    alignas(128) std::atomic<int64_t> last_look_in_ms{0};
 };
 
+void EmitHit(SearchContext &_ctx,
+             const std::string &_dir_with_slash,
+             std::string_view _name,
+             uint64_t _size,
+             bool _is_dir,
+             bool _has_stat,
+             const VFSStat &_vfs_st)
+{
+    if( !_ctx.found )
+        return;
+
+    ParallelFileSearch::Hit hit;
+    hit.name.assign(_name);
+    hit.dir_path = _dir_with_slash;
+    hit.size = _size;
+    hit.is_dir = _is_dir;
+    if( _has_stat ) {
+        hit.st = _vfs_st;
+        hit.has_stat = true;
+    }
+    std::lock_guard lock{_ctx.mutex};
+    _ctx.found(hit);
+}
+
+// Fast readdir path for selective filename masks or dirs-only searches: avoids requesting full
+// stat metadata from the kernel for non-matching entries and only calls fstatat() on hits (plus
+// DT_UNKNOWN / matching symlinks).
+void ScanDirectoryReaddir(SearchContext &_ctx,
+                          const std::string &_dir,
+                          std::vector<std::string> &_subdirs,
+                          bool _size_filter,
+                          bool _use_mask,
+                          const std::function<bool()> &_cancelled)
+{
+    const int fd = ::open(_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if( fd < 0 )
+        return;
+    DIR *const d = ::fdopendir(fd);
+    if( d == nullptr ) {
+        ::close(fd);
+        return;
+    }
+
+    std::string dir_with_slash = _dir;
+    if( dir_with_slash.empty() || dir_with_slash.back() != '/' )
+        dir_with_slash += '/';
+
+    uint64_t local_files = 0;
+    uint64_t local_dirs = 0;
+    uint64_t local_matches = 0;
+
+    while( dirent *const e = ::readdir(d) ) {
+        if( _cancelled() )
+            break;
+        const std::string_view name{e->d_name, e->d_namlen};
+        if( name == "." || name == ".." )
+            continue;
+
+        bool is_dir = (e->d_type == DT_DIR);
+        bool is_symlink = (e->d_type == DT_LNK);
+        bool have_sys_stat = false;
+        struct stat sys_st{};
+        if( e->d_type == DT_UNKNOWN ) {
+            if( ::fstatat(fd, e->d_name, &sys_st, AT_SYMLINK_NOFOLLOW) == 0 ) {
+                is_dir = S_ISDIR(sys_st.st_mode);
+                is_symlink = S_ISLNK(sys_st.st_mode);
+                if( !is_symlink )
+                    have_sys_stat = true;
+            }
+        }
+
+        if( is_dir ) {
+            ++local_dirs;
+            if( _ctx.go_into_subdirs ) {
+                std::string sub;
+                sub.reserve(dir_with_slash.size() + name.size());
+                sub.append(dir_with_slash);
+                sub.append(name);
+                _subdirs.emplace_back(std::move(sub));
+            }
+        }
+        else {
+            ++local_files;
+        }
+
+        if( !is_symlink && (is_dir ? !_ctx.search_dirs : !_ctx.search_files) )
+            continue;
+
+        if( _use_mask && !_ctx.mask.MatchName(name) )
+            continue;
+
+        bool stat_failed = false;
+        if( is_symlink ) {
+            if( !_ctx.search_dirs && !_ctx.search_files )
+                continue;
+            if( ::fstatat(fd, e->d_name, &sys_st, 0) == 0 ) {
+                is_dir = S_ISDIR(sys_st.st_mode);
+                have_sys_stat = true;
+            }
+            else {
+                stat_failed = true;
+                if( _size_filter )
+                    continue;
+            }
+        }
+
+        if( is_dir ? !_ctx.search_dirs : !_ctx.search_files )
+            continue;
+
+        if( !have_sys_stat && !stat_failed && ((_size_filter && !is_dir) || _ctx.found) ) {
+            if( ::fstatat(fd, e->d_name, &sys_st, 0) == 0 )
+                have_sys_stat = true;
+        }
+
+        uint64_t size = 0;
+        if( _size_filter && !is_dir ) {
+            if( !have_sys_stat )
+                continue;
+            size = static_cast<uint64_t>(sys_st.st_size);
+            if( _ctx.min_size && size < *_ctx.min_size )
+                continue;
+            if( _ctx.max_size && size > *_ctx.max_size )
+                continue;
+        }
+        else if( have_sys_stat && !is_dir ) {
+            size = static_cast<uint64_t>(sys_st.st_size);
+        }
+
+        ++local_matches;
+        if( _ctx.found ) {
+            VFSStat vfs_st{};
+            if( have_sys_stat )
+                vfs::Stat::FromSysStat(sys_st, vfs_st);
+            EmitHit(_ctx, dir_with_slash, name, size, is_dir, have_sys_stat, vfs_st);
+        }
+    }
+
+    ::closedir(d);
+
+    if( local_files != 0 )
+        _ctx.impl->files_seen.fetch_add(local_files, std::memory_order_relaxed);
+    if( local_dirs != 0 )
+        _ctx.impl->dirs_seen.fetch_add(local_dirs, std::memory_order_relaxed);
+    if( local_matches != 0 )
+        _ctx.impl->matches.fetch_add(local_matches, std::memory_order_relaxed);
+}
+
 // Scans a directory using macOS getattrlistbulk (returning name, type, stat metadata & file size in
-// batched syscalls) with automatic fallback to opendir/readdir on filesystems returning ENOTSUP/ENOSYS.
+// batched syscalls) with automatic fallback to open/fdopendir/readdir on filesystems returning
+// ENOTSUP/ENOSYS.
 bool ScanDirectoryBulk(SearchContext &_ctx,
                        const std::string &_dir,
                        std::vector<char> &_bulk_buf,
                        std::vector<std::string> &_subdirs,
                        bool _size_filter,
+                       bool _use_mask,
                        const std::function<bool()> &_cancelled)
 {
     const int fd = ::open(_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -87,7 +246,16 @@ bool ScanDirectoryBulk(SearchContext &_ctx,
                     ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_FILEID;
     al.fileattr = ATTR_FILE_DATALENGTH;
 
+    std::string dir_with_slash = _dir;
+    if( dir_with_slash.empty() || dir_with_slash.back() != '/' )
+        dir_with_slash += '/';
+
+    uint64_t local_files = 0;
+    uint64_t local_dirs = 0;
+    uint64_t local_matches = 0;
+
     bool need_fallback = false;
+    size_t batches_read = 0;
     for( ;; ) {
         if( _cancelled() )
             break;
@@ -97,10 +265,11 @@ bool ScanDirectoryBulk(SearchContext &_ctx,
         if( count < 0 ) {
             if( errno == EINTR )
                 continue;
-            if( errno == ENOTSUP || errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL )
+            if( batches_read == 0 && (errno == ENOTSUP || errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL) )
                 need_fallback = true;
             break;
         }
+        ++batches_read;
 
         nc::base::BulkAttrBatch batch{_bulk_buf.data(), _bulk_buf.size(), count};
         nc::base::BulkAttrEntry entry;
@@ -216,54 +385,49 @@ bool ScanDirectoryBulk(SearchContext &_ctx,
 
             bool is_dir = (obj_type == VDIR);
             if( is_dir ) {
-                _ctx.impl->dirs_seen.fetch_add(1, std::memory_order_relaxed);
+                ++local_dirs;
                 if( _ctx.go_into_subdirs ) {
-                    std::string sub = _dir;
-                    if( sub.empty() || sub.back() != '/' )
-                        sub += '/';
-                    sub += name;
+                    std::string sub;
+                    sub.reserve(dir_with_slash.size() + name.size());
+                    sub.append(dir_with_slash);
+                    sub.append(name);
                     _subdirs.emplace_back(std::move(sub));
                 }
             }
             else {
-                _ctx.impl->files_seen.fetch_add(1, std::memory_order_relaxed);
+                ++local_files;
             }
 
-            if( !_ctx.mask.IsEmpty() && !_ctx.mask.MatchName(name) )
+            if( _use_mask && !_ctx.mask.MatchName(name) )
                 continue;
 
-            // For symlinks (or incomplete bulk stats), stat() resolves target type/size/mode
+            // For symlinks (or incomplete bulk stats), fstatat() resolves target type/size/mode
             // matching legacy SearchForFiles semantics (including symlink-to-directory matching).
             uint64_t size = is_dir ? 0 : vfs_st.size;
+            bool symlink_stat_failed = false;
             if( obj_type == VLNK ) {
                 if( !_ctx.search_dirs && !_ctx.search_files )
                     continue;
-                std::string path = _dir;
-                if( path.empty() || path.back() != '/' )
-                    path += '/';
-                path += name;
                 struct stat sys_st{};
-                if( ::stat(path.c_str(), &sys_st) == 0 ) {
+                if( FstatatByNameView(fd, name, sys_st, 0) == 0 ) {
                     is_dir = S_ISDIR(sys_st.st_mode);
                     vfs::Stat::FromSysStat(sys_st, vfs_st);
                     has_bulk_stat = true;
                     size = is_dir ? 0 : static_cast<uint64_t>(sys_st.st_size);
                 }
-                else if( _size_filter ) {
-                    continue;
+                else {
+                    symlink_stat_failed = true;
+                    if( _size_filter )
+                        continue;
                 }
             }
 
             if( is_dir ? !_ctx.search_dirs : !_ctx.search_files )
                 continue;
 
-            if( !has_bulk_stat ) {
-                std::string path = _dir;
-                if( path.empty() || path.back() != '/' )
-                    path += '/';
-                path += name;
+            if( !has_bulk_stat && !symlink_stat_failed ) {
                 struct stat sys_st{};
-                if( ::stat(path.c_str(), &sys_st) == 0 ) {
+                if( FstatatByNameView(fd, name, sys_st, 0) == 0 ) {
                     is_dir = S_ISDIR(sys_st.st_mode);
                     if( is_dir ? !_ctx.search_dirs : !_ctx.search_files )
                         continue;
@@ -283,33 +447,21 @@ bool ScanDirectoryBulk(SearchContext &_ctx,
                     continue;
             }
 
-            _ctx.impl->matches.fetch_add(1, std::memory_order_relaxed);
-            if( _ctx.found ) {
-                std::string path = _dir;
-                if( path.empty() || path.back() != '/' )
-                    path += '/';
-                path += name;
-
-                ParallelFileSearch::Hit hit;
-                std::string relative_dir;
-                SplitRelativePath(std::string_view{path}.substr(_ctx.root.size()), hit.name, relative_dir);
-                hit.dir_path = _ctx.root;
-                if( hit.dir_path.empty() || hit.dir_path.back() != '/' )
-                    hit.dir_path += '/';
-                hit.dir_path += relative_dir;
-                hit.size = size;
-                hit.is_dir = is_dir;
-                if( has_bulk_stat ) {
-                    hit.st = vfs_st;
-                    hit.has_stat = true;
-                }
-                std::lock_guard lock{_ctx.mutex};
-                _ctx.found(hit);
-            }
+            ++local_matches;
+            EmitHit(_ctx, dir_with_slash, name, size, is_dir, has_bulk_stat, vfs_st);
         }
     }
 
     ::close(fd);
+
+    if( !need_fallback ) {
+        if( local_files != 0 )
+            _ctx.impl->files_seen.fetch_add(local_files, std::memory_order_relaxed);
+        if( local_dirs != 0 )
+            _ctx.impl->dirs_seen.fetch_add(local_dirs, std::memory_order_relaxed);
+        if( local_matches != 0 )
+            _ctx.impl->matches.fetch_add(local_matches, std::memory_order_relaxed);
+    }
     return !need_fallback;
 }
 
@@ -325,9 +477,14 @@ void RunSearch(SearchContext &_ctx)
     size_t working = 0;
     auto cancelled = [&] { return _ctx.impl->cancel.load(std::memory_order_relaxed) != 0; };
     const bool size_filter = _ctx.min_size.has_value() || _ctx.max_size.has_value();
+    const bool has_selective_mask = !_ctx.mask.IsEmpty() && !_ctx.mask.IsMatchAll();
+    const bool prefer_readdir = has_selective_mask || (_ctx.search_dirs && !_ctx.search_files);
 
     const auto worker = [&] {
-        std::vector<char> bulk_buf(size_t{128} * 1024);
+        std::vector<char> bulk_buf;
+        if( !prefer_readdir )
+            bulk_buf.resize(kBulkBufSize);
+
         for( ;; ) {
             std::string dir;
             {
@@ -341,110 +498,35 @@ void RunSearch(SearchContext &_ctx)
             }
 
             if( _ctx.looking_in ) {
-                std::lock_guard lock{_ctx.look_in_mutex};
-                _ctx.looking_in(dir);
+                const int64_t now_ms = MonotonicMs();
+                int64_t prev_ms = _ctx.last_look_in_ms.load(std::memory_order_relaxed);
+                if( (prev_ms == 0 || (now_ms - prev_ms) >= kLookInThrottleMs) &&
+                    _ctx.last_look_in_ms.compare_exchange_strong(prev_ms, now_ms, std::memory_order_relaxed) ) {
+                    std::lock_guard lock{_ctx.look_in_mutex};
+                    _ctx.looking_in(dir);
+                }
             }
 
             std::vector<std::string> subdirs;
-            if( !ScanDirectoryBulk(_ctx, dir, bulk_buf, subdirs, size_filter, cancelled) ) {
+            if( prefer_readdir ) {
+                ScanDirectoryReaddir(_ctx, dir, subdirs, size_filter, has_selective_mask, cancelled);
+            }
+            else if( !ScanDirectoryBulk(_ctx, dir, bulk_buf, subdirs, size_filter, has_selective_mask, cancelled) ) {
                 subdirs.clear();
-                if( DIR *const d = ::opendir(dir.c_str()) ) {
-                    while( dirent *const e = ::readdir(d) ) {
-                        if( cancelled() )
-                            break;
-                        const std::string_view name{e->d_name};
-                        if( name == "." || name == ".." )
-                            continue;
-                        std::string path = dir;
-                        if( path.empty() || path.back() != '/' )
-                            path += '/';
-                        path += name;
-
-                        bool is_dir = e->d_type == DT_DIR;
-                        bool is_symlink = e->d_type == DT_LNK;
-                        bool have_sys_stat = false;
-                        struct stat sys_st{};
-                        if( e->d_type == DT_UNKNOWN ) {
-                            if( ::lstat(path.c_str(), &sys_st) == 0 ) {
-                                is_dir = S_ISDIR(sys_st.st_mode);
-                                is_symlink = S_ISLNK(sys_st.st_mode);
-                                if( !is_symlink )
-                                    have_sys_stat = true;
-                            }
-                        }
-
-                        if( is_dir ) {
-                            _ctx.impl->dirs_seen.fetch_add(1, std::memory_order_relaxed);
-                            if( _ctx.go_into_subdirs )
-                                subdirs.emplace_back(path);
-                        }
-                        else {
-                            _ctx.impl->files_seen.fetch_add(1, std::memory_order_relaxed);
-                        }
-
-                        if( !_ctx.mask.IsEmpty() && !_ctx.mask.MatchName(name) )
-                            continue;
-
-                        if( is_symlink ) {
-                            if( !_ctx.search_dirs && !_ctx.search_files )
-                                continue;
-                            if( ::stat(path.c_str(), &sys_st) == 0 ) {
-                                is_dir = S_ISDIR(sys_st.st_mode);
-                                have_sys_stat = true;
-                            }
-                        }
-
-                        if( is_dir ? !_ctx.search_dirs : !_ctx.search_files )
-                            continue;
-
-                        if( !have_sys_stat && ((size_filter && !is_dir) || _ctx.found) ) {
-                            if( ::stat(path.c_str(), &sys_st) == 0 )
-                                have_sys_stat = true;
-                        }
-
-                        uint64_t size = 0;
-                        if( size_filter && !is_dir ) {
-                            if( !have_sys_stat )
-                                continue;
-                            size = static_cast<uint64_t>(sys_st.st_size);
-                            if( _ctx.min_size && size < *_ctx.min_size )
-                                continue;
-                            if( _ctx.max_size && size > *_ctx.max_size )
-                                continue;
-                        }
-                        else if( have_sys_stat && !is_dir ) {
-                            size = static_cast<uint64_t>(sys_st.st_size);
-                        }
-
-                        _ctx.impl->matches.fetch_add(1, std::memory_order_relaxed);
-                        if( _ctx.found ) {
-                            ParallelFileSearch::Hit hit;
-                            std::string relative_dir;
-                            SplitRelativePath(std::string_view{path}.substr(_ctx.root.size()), hit.name, relative_dir);
-                            hit.dir_path = _ctx.root;
-                            if( hit.dir_path.empty() || hit.dir_path.back() != '/' )
-                                hit.dir_path += '/';
-                            hit.dir_path += relative_dir;
-                            hit.size = size;
-                            hit.is_dir = is_dir;
-                            if( have_sys_stat ) {
-                                vfs::Stat::FromSysStat(sys_st, hit.st);
-                                hit.has_stat = true;
-                            }
-                            std::lock_guard lock{_ctx.mutex};
-                            _ctx.found(hit);
-                        }
-                    }
-                    ::closedir(d);
-                }
+                ScanDirectoryReaddir(_ctx, dir, subdirs, size_filter, has_selective_mask, cancelled);
             }
 
             {
                 std::lock_guard lock{queue_mutex};
+                const size_t added = subdirs.size();
                 for( auto &s : subdirs )
                     queue.emplace_back(std::move(s));
                 --working;
-                if( !subdirs.empty() || (queue.empty() && working == 0) )
+                if( queue.empty() && working == 0 )
+                    queue_cv.notify_all();
+                else if( added == 1 )
+                    queue_cv.notify_one();
+                else if( added > 1 )
                     queue_cv.notify_all();
             }
         }

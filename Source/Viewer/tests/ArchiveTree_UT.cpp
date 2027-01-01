@@ -122,8 +122,10 @@ TEST_CASE(PREFIX "Handles very deep nesting iteratively without stack overflow")
     const std::vector<ArchiveInspectionEntry> entries{
         {.path = deep_path, .uncompressed_size = 42},
     };
-    auto tree = BuildArchiveTree(entries);
+    const nc::viewer::ArchiveTreeLimits unlimited{.max_nodes = 0, .max_depth = 0, .max_path_bytes = 0};
+    auto tree = BuildArchiveTree(entries, unlimited);
     REQUIRE(tree.root != nullptr);
+    CHECK_FALSE(tree.truncated);
     CHECK(tree.total_dirs == kDepth);
     CHECK(tree.total_files == 1);
     CHECK(tree.total_uncompressed_size == 42);
@@ -132,6 +134,47 @@ TEST_CASE(PREFIX "Handles very deep nesting iteratively without stack overflow")
     CHECK(filtered.total_dirs == kDepth);
     CHECK(filtered.total_files == 1);
     CHECK(filtered.total_uncompressed_size == 42);
+}
+
+TEST_CASE(PREFIX "Enforces ArchiveTreeLimits for depth, path bytes, and node count")
+{
+    using nc::viewer::ArchiveTreeLimits;
+
+    SECTION("Depth and path-byte limits skip oversized entries and set truncated")
+    {
+        const std::vector<ArchiveInspectionEntry> entries{
+            {.path = "ok/file.txt", .uncompressed_size = 10},
+            {.path = "a/b/c/d/too_deep.txt", .uncompressed_size = 20},
+            {.path = "this_entry_path_is_definitely_too_long_for_limit.txt", .uncompressed_size = 30},
+        };
+        const ArchiveTreeLimits limits{.max_nodes = 100, .max_depth = 3, .max_path_bytes = 24};
+        const auto tree = BuildArchiveTree(entries, limits);
+        CHECK(tree.truncated);
+        CHECK(tree.total_dirs == 1);
+        CHECK(tree.total_files == 1);
+        CHECK(tree.total_uncompressed_size == 10);
+
+        const auto filtered = FilterArchiveTree(tree, "file");
+        CHECK(filtered.truncated);
+        CHECK(filtered.total_files == 1);
+        const auto empty_filter = FilterArchiveTree(tree, "");
+        CHECK(empty_filter.truncated);
+    }
+
+    SECTION("Node limit bounds synthesized parent directories and files")
+    {
+        const std::vector<ArchiveInspectionEntry> entries{
+            {.path = "d1/a.txt", .uncompressed_size = 1},
+            {.path = "d2/b.txt", .uncompressed_size = 2},
+            {.path = "d3/c.txt", .uncompressed_size = 3},
+        };
+        // d1 + a.txt = 2 nodes, d2 + b.txt = 4 nodes; d3 + c.txt needs 2 more -> exceeds max_nodes=4
+        const ArchiveTreeLimits limits{.max_nodes = 4, .max_depth = 64, .max_path_bytes = 4096};
+        const auto tree = BuildArchiveTree(entries, limits);
+        CHECK(tree.truncated);
+        CHECK(tree.total_dirs == 2);
+        CHECK(tree.total_files == 2);
+    }
 }
 
 #undef PREFIX

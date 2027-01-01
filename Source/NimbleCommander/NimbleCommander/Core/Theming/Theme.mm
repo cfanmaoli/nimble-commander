@@ -5,6 +5,9 @@
 #include "ThemePersistence.h"
 #include <Utility/HexadecimalColor.h>
 #include <Config/Json.h>
+#include <ankerl/unordered_dense.h>
+#include <optional>
+#include <string_view>
 
 namespace nc {
 
@@ -133,58 +136,106 @@ Theme::Theme(const nc::config::Value &_theme_data, const nc::config::Value &_bac
     const auto &doc = _theme_data;
     const auto &backup = _backup_theme_data;
 
-    const auto ExtractUInt = [&](const char *_path) -> unsigned {
-        if( const std::optional<unsigned> v = ThemePersistence::ExtractUInt(doc, _path) )
-            return v.value();
-        if( const std::optional<unsigned> v = ThemePersistence::ExtractUInt(backup, _path) )
-            return v.value();
+    // One-pass hash index over JSON object members makes ~105 key lookups O(1) instead of
+    // ~5,500 linear member comparisons. Backup index is built lazily only on primary miss.
+    using MemberIndex = ankerl::unordered_dense::map<std::string_view, const nc::config::Value *>;
+    const auto build_index = [](const nc::config::Value &_obj) -> MemberIndex {
+        MemberIndex idx;
+        if( _obj.IsObject() ) {
+            idx.reserve(_obj.MemberCount());
+            for( auto i = _obj.MemberBegin(), e = _obj.MemberEnd(); i != e; ++i ) {
+                if( i->name.IsString() )
+                    idx.try_emplace(i->name.StringView(), &i->value);
+            }
+        }
+        return idx;
+    };
+    const MemberIndex doc_index = build_index(doc);
+    std::optional<MemberIndex> backup_index;
+    const auto find_primary = [&](std::string_view _key) -> const nc::config::Value * {
+        const auto it = doc_index.find(_key);
+        return it != doc_index.end() ? it->second : nullptr;
+    };
+    const auto find_backup = [&](std::string_view _key) -> const nc::config::Value * {
+        if( !backup_index )
+            backup_index = build_index(backup);
+        const auto it = backup_index->find(_key);
+        return it != backup_index->end() ? it->second : nullptr;
+    };
+
+    const auto ExtractUInt = [&](std::string_view _path) -> unsigned {
+        if( const auto *val = find_primary(_path) )
+            if( const std::optional<unsigned> v = ThemePersistence::ParseUInt(*val) )
+                return v.value();
+        if( const auto *val = find_backup(_path) )
+            if( const std::optional<unsigned> v = ThemePersistence::ParseUInt(*val) )
+                return v.value();
         panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
         return static_cast<unsigned>(0);
     };
-    const auto ExtractColor = [&](const char *_path) -> NSColor * {
-        if( NSColor *const v = ThemePersistence::ExtractColor(doc, _path) )
-            return v;
-        if( NSColor *const v = ThemePersistence::ExtractColor(backup, _path) )
-            return v;
+    const auto ExtractDouble = [&](std::string_view _path) -> double {
+        if( const auto *val = find_primary(_path) )
+            if( const std::optional<double> v = ThemePersistence::ParseDouble(*val) )
+                return v.value();
+        if( const auto *val = find_backup(_path) )
+            if( const std::optional<double> v = ThemePersistence::ParseDouble(*val) )
+                return v.value();
+        panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
+        return 0.;
+    };
+    const auto ExtractColor = [&](std::string_view _path) -> NSColor * {
+        if( const auto *val = find_primary(_path) )
+            if( NSColor *const v = ThemePersistence::ParseColor(*val) )
+                return v;
+        if( const auto *val = find_backup(_path) )
+            if( NSColor *const v = ThemePersistence::ParseColor(*val) )
+                return v;
         panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
         return NSColor.blackColor;
     };
-    const auto ExtractSyntaxColor = [&](const char *_path) -> NSColor * {
-        if( NSColor *const v = ThemePersistence::ExtractColor(doc, _path) )
-            return v;
-        if( NSColor *const v = ThemePersistence::ExtractColor(backup, _path) )
-            return v;
+    const auto ExtractSyntaxColor = [&](std::string_view _path) -> NSColor * {
+        if( const auto *val = find_primary(_path) )
+            if( NSColor *const v = ThemePersistence::ParseColor(*val) )
+                return v;
+        if( const auto *val = find_backup(_path) )
+            if( NSColor *const v = ThemePersistence::ParseColor(*val) )
+                return v;
         panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
         return I->m_ViewerTextColor;
     };
-    const auto ExtractSyntaxColorWithFallback = [&](const char *_path, NSColor *_fallback) -> NSColor * {
-        if( NSColor *const v = ThemePersistence::ExtractColor(doc, _path) )
-            return v;
-        if( NSColor *const v = ThemePersistence::ExtractColor(backup, _path) )
-            return v;
+    const auto ExtractSyntaxColorWithFallback = [&](std::string_view _path, NSColor *_fallback) -> NSColor * {
+        if( const auto *val = find_primary(_path) )
+            if( NSColor *const v = ThemePersistence::ParseColor(*val) )
+                return v;
+        if( const auto *val = find_backup(_path) )
+            if( NSColor *const v = ThemePersistence::ParseColor(*val) )
+                return v;
         return _fallback;
     };
-    const auto ExtractFont = [&](const char *_path) -> NSFont * {
-        if( NSFont *const v = ThemePersistence::ExtractFont(doc, _path) )
-            return v;
-        if( NSFont *const v = ThemePersistence::ExtractFont(backup, _path) )
-            return v;
+    const auto ExtractFont = [&](std::string_view _path) -> NSFont * {
+        if( const auto *val = find_primary(_path) )
+            if( NSFont *const v = ThemePersistence::ParseFont(*val) )
+                return v;
+        if( const auto *val = find_backup(_path) )
+            if( NSFont *const v = ThemePersistence::ParseFont(*val) )
+                return v;
         panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
         return [NSFont systemFontOfSize:NSFont.systemFontSize];
     };
 
     I->m_Generation = g_LastGeneration++;
-    I->m_ThemeAppearanceType = ThemePersistence::ExtractAppearance(doc, "themeAppearance");
+    if( const auto *app_val = find_primary("themeAppearance") )
+        I->m_ThemeAppearanceType = ThemePersistence::ParseAppearance(*app_val);
+    else
+        I->m_ThemeAppearanceType = ThemeAppearance::Light;
     I->m_Appearance = I->m_ThemeAppearanceType == ThemeAppearance::Light
                           ? [NSAppearance appearanceNamed:NSAppearanceNameAqua]
                           : [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 
-    if( const auto rules_it = doc.FindMember("filePanelsColoringRules_v1"); rules_it != doc.MemberEnd() ) {
-        if( const auto &cr = rules_it->value; cr.IsArray() ) {
-            for( auto i = cr.Begin(), e = cr.End(); i != e; ++i ) {
-                auto rule = nc::panel::PresentationItemsColoringRulePersistence::FromJSON(*i);
-                I->m_ColoringRules.emplace_back(std::move(rule));
-            }
+    if( const auto *rules_val = find_primary("filePanelsColoringRules_v1"); rules_val && rules_val->IsArray() ) {
+        for( auto i = rules_val->Begin(), e = rules_val->End(); i != e; ++i ) {
+            auto rule = nc::panel::PresentationItemsColoringRulePersistence::FromJSON(*i);
+            I->m_ColoringRules.emplace_back(std::move(rule));
         }
     }
 
@@ -204,14 +255,6 @@ Theme::Theme(const nc::config::Value &_theme_data, const nc::config::Value &_bac
     I->m_FilePanelsHeaderSeparatorColor = ExtractColor("filePanelsHeaderSeparatorColor");
     I->m_FilePanelsHeaderPathSeparatorColor = ExtractColor("filePanelsHeaderPathSeparatorColor");
     I->m_FilePanelsHeaderPathAccentColor = ExtractColor("filePanelsHeaderPathAccentColor");
-    const auto ExtractDouble = [&](const char *_path) -> double {
-        if( const std::optional<double> v = ThemePersistence::ExtractDouble(doc, _path) )
-            return v.value();
-        if( const std::optional<double> v = ThemePersistence::ExtractDouble(backup, _path) )
-            return v.value();
-        panel::Log::Warn("Theme: unable to extract {} from both primary and backup documents", _path);
-        return 0.;
-    };
     I->m_FilePanelsHeaderPathHoverPadX = ExtractDouble("filePanelsHeaderPathHoverPadX");
     I->m_FilePanelsHeaderPathHoverPadY = ExtractDouble("filePanelsHeaderPathHoverPadY");
     I->m_FilePanelsHeaderPathHoverCornerRadius = ExtractUInt("filePanelsHeaderPathHoverCornerRadius");

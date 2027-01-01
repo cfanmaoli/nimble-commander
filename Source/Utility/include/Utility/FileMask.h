@@ -42,6 +42,12 @@ public:
     [[nodiscard]] bool IsEmpty() const noexcept;
 
     /**
+     * Return true if this mask is a wildcard match-all pattern (e.g. "*"),
+     * matching any non-empty filename without '\n'.
+     */
+    [[nodiscard]] bool IsMatchAll() const noexcept;
+
+    /**
      * Get current file mask.
      */
     [[nodiscard]] const std::string &Mask() const noexcept;
@@ -68,11 +74,25 @@ public:
     bool operator!=(const FileMask &_rhs) const noexcept;
 
 private:
-    using ExtFilter = std::variant<std::shared_ptr<const nc_rg_regex>, std::string>;
+    struct MatchAll {};
+    struct SuffixMask {
+        std::string literal;
+    };
+    struct PrefixMask {
+        std::string literal;
+    };
+    struct SubstringMask {
+        std::string literal;
+    };
+    struct ExactMask {
+        std::string literal;
+    };
+    using ExtFilter =
+        std::variant<std::shared_ptr<const nc_rg_regex>, MatchAll, SuffixMask, PrefixMask, SubstringMask, ExactMask>;
 
     static std::string ProduceFormCLowercase(std::string_view _string);
 
-    // A disjunction (OR) of filters, each can be either a regexp or a corresponding simple mask
+    // A disjunction (OR) of filters, each can be either a regexp or a fast-path matcher
     std::vector<ExtFilter> m_Masks;
 
     // The original string this mask was constructed with

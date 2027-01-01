@@ -34,9 +34,10 @@ public:
                             const CancelChecker &_cancel_checker) override;
 
 private:
-    [[nodiscard]] NSImage *GetGenericIcon(const VFSListingItem &_item) const;
+    [[nodiscard]] NSImage *GetGenericIcon(const VFSListingItem &_item, int _icon_px_size) const;
     [[nodiscard]] bool ShouldTryProducingQLThumbnailOnNativeFS(const VFSListingItem &_item) const;
     [[nodiscard]] bool ShouldTryProducingQLThumbnailOnVFS(const VFSListingItem &_item) const;
+    [[nodiscard]] bool CanUseExtensionIconDirectlyOnNativeFS(const VFSListingItem &_item) const;
     static bool ShouldTryProducingBundleIconOnVFS(const VFSListingItem &_item);
 
     std::shared_ptr<QLThumbnailsCache> m_QLThumbnailsCache;

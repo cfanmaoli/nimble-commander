@@ -1,6 +1,7 @@
 // Copyright (C) 2017-2026 Michael Kazakov and Nimble Commander-Fork contributors. Subject to GNU General Public License
 // version 3.
 #include "CopyingJobInternal.h"
+#include "../NativeBulkScan.h"
 #include <RoutedIO/RoutedIO.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -148,40 +149,62 @@ CopyingJob::StepResult CopyingJob::CopyNativeDirectoryToNativeDirectory(vfs::Nat
         return StepResult::Ok;
     const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
 
-    struct stat src_stat{};
-    if( fstat(src_fd, &src_stat) != 0 )
+    NativeFDStatWithHints src_stat_hints{};
+    if( FStatNativeFDWithHints(src_fd, src_stat_hints) != 0 )
         return StepResult::Ok;
+    const struct stat &src_stat = src_stat_hints.st;
+
+    DirectoryMetadataFixup dir_fixup;
+    dir_fixup.path = std::filesystem::path{target_path};
 
     if( m_Options.copy_unix_flags ) {
-        const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
         // Always record permission fixup because mkdir() is masked by process umask.
-        m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{target_path}, .mode = mode});
+        dir_fixup.mode = src_stat.st_mode & copying::g_ChModMask;
+        dir_fixup.has_mode = true;
 
-        fchflags(dst_fd, src_stat.st_flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE));
+        const uint32_t safe_flags =
+            src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE);
+        if( safe_flags != 0 || (!need_mkdir && dst_stat_buf.st_flags != 0) )
+            fchflags(dst_fd, safe_flags);
         if( (src_stat.st_flags & UF_IMMUTABLE) != 0 ) {
             m_TargetFlagsFixupEpilogue.push_back(
                 {.path = std::filesystem::path{target_path},
                  .flags = src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | SF_IMMUTABLE)});
         }
-        if( acl_t acl = acl_get_fd_np(src_fd, ACL_TYPE_EXTENDED) ) {
-            const auto free_acl = at_scope_end([acl] { acl_free(acl); });
-            std::ignore = acl_set_fd_np(dst_fd, acl, ACL_TYPE_EXTENDED);
+        if( !src_stat_hints.known_no_acl ) {
+            if( acl_t acl = acl_get_fd_np(src_fd, ACL_TYPE_EXTENDED) ) {
+                const auto free_acl = at_scope_end([acl] { acl_free(acl); });
+                std::ignore = acl_set_fd_np(dst_fd, acl, ACL_TYPE_EXTENDED);
+            }
         }
     }
 
-    if( m_Options.copy_xattrs )
+    if( m_Options.copy_xattrs && !src_stat_hints.known_no_xattrs )
         CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
 
-    if( m_Options.copy_unix_owners )
-        io.lchown(target_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+    // Apply ownership BEFORE epilogue fchmod so POSIX chown does not strip S_ISUID / S_ISGID bits.
+    // Skip no-op chown when dst_fd already has exact source uid/gid.
+    if( m_Options.copy_unix_owners ) {
+        struct stat dst_fd_stat{};
+        const bool have_dst_stat = (fstat(dst_fd, &dst_fd_stat) == 0);
+        if( !have_dst_stat || src_stat.st_uid != dst_fd_stat.st_uid || src_stat.st_gid != dst_fd_stat.st_gid ) {
+            if( io.isrouted() )
+                io.lchown(target_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+            else
+                fchown(dst_fd, src_stat.st_uid, src_stat.st_gid);
+        }
+    }
 
     if( m_Options.copy_file_times ) {
-        m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{target_path},
-                                                  .atime = src_stat.st_atimespec,
-                                                  .mtime = src_stat.st_mtimespec,
-                                                  .ctime = src_stat.st_ctimespec,
-                                                  .btime = src_stat.st_birthtimespec});
+        dir_fixup.atime = src_stat.st_atimespec;
+        dir_fixup.mtime = src_stat.st_mtimespec;
+        dir_fixup.ctime = src_stat.st_ctimespec;
+        dir_fixup.btime = src_stat.st_birthtimespec;
+        dir_fixup.has_times = true;
     }
+
+    if( dir_fixup.has_mode || dir_fixup.has_times )
+        m_TargetDirMetadataFixupEpilogue.emplace_back(std::move(dir_fixup));
 
     return StepResult::Ok;
 }
@@ -265,16 +288,21 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
         return StepResult::Ok;
     }
 
+    DirectoryMetadataFixup dir_fixup;
+    dir_fixup.path = std::filesystem::path{target_path};
+
     if( m_Options.copy_unix_flags ) {
         const mode_t mode = src_stat_buffer.mode & copying::g_ChModMask;
-        if( mode != copying::g_NewDirectoryMode )
-            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{target_path}, .mode = mode});
+        if( mode != copying::g_NewDirectoryMode ) {
+            dir_fixup.mode = mode;
+            dir_fixup.has_mode = true;
+        }
 
         if( src_stat_buffer.meaning.flags ) {
-            std::ignore =
-                _dst_host.SetFlags(target_path,
-                                   src_stat_buffer.flags & ~static_cast<uint32_t>(UF_IMMUTABLE | SF_IMMUTABLE),
-                                   VFSFlags::F_NoFollow);
+            std::ignore = _dst_host.SetFlags(target_path,
+                                             src_stat_buffer.flags &
+                                                 ~static_cast<uint32_t>(SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE),
+                                             VFSFlags::F_NoFollow);
         }
     }
 
@@ -290,12 +318,15 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToNativeDirectory(VFSHost &_s
     }
 
     if( m_Options.copy_file_times ) {
-        m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{target_path},
-                                                  .atime = src_stat_buffer.atime,
-                                                  .mtime = src_stat_buffer.mtime,
-                                                  .ctime = src_stat_buffer.ctime,
-                                                  .btime = src_stat_buffer.btime});
+        dir_fixup.atime = src_stat_buffer.atime;
+        dir_fixup.mtime = src_stat_buffer.mtime;
+        dir_fixup.ctime = src_stat_buffer.ctime;
+        dir_fixup.btime = src_stat_buffer.btime;
+        dir_fixup.has_times = true;
     }
+
+    if( dir_fixup.has_mode || dir_fixup.has_times )
+        m_TargetDirMetadataFixupEpilogue.emplace_back(std::move(dir_fixup));
 
     return StepResult::Ok;
 }
@@ -389,7 +420,8 @@ CopyingJob::StepResult CopyingJob::CopyVFSDirectoryToVFSDirectory(VFSHost &_src_
         // change unix mode - only schedule if needed
         const mode_t mode = src_st.mode & copying::g_ChModMask;
         if( mode != copying::g_NewDirectoryMode )
-            m_TargetPermissionsFixupEpilogue.push_back({.path = std::filesystem::path{target_path}, .mode = mode});
+            m_TargetDirMetadataFixupEpilogue.push_back(
+                {.path = std::filesystem::path{target_path}, .mode = mode, .has_mode = true});
 
         // TODO: chflags??
     }

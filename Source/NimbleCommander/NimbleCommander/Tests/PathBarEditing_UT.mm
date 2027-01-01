@@ -354,3 +354,35 @@ TEST_CASE(PREFIX "NCPanelPathBarController inline editing UI lifecycle, errors, 
     PumpMainLoop();
     CHECK(weak_controller == nil);
 }
+
+TEST_CASE(PREFIX "NCPanelPathBarView defers hidden TextView and edit subviews until needed")
+{
+    NCPanelPathBarView *const bar_view = [[NCPanelPathBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 22)];
+    // Initially only the breadcrumbs view should be mounted — no hidden NSScrollView/NSTextView or edit controls.
+    CHECK(bar_view.subviews.count == 1);
+    CHECK(bar_view.subviews.firstObject == bar_view.breadcrumbsView);
+
+    // Exiting inactive modes does not materialize hidden views.
+    [bar_view exitFullPathSelection];
+    [bar_view exitPathEditing];
+    CHECK(bar_view.subviews.count == 1);
+
+    // Entering full-path selection lazily creates the TextKit view and gives it a valid layout.
+    [bar_view enterFullPathSelectionWithString:@"/tmp/example"
+                                          font:[NSFont systemFontOfSize:13.]
+                                     textColor:NSColor.textColor];
+    CHECK(bar_view.fullPathSelectionActive);
+    CHECK(bar_view.subviews.count == 2);
+    CHECK([bar_view.pathTextView.string isEqualToString:@"/tmp/example"]);
+    CHECK(NSWidth(bar_view.pathTextView.frame) > 0.0);
+    [bar_view exitFullPathSelection];
+    CHECK_FALSE(bar_view.fullPathSelectionActive);
+
+    // Entering inline editing lazily creates the edit container and controls.
+    [bar_view enterPathEditingWithString:@"/tmp/edit" font:[NSFont systemFontOfSize:13.] textColor:NSColor.textColor];
+    CHECK(bar_view.pathEditingActive);
+    CHECK(bar_view.subviews.count == 3);
+    CHECK([bar_view.editTextField.stringValue isEqualToString:@"/tmp/edit"]);
+    [bar_view exitPathEditing];
+    CHECK_FALSE(bar_view.pathEditingActive);
+}

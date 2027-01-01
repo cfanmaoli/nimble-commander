@@ -387,8 +387,6 @@ static int CountMainWindows()
     return m_WindowState.empty() ? nil : m_WindowState.back();
 }
 
-static const auto g_HideToolbarTitle = NSLocalizedString(@"Hide Toolbar", "Menu item title");
-static const auto g_ShowToolbarTitle = NSLocalizedString(@"Show Toolbar", "Menu item title");
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
     const long tag = item.tag;
@@ -396,7 +394,8 @@ static const auto g_ShowToolbarTitle = NSLocalizedString(@"Show Toolbar", "Menu 
     static const int show_toolbal_tag =
         NCAppDelegate.me.actionsShortcutsManager.TagFromAction("menu.view.show_toolbar").value();
     if( tag == show_toolbal_tag ) {
-        item.title = self.toolbarVisible ? g_HideToolbarTitle : g_ShowToolbarTitle;
+        item.title = self.toolbarVisible ? NSLocalizedString(@"Hide Toolbar", "Menu item title")
+                                         : NSLocalizedString(@"Show Toolbar", "Menu item title");
         return self.window.toolbar != nil;
     }
     return true;

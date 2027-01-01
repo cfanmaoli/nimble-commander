@@ -5,12 +5,12 @@
 namespace nc::panel::actions {
 
 static const auto g_ConfigGeneralShowTabs = "general.showTabs";
-static const auto g_ShowTitle = NSLocalizedString(@"Show Tab Bar", "Menu item title for showing tab bar");
-static const auto g_HideTitle = NSLocalizedString(@"Hide Tab Bar", "Menu item title for hiding tab bar");
 
 bool ShowTabs::ValidateMenuItem(MainWindowFilePanelState *_target, NSMenuItem *_item) const
 {
-    _item.title = GlobalConfig().GetBool(g_ConfigGeneralShowTabs) ? g_HideTitle : g_ShowTitle;
+    _item.title = GlobalConfig().GetBool(g_ConfigGeneralShowTabs)
+                      ? NSLocalizedString(@"Hide Tab Bar", "Menu item title for hiding tab bar")
+                      : NSLocalizedString(@"Show Tab Bar", "Menu item title for showing tab bar");
     return Predicate(_target);
 }
 

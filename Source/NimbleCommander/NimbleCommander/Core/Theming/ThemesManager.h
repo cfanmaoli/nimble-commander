@@ -9,6 +9,7 @@
 #include "Appearance.h"
 
 #include <compare>
+#include <optional>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -30,7 +31,12 @@ public:
     // '_themes_storage_path' location.
     // _config's lifespan must be longer than the theme manager's - it's referenced at internally.
     // '_current_theme_path' denotes the path to the string value with a name of currently selected theme.
-    ThemesManager(config::Config &_config, std::string_view _current_theme_path, std::string_view _themes_storage_path);
+    // When '_publish_global' is true, updates the process-wide nc::CurrentTheme() snapshot.
+    ThemesManager(config::Config &_config,
+                  std::string_view _current_theme_path,
+                  std::string_view _themes_storage_path,
+                  bool _publish_global = false,
+                  std::optional<ThemeAppearance> _initial_system_appearance = std::nullopt);
 
     // Not copy-constructable
     ThemesManager(const ThemesManager &) = delete;
@@ -187,6 +193,7 @@ private:
     std::vector<std::string> m_OrderedDefaultThemeNames;
     mutable nc::spinlock m_CurrentThemeLock;
     std::shared_ptr<const Theme> m_CurrentTheme;
+    bool m_PublishGlobal = false;
     ObservationTicket m_AppearanceObservation;
 };
 

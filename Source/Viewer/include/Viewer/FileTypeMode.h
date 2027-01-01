@@ -11,6 +11,7 @@ namespace nc::viewer {
 
 enum class FileTypeGroup : uint8_t {
     Text,
+    Table,
     PDFAndImage,
     DocumentAndMedia,
     Archive,

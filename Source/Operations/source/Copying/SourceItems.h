@@ -23,6 +23,7 @@ public:
     [[nodiscard]] std::string ComposeRelativePath(int _item_no) const;
     [[nodiscard]] const std::string &ItemName(int _item_no) const;
     [[nodiscard]] mode_t ItemMode(int _item_no) const;
+    [[nodiscard]] dev_t ItemDev(int _item_no) const;
     [[nodiscard]] uint64_t ItemSize(int _item_no) const;
     [[nodiscard]] int ItemParentIndex(int _item_no) const;
     [[nodiscard]] VFSHost &ItemHost(int _item_no) const;
@@ -43,6 +44,7 @@ private:
         uint64_t item_size;
         int parent_index;
         unsigned base_dir_index;
+        dev_t dev;
         uint16_t host_index;
         uint16_t mode;
     };

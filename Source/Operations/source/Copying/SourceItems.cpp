@@ -23,6 +23,7 @@ int SourceItems::InsertItem(uint16_t _host_index,
     it.item_name = S_ISDIR(_stat.mode) ? EnsureTrailingSlash(std::move(_item_name)) : std::move(_item_name);
     it.parent_index = _parent_index;
     it.base_dir_index = _base_dir_index;
+    it.dev = _stat.meaning.dev ? static_cast<dev_t>(_stat.dev) : 0;
     it.host_index = _host_index;
     it.mode = _stat.mode;
     it.item_size = _stat.size;
@@ -76,6 +77,11 @@ uint64_t SourceItems::TotalRegBytes() const noexcept
 mode_t SourceItems::ItemMode(int _item_no) const
 {
     return m_Items.at(_item_no).mode;
+}
+
+dev_t SourceItems::ItemDev(int _item_no) const
+{
+    return m_Items.at(_item_no).dev;
 }
 
 uint64_t SourceItems::ItemSize(int _item_no) const

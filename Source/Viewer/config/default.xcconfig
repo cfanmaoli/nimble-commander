@@ -1,5 +1,7 @@
 #include "../XCConfig/common.xcconfig"
 
+GCC_OPTIMIZATION_LEVEL[config=Release] = 3
+
 HEADER_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/include $(PROJECT_DIR)/include/Viewer $(LIBS)/Utility/include $(LIBS)/VFS/include $(LIBS)/Base/include $(LIBS)/Config/include $(LIBS)/CUI/include
 
 INSTALL_PATH = @rpath/

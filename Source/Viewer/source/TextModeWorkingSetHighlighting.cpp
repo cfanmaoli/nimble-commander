@@ -5,6 +5,7 @@
 #include <Base/dispatch_cpp.h>
 #include <Utility/Encodings.h>
 #include <cassert>
+#include <cstring>
 #include <fmt/chrono.h>
 #include <stdexcept>
 
@@ -40,7 +41,7 @@ TextModeWorkingSetHighlighting::~TextModeWorkingSetHighlighting() = default;
 
 void TextModeWorkingSetHighlighting::Cancel() noexcept
 {
-    m_Cancelled.store(true, std::memory_order_release);
+    m_Cancelled->store(true, std::memory_order_release);
     std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting>)> dropped_cb;
     {
         const std::lock_guard lock{m_StatusMut};
@@ -65,6 +66,14 @@ void TextModeWorkingSetHighlighting::MapUTF8ToUTF16(const std::span<const hl::St
                                                     const std::span<hl::Style> _styles_utf16)
 {
     assert(_chars_utf16.size() == _styles_utf16.size());
+
+    // Every non-ASCII UTF-16 codepoint expands to strictly more UTF-8 bytes than UTF-16 code units,
+    // so equal sizes guarantee a 1:1 pure-ASCII mapping.
+    if( _styles_utf8.size() == _chars_utf16.size() ) {
+        if( !_styles_utf8.empty() )
+            std::memcpy(_styles_utf16.data(), _styles_utf8.data(), _styles_utf8.size() * sizeof(hl::Style));
+        return;
+    }
 
     static const uint16_t g_ReplacementCharacter = 0xFFFD; //  � character
 
@@ -156,31 +165,64 @@ void TextModeWorkingSetHighlighting::Highlight(
     // request.
     const dispatch_queue_t queue = SharedAsyncQueue();
     dispatch_async(queue, [me, queue] {
-        if( me->m_Cancelled.load(std::memory_order_acquire) )
+        if( me->m_Cancelled->load(std::memory_order_acquire) )
             return;
 
         const size_t utf16_length = me->m_WorkingSet->Length();
         const char16_t *const utf16_chars = me->m_WorkingSet->Characters();
 
-        const size_t utf8_maxsz = utf16_length * 4;
-        std::vector<char> utf8(utf8_maxsz);
-        size_t utf8_len = 0;
-        utility::InterpretUnicharsAsUTF8(reinterpret_cast<const uint16_t *>(utf16_chars),
-                                         utf16_length,
-                                         reinterpret_cast<uint8_t *>(utf8.data()),
-                                         utf8_maxsz,
-                                         utf8_len,
-                                         nullptr);
-        utf8.resize(utf8_len);
+        size_t exact_utf8_len = 0;
+        bool all_ascii = true;
+        for( size_t i = 0; i < utf16_length; ++i ) {
+            const char16_t c = utf16_chars[i];
+            if( c < 0x0080 ) {
+                exact_utf8_len += 1;
+            }
+            else {
+                all_ascii = false;
+                if( c <= 0x07FF ) {
+                    exact_utf8_len += 2;
+                }
+                else if( c >= 0xD800 && c <= 0xDBFF && (i + 1) < utf16_length && utf16_chars[i + 1] >= 0xDC00 &&
+                         utf16_chars[i + 1] <= 0xDFFF ) {
+                    exact_utf8_len += 4;
+                    ++i;
+                }
+                else {
+                    exact_utf8_len += 3;
+                }
+            }
+        }
 
-        if( me->m_Cancelled.load(std::memory_order_acquire) )
+        std::string utf8;
+        if( all_ascii ) {
+            utf8.resize(utf16_length);
+            char *const dst = utf8.data();
+            for( size_t i = 0; i < utf16_length; ++i )
+                dst[i] = static_cast<char>(utf16_chars[i]);
+        }
+        else {
+            // InterpretUnicharsAsUTF8 requires +1 byte for its NUL terminator.
+            utf8.resize(exact_utf8_len + 1);
+            size_t utf8_len = 0;
+            utility::InterpretUnicharsAsUTF8(reinterpret_cast<const uint16_t *>(utf16_chars),
+                                             utf16_length,
+                                             reinterpret_cast<uint8_t *>(utf8.data()),
+                                             utf8.size(),
+                                             utf8_len,
+                                             nullptr);
+            utf8.resize(utf8_len);
+        }
+
+        if( me->m_Cancelled->load(std::memory_order_acquire) )
             return;
 
         nc::viewer::hl::Client::HighlightAsync(
-            {utf8.data(), utf8.size()},
-            *me->m_HighlightingOptions,
+            std::move(utf8),
+            std::string{*me->m_HighlightingOptions},
             [me](std::expected<std::vector<hl::Style>, std::string> _result) { me->Commit(std::move(_result)); },
-            queue);
+            queue,
+            me->m_Cancelled);
     });
 
     if( _sync_timeout > std::chrono::milliseconds{0} ) {
@@ -188,8 +230,8 @@ void TextModeWorkingSetHighlighting::Highlight(
 
         std::unique_lock lock{m_StatusMut};
         m_StatusCV.wait_for(
-            lock, _sync_timeout, [&] { return m_Completed || m_Cancelled.load(std::memory_order_acquire); });
-        const bool completed = m_Completed && !m_Cancelled.load(std::memory_order_acquire);
+            lock, _sync_timeout, [&] { return m_Completed || m_Cancelled->load(std::memory_order_acquire); });
+        const bool completed = m_Completed && !m_Cancelled->load(std::memory_order_acquire);
         lock.unlock();
 
         const auto timepoint_end = std::chrono::steady_clock::now();
@@ -214,7 +256,7 @@ void TextModeWorkingSetHighlighting::Highlight(
 void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>, std::string> _result)
 {
     dispatch_assert_background_queue();
-    if( m_Cancelled.load(std::memory_order_acquire) ) {
+    if( m_Cancelled->load(std::memory_order_acquire) ) {
         m_StatusCV.notify_all();
         return;
     }
@@ -228,7 +270,7 @@ void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>
         MapUTF8ToUTF16(styles_utf8, {utf16_chars, utf16_length}, computed_styles);
     }
 
-    if( m_Cancelled.load(std::memory_order_acquire) ) {
+    if( m_Cancelled->load(std::memory_order_acquire) ) {
         m_StatusCV.notify_all();
         return;
     }
@@ -246,7 +288,7 @@ void TextModeWorkingSetHighlighting::Commit(std::expected<std::vector<hl::Style>
 void TextModeWorkingSetHighlighting::ApplyPendingStylesOnMainThread() noexcept
 {
     dispatch_assert_main_queue();
-    if( m_Cancelled.load(std::memory_order_acquire) )
+    if( m_Cancelled->load(std::memory_order_acquire) )
         return;
     std::vector<hl::Style> ready;
     {
@@ -263,7 +305,7 @@ void TextModeWorkingSetHighlighting::ApplyPendingStylesOnMainThread() noexcept
 void TextModeWorkingSetHighlighting::Notify()
 {
     dispatch_assert_main_queue();
-    if( m_Cancelled.load(std::memory_order_acquire) )
+    if( m_Cancelled->load(std::memory_order_acquire) )
         return;
     ApplyPendingStylesOnMainThread();
     std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting>)> cb;

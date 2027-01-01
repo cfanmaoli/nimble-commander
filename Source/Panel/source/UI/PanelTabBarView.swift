@@ -54,20 +54,6 @@ private class TabBarItemView: NSView {
         }
     }
     
-    private var hovered: Bool = false
-    
-    private var hoverredCallback: (() -> Void)?
-    
-    public var isHovered : Bool {
-        get { hovered }
-    }
-    
-    public func setHoverredCallback(_ callback: @escaping () -> Void) {
-        self.hoverredCallback = callback
-    }
-    
-    private var trackingArea: NSTrackingArea?
-    
     override func draw(_ dirtyRect: NSRect) {
         backgroundColor.set()
         
@@ -102,61 +88,6 @@ private class TabBarItemView: NSView {
 
     override var acceptsFirstResponder: Bool {
         return false
-    }
-    
-    public override func prepareForReuse() {
-        super.prepareForReuse()
-        if let ta = trackingArea {
-            self.removeTrackingArea(ta)
-            trackingArea = nil
-        }
-    }
-    
-    override func layout() {
-        super.layout()
-        updateTrackingAreas()
-    }
-    
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        
-        if let ta = trackingArea {
-            if ta.rect == self.bounds {
-                return // only rebuild the tracking area if there's a reason to
-            }
-            self.removeTrackingArea(ta)
-        }
-        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
-        trackingArea = NSTrackingArea(rect: self.bounds, options: options, owner: self, userInfo: nil)
-        self.addTrackingArea(trackingArea!)
-        
-        if hovered {
-            // If we were hovered before but the change bounds have changed we might not get the mouseExited event.
-            // Circumvent this by manuallty checking if the mouse is still inside the bounds, and if not, trigger mouseExited.
-            let mouseLocation = self.window?.mouseLocationOutsideOfEventStream ?? .zero
-            let localPoint = self.convert(mouseLocation, from: nil)
-            if !self.bounds.contains(localPoint) {
-                mouseExited(with: NSApp.currentEvent ?? NSEvent())
-            }
-        }
-    }
-    
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        if hovered == true { return }
-        hovered = true
-        if let callback = hoverredCallback {
-            callback()
-        }
-    }
-    
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        if hovered == false { return }
-        hovered = false
-        if let callback = hoverredCallback {
-            callback()
-        }
     }
 }
 
@@ -301,7 +232,7 @@ private class TabBarItem: NSCollectionViewItem {
         }
     }
     
-    public let closeButton: NSButton = {
+    fileprivate let closeButton: CloseTabButton = {
         let button = CloseTabButton()
         button.action = #selector(closeTapped)
         button.isHidden = true
@@ -310,29 +241,23 @@ private class TabBarItem: NSCollectionViewItem {
     }()
     
     public override func loadView() {
-        let v = TabBarItemView()
-        v.setHoverredCallback { [weak self] in
-            self?.hoverChanged()
-        }
-        self.view = v
+        self.view = TabBarItemView()
     }
     
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.wantsLayer = true
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(closeButton)
-        closeButton.target = self
         view.addSubview(titleField)
+        closeButton.target = self
         NSLayoutConstraint.activate([
-            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            closeButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 16),
             closeButton.heightAnchor.constraint(equalToConstant: 16),
             titleField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
             titleField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
             titleField.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
+        installCloseButton()
     }
     
     public override var isSelected: Bool {
@@ -342,21 +267,27 @@ private class TabBarItem: NSCollectionViewItem {
         }
     }
     
-    private func hoverChanged() {
-        guard let view = self.view as? TabBarItemView else  { return }
-        if view.isHovered {
-            isHovered = true
+    func setHovered(_ hovered: Bool, showCloseButton: Bool) {
+        let shouldShowClose = hovered && showCloseButton
+        if isHovered != hovered {
+            isHovered = hovered
             updateColors()
-            if let tabViewItem = tabViewItem, let tabBarView = tabBarView,
-               tabBarView.tabBarItemShouldShowCloseButton(tabViewItem) {
-                self.closeButton.isHidden = false
-            }
         }
-        else {
-            isHovered = false
-            updateColors()
-            self.closeButton.isHidden = true
+        if closeButton.isHidden == shouldShowClose {
+            closeButton.isHidden = !shouldShowClose
         }
+        if !shouldShowClose {
+            closeButton.resetHoverState()
+        }
+    }
+
+    func updateCloseButtonHover(atWindowPoint windowPoint: NSPoint?) {
+        guard !closeButton.isHidden, let windowPoint else {
+            closeButton.resetHoverState()
+            return
+        }
+        let local = closeButton.convert(windowPoint, from: nil)
+        closeButton.setHoverHighlighted(closeButton.bounds.contains(local))
     }
     
     public override func viewWillAppear() {
@@ -433,8 +364,23 @@ private class TabBarItem: NSCollectionViewItem {
         titleField.stringValue = title
     }
     
+    private func installCloseButton() {
+        view.addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            closeButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
     @objc private func closeTapped() {
         guard let tabViewItem = tabViewItem, let tabBarView = tabBarView else { return }
+        // Detach and reattach closeButton so AppKit's NSView._setWindow(nil) clears
+        // NSWindow's cached multi-click target (_lastLeftHit). Without this, rapid
+        // consecutive clicks (clickCount >= 2) at the same pixel after this cell is
+        // recycled or shifted by NSCollectionView are still routed to this button
+        // instead of hit-testing the next tab's close button under the cursor.
+        closeButton.removeFromSuperview()
+        installCloseButton()
         tabBarView.tabBarItemCloseButtonClicked(tabViewItem)
     }
     
@@ -447,11 +393,9 @@ private class TabBarItem: NSCollectionViewItem {
         tabViewItem = nil
         titleField.stringValue = ""
         view.toolTip = nil
-        isHovered = false
+        setHovered(false, showCloseButton: false)
         isActive = false
         updateColors()
-        self.closeButton.isHidden = true
-        (self.view as? TabBarItemView)?.prepareForReuse()
     }
     
     private static let dragShadowPadding: CGFloat = 8
@@ -585,7 +529,7 @@ private class CloseTabButton: NSButton {
         return NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "")!.withSymbolConfiguration(conf)!
     }
     
-    private var trackingArea: NSTrackingArea?
+    private var isHoverHighlighted: Bool = false
     
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -600,31 +544,23 @@ private class CloseTabButton: NSButton {
         fatalError("init(coder:) has not been implemented")
     }
     
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        
-        if let ta = trackingArea {
-            if ta.rect == self.bounds {
-                return // only rebuild the tracking area if there's a reason to
-            }
-            self.removeTrackingArea(ta)
-        }
-        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
-        trackingArea = NSTrackingArea(rect: self.bounds, options: options, owner: self, userInfo: nil)
-        self.addTrackingArea(trackingArea!)
+    func setHoverHighlighted(_ highlighted: Bool) {
+        guard isHoverHighlighted != highlighted else { return }
+        isHoverHighlighted = highlighted
+        self.image = highlighted ? CloseTabButton.hoverImage : CloseTabButton.defaultImage
     }
-    
-    override func mouseEntered(with event: NSEvent) {
-        self.image = CloseTabButton.hoverImage
-    }
-    
-    override func mouseExited(with event: NSEvent) {
-        self.image = CloseTabButton.defaultImage
+
+    func resetHoverState() {
+        setHoverHighlighted(false)
     }
     
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+    }
+
+    override var alignmentRectInsets: NSEdgeInsets {
+        return NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
     }
 
     override var acceptsFirstResponder: Bool {
@@ -637,6 +573,11 @@ private class TabBarScrollView: NSScrollView {
     private var fadeMaskLayer: CAGradientLayer?
     private var dragScrollTimer: Timer?
     private var dragScrollVelocity: CGFloat = 0
+    private var hoverTrackingArea: NSTrackingArea?
+    private(set) var isPointerInside: Bool = false
+    private var isReconcilingScrollLayout: Bool = false
+    var onHoverLocationChanged: ((NSPoint?) -> Void)?
+    var onScrollBoundsChanged: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -670,7 +611,45 @@ private class TabBarScrollView: NSScrollView {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
             stopAutoScroll()
+            isPointerInside = false
+            onHoverLocationChanged?(nil)
         }
+    }
+
+    func syncPointerInside(_ inside: Bool) {
+        isPointerInside = inside
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let ta = hoverTrackingArea {
+            if ta.rect == bounds {
+                return
+            }
+            removeTrackingArea(ta)
+        }
+        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+        let ta = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
+        hoverTrackingArea = ta
+        addTrackingArea(ta)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isPointerInside = true
+        onHoverLocationChanged?(event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        isPointerInside = true
+        onHoverLocationChanged?(event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isPointerInside = false
+        onHoverLocationChanged?(nil)
     }
 
     var canScrollLeft: Bool {
@@ -684,6 +663,28 @@ private class TabBarScrollView: NSScrollView {
         return contentView.bounds.origin.x < maxX - 0.5
     }
 
+    private func reconcileAfterScroll() {
+        guard !isReconcilingScrollLayout else { return }
+        isReconcilingScrollLayout = true
+        defer { isReconcilingScrollLayout = false }
+        updateEdgeFadeMask()
+        if let doc = documentView {
+            let vis = doc.visibleRect
+            if !vis.isEmpty {
+                doc.prepareContent(in: vis)
+            }
+            doc.layoutSubtreeIfNeeded()
+        }
+        onScrollBoundsChanged?()
+    }
+
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        if cView === contentView {
+            reconcileAfterScroll()
+        }
+    }
+
     @objc private func contentViewBoundsDidChange(_ note: Notification) {
         updateEdgeFadeMask()
     }
@@ -691,6 +692,10 @@ private class TabBarScrollView: NSScrollView {
     override func layout() {
         super.layout()
         updateEdgeFadeMask()
+    }
+
+    func clampHorizontalScrollOffset() {
+        scrollToHorizontalOffset(contentView.bounds.origin.x)
     }
 
     func scrollToHorizontalOffset(_ offset: CGFloat) {
@@ -718,7 +723,7 @@ private class TabBarScrollView: NSScrollView {
             scrollToHorizontalOffset(rect.maxX + effectivePadding - visWidth)
         }
         else {
-            updateEdgeFadeMask()
+            scrollToHorizontalOffset(visX)
         }
     }
 
@@ -960,8 +965,17 @@ private class AddTabButton: TabBarActionButton {
 }
 
 private class SeparatorFlowLayout: NSCollectionViewFlowLayout {
+    private var lastLayoutBoundsSize: NSSize = .zero
+
+    override func prepare() {
+        super.prepare()
+        lastLayoutBoundsSize =
+            collectionView?.enclosingScrollView?.contentView.bounds.size ?? collectionView?.bounds.size ?? .zero
+    }
+
     override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
-        return true
+        return abs(newBounds.width - lastLayoutBoundsSize.width) > 0.5 ||
+               abs(newBounds.height - lastLayoutBoundsSize.height) > 0.5
     }
     
     override func invalidationContext(forBoundsChange newBounds: NSRect) -> NSCollectionViewLayoutInvalidationContext {
@@ -1020,6 +1034,7 @@ public class NCPanelTabBarView: NSView,
     /// When true, tabViewDidChangeNumberOfTabViewItems won't trigger a reload.
     private var suppressCollectionViewReload = false
     private var isUpdatingOverflowChrome = false
+    private var lastTrackedWindowPoint: NSPoint?
     
     private var overflowTabsSeparator: ColorSeparatorLine!
     private var overflowTabsButtonView: TabBarActionButton!
@@ -1105,6 +1120,13 @@ public class NCPanelTabBarView: NSView,
         // Embed in custom horizontal scroll view (edge fade mask, wheel -> horizontal, drag auto-scroll)
         scrollView.documentView = collectionView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.onHoverLocationChanged = { [weak self] windowPoint in
+            self?.lastTrackedWindowPoint = windowPoint
+            self?.updateHover(atWindowPoint: windowPoint)
+        }
+        scrollView.onScrollBoundsChanged = { [weak self] in
+            self?.reconcileHoverState()
+        }
         addSubview(scrollView)
 
         overflowTabsSeparator = ColorSeparatorLine()
@@ -1220,6 +1242,7 @@ public class NCPanelTabBarView: NSView,
         updateOverflowChrome(commitLayout: false)
         super.layout()
         scrollView.updateEdgeFadeMask()
+        reconcileHoverState()
     }
 
     private func updateOverflowChrome(commitLayout: Bool) {
@@ -1281,11 +1304,16 @@ public class NCPanelTabBarView: NSView,
     
     /// Reload when tabView changes
     @objc public func reloadTabs() {
+        reloadTabs(ensureSelectedVisible: true, scrollPadding: kTabScrollIntoViewPadding)
+    }
+
+    private func reloadTabs(ensureSelectedVisible: Bool, scrollPadding: CGFloat) {
         rebuildCollectionViewFromTabView()
         updateOverflowChrome(commitLayout: true)
         collectionView.collectionViewLayout?.invalidateLayout()
-        syncSelectionToCollectionView()
+        syncSelectionToCollectionView(ensureVisible: ensureSelectedVisible, scrollPadding: scrollPadding)
         updateActiveFlags()
+        reconcileHoverState()
     }
     
     /// Fill the collection with the tabs of the underlying TabView
@@ -1297,26 +1325,37 @@ public class NCPanelTabBarView: NSView,
         dataSource.apply(snapshot, animatingDifferences: false)
     }
     
-    private func syncSelectionToCollectionView() {
+    private func syncSelectionToCollectionView(ensureVisible: Bool = true,
+                                               scrollPadding: CGFloat = kTabScrollIntoViewPadding) {
         guard let tabView = tabView,
               let selected = tabView.selectedTabViewItem,
               let indexPath = dataSource.indexPath(for: selected) else { return }
         collectionView.selectionIndexPaths = [indexPath]
         updateOverflowChrome(commitLayout: true)
         collectionView.layoutSubtreeIfNeeded()
-        let itemRect: NSRect
-        if let attrs = flowLayout.layoutAttributesForItem(at: indexPath) {
-            itemRect = attrs.frame
+        if ensureVisible {
+            let itemRect: NSRect
+            if let attrs = flowLayout.layoutAttributesForItem(at: indexPath) {
+                itemRect = attrs.frame
+            }
+            else {
+                itemRect = NSRect(
+                    x: CGFloat(indexPath.item) * kMinTabWidth,
+                    y: 0,
+                    width: kMinTabWidth,
+                    height: kTabHeight
+                )
+            }
+            scrollView.scrollRectToVisibleHorizontally(itemRect, padding: scrollPadding)
         }
         else {
-            itemRect = NSRect(
-                x: CGFloat(indexPath.item) * kMinTabWidth,
-                y: 0,
-                width: kMinTabWidth,
-                height: kTabHeight
-            )
+            scrollView.clampHorizontalScrollOffset()
         }
-        scrollView.scrollRectToVisibleHorizontally(itemRect, padding: kTabScrollIntoViewPadding)
+        let vis = collectionView.visibleRect
+        if !vis.isEmpty {
+            collectionView.prepareContent(in: vis)
+        }
+        collectionView.layoutSubtreeIfNeeded()
     }
     
     @objc public func numberOfTabViewItems() -> Int {
@@ -1368,13 +1407,21 @@ public class NCPanelTabBarView: NSView,
         }
         guard !toRemove.isEmpty else { return }
 
+        let selectedBefore = tabView.selectedTabViewItem
+        let closedSelected = (selectedBefore != nil) && toRemove.contains { $0 === selectedBefore }
+
         suppressCollectionViewReload = true
         for item in toRemove {
             tabView.removeTabViewItem(item)
         }
         suppressCollectionViewReload = false
 
-        tabViewDidChangeNumberOfTabViewItems(tabView)
+        if let delegate = delegate,
+           delegate.responds(to: #selector(NSTabViewDelegate.tabViewDidChangeNumberOfTabViewItems(_:)))
+        {
+            delegate.tabViewDidChangeNumberOfTabViewItems?(tabView)
+        }
+        reloadTabs(ensureSelectedVisible: closedSelected, scrollPadding: 0.0)
         if let delegate,
            delegate.responds(to: #selector(NCPanelTabBarViewDelegate.tabView(_:didCloseTabViewItem:))) {
             for item in toRemove {
@@ -1403,6 +1450,7 @@ public class NCPanelTabBarView: NSView,
         if let delegate = delegate, delegate.responds(to: #selector(NSTabViewDelegate.tabView(_:didSelect:))) {
             delegate.tabView?(tabView, didSelect: tabViewItem)
         }
+        guard !suppressCollectionViewReload else { return }
         syncSelectionToCollectionView()
         updateActiveFlags()
     }
@@ -1560,6 +1608,7 @@ public class NCPanelTabBarView: NSView,
         scrollView.stopAutoScroll()
         updateOverflowChrome(commitLayout: true)
         syncSelectionToCollectionView()
+        reconcileHoverState()
         
         if let delegate,
            delegate.responds(to: #selector(NCPanelTabBarViewDelegate.tabView(_:didDropTabViewItem:inTabBarView:))) {
@@ -1585,6 +1634,7 @@ public class NCPanelTabBarView: NSView,
         guard operation == [] else { return }
         rebuildCollectionViewFromTabView()
         updateOverflowChrome(commitLayout: true)
+        reconcileHoverState()
     }
     
     fileprivate func collectionView(_ collectionView: NSCollectionView,
@@ -1599,6 +1649,7 @@ public class NCPanelTabBarView: NSView,
         snapshot.deleteItems([draggedTabView])
         dataSource.apply(snapshot, animatingDifferences: true)
         updateOverflowChrome(commitLayout: true)
+        reconcileHoverState()
     }
     
     /// Retrieves the live NCPanelTabBarDraggingItem from a pasteboard (local drags preserve identity).
@@ -1637,9 +1688,57 @@ public class NCPanelTabBarView: NSView,
     fileprivate func tabBarItemCloseButtonClicked(_ tabViewItem: NSTabViewItem) {
         closeTabViewItem(tabViewItem)
     }
-    
-    fileprivate func tabBarItemShouldShowCloseButton(_ tabViewItem: NSTabViewItem) -> Bool {
-        return tabItemCount > 1
+
+    private func updateHover(atWindowPoint windowPoint: NSPoint?) {
+        let shouldAllowClose = tabItemCount > 1
+        var hitItem: TabBarItem?
+        if let windowPoint {
+            let ptInScroll = scrollView.convert(windowPoint, from: nil)
+            if scrollView.contentView.frame.contains(ptInScroll) {
+                let ptInCollection = collectionView.convert(windowPoint, from: nil)
+                for item in collectionView.visibleItems() {
+                    if let barItem = item as? TabBarItem, barItem.view.frame.contains(ptInCollection) {
+                        hitItem = barItem
+                        break
+                    }
+                }
+            }
+        }
+        for item in collectionView.visibleItems() {
+            guard let barItem = item as? TabBarItem else { continue }
+            let isHit = (hitItem === barItem)
+            barItem.setHovered(isHit, showCloseButton: shouldAllowClose)
+            barItem.updateCloseButtonHover(atWindowPoint: isHit ? windowPoint : nil)
+        }
+    }
+
+    private func reconcileHoverState() {
+        guard let window = self.window else {
+            lastTrackedWindowPoint = nil
+            scrollView.syncPointerInside(false)
+            updateHover(atWindowPoint: nil)
+            return
+        }
+        let livePoint = window.mouseLocationOutsideOfEventStream
+        let inScroll = scrollView.contentView.frame.contains(scrollView.convert(livePoint, from: nil))
+        let topWindowMatches = window.isVisible &&
+            NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+        if topWindowMatches && inScroll {
+            scrollView.syncPointerInside(true)
+            lastTrackedWindowPoint = livePoint
+            updateHover(atWindowPoint: livePoint)
+        }
+        else if topWindowMatches && !inScroll {
+            scrollView.syncPointerInside(false)
+            lastTrackedWindowPoint = nil
+            updateHover(atWindowPoint: nil)
+        }
+        else if scrollView.isPointerInside, let tracked = lastTrackedWindowPoint {
+            updateHover(atWindowPoint: tracked)
+        }
+        else {
+            updateHover(atWindowPoint: nil)
+        }
     }
     
     @objc public func closeButtonOfTabViewItem(_ item: NSTabViewItem) -> NSButton? {
@@ -1707,6 +1806,9 @@ public class NCPanelTabBarView: NSView,
         else {
             menu = buildDefaultOverflowMenu(for: tabView)
         }
+        scrollView.syncPointerInside(false)
+        lastTrackedWindowPoint = nil
+        updateHover(atWindowPoint: nil)
         menu.popUp(positioning: nil,
                    at: NSPoint(x: 0, y: overflowTabsButtonView.bounds.maxY + 2),
                    in: overflowTabsButtonView)

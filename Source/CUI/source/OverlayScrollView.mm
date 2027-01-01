@@ -42,6 +42,7 @@
     bool m_Dragging;
     bool m_HasInitialState;
     bool m_IsVisible;
+    bool m_IsDark;
     uint64_t m_FadeGeneration;
     NSColor *m_BackdropColor;
     NSTrackingArea *m_TrackingArea;
@@ -80,10 +81,12 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
         m_Dragging = false;
         m_HasInitialState = false;
         m_IsVisible = false;
+        m_IsDark = false;
         m_FadeGeneration = 0;
         self.hidden = YES;
         self.alphaValue = 0.0;
         self.wantsLayer = YES;
+        [self updateIsDark];
     }
     return self;
 }
@@ -217,17 +220,38 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
     }
 }
 
+- (void)updateIsDark
+{
+    bool is_dark = [self.effectiveAppearance
+                       bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
+                   NSAppearanceNameDarkAqua;
+    if( m_BackdropColor != nil ) {
+        NSColor *__block resolved = nil;
+        [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+          resolved = [self->m_BackdropColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        }];
+        if( resolved != nil && resolved.alphaComponent >= 0.5 ) {
+            const CGFloat lum = (0.2126 * resolved.redComponent) + (0.7152 * resolved.greenComponent) +
+                                (0.0722 * resolved.blueComponent);
+            is_dark = lum < 0.5;
+        }
+    }
+    m_IsDark = is_dark;
+}
+
 - (void)setBackdropColor:(NSColor *)_backdrop_color
 {
     if( m_BackdropColor == _backdrop_color || [m_BackdropColor isEqual:_backdrop_color] )
         return;
     m_BackdropColor = _backdrop_color;
+    [self updateIsDark];
     [self setNeedsDisplay:YES];
 }
 
 - (void)viewDidChangeEffectiveAppearance
 {
     [super viewDidChangeEffectiveAppearance];
+    [self updateIsDark];
     [self setNeedsDisplay:YES];
 }
 
@@ -295,20 +319,7 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
     if( track_len <= 1.0 || thumb_len <= 1.0 )
         return;
 
-    bool is_dark = [self.effectiveAppearance
-                       bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] ==
-                   NSAppearanceNameDarkAqua;
-    if( m_BackdropColor != nil ) {
-        NSColor *__block resolved = nil;
-        [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-          resolved = [self->m_BackdropColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        }];
-        if( resolved != nil && resolved.alphaComponent >= 0.5 ) {
-            const CGFloat lum = (0.2126 * resolved.redComponent) + (0.7152 * resolved.greenComponent) +
-                                (0.0722 * resolved.blueComponent);
-            is_dark = lum < 0.5;
-        }
-    }
+    const bool is_dark = m_IsDark;
     const bool expanded = m_Hovered || m_Dragging;
     const CGFloat pill_thickness = expanded ? 8.0 : 6.0;
     const CGFloat edge_inset = 2.5;

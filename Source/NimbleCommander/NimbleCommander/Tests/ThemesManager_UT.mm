@@ -640,7 +640,7 @@ TEST_CASE(PREFIX "Concurrent CurrentTheme and SelectedTheme snapshots stay valid
         }\
     }";
     ConfigImpl config{ReplQuotes(defaults), MakeOverwritesStorage("{}")};
-    ThemesManager man(config, "current", "themes");
+    ThemesManager man(config, "current", "themes", true);
 
     std::atomic_bool done{false};
     std::atomic_uint64_t reads{0};
@@ -678,4 +678,74 @@ TEST_CASE(PREFIX "Concurrent CurrentTheme and SelectedTheme snapshots stay valid
 
     CHECK(!saw_invalid.load());
     CHECK(reads.load() > 0);
+}
+
+TEST_CASE(PREFIX "Global CurrentTheme publication is gated by publish_global flag")
+{
+    const auto light_cfg_json = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    ConfigImpl pub_cfg{ReplQuotes(light_cfg_json), MakeDummyStorage()};
+    ThemesManager publisher(pub_cfg, "current", "themes", true);
+    REQUIRE(nc::CurrentTheme()->AppearanceType() == ThemeAppearance::Light);
+
+    // A non-publishing ThemesManager (default _publish_global = false) must not clobber nc::CurrentTheme().
+    const auto dark_cfg_json = "\
+    {\
+        'current': 'Dark',\
+        'themes': {\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    ConfigImpl isolated_cfg{ReplQuotes(dark_cfg_json), MakeDummyStorage()};
+    ThemesManager isolated(isolated_cfg, "current", "themes");
+    CHECK(isolated.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
+    CHECK(nc::CurrentTheme()->AppearanceType() == ThemeAppearance::Light);
+
+    REQUIRE(isolated.SelectTheme("Light"));
+    CHECK(isolated.SelectedTheme()->AppearanceType() == ThemeAppearance::Light);
+    CHECK(nc::CurrentTheme()->AppearanceType() == ThemeAppearance::Light);
+
+    REQUIRE(publisher.SelectTheme("Dark"));
+    CHECK(nc::CurrentTheme()->AppearanceType() == ThemeAppearance::Dark);
+}
+
+TEST_CASE(PREFIX "Initial system appearance selects auto-switched theme in a single Theme build")
+{
+    const auto json = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'automaticSwitching': {\
+                'enabled': true,\
+                'light': 'Light',\
+                'dark': 'Dark'\
+            },\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    ConfigImpl config_baseline{ReplQuotes(json), MakeDummyStorage()};
+    const ThemesManager baseline(config_baseline, "current", "themes");
+    const uint64_t gen_before = baseline.SelectedTheme()->Generation();
+
+    ConfigImpl config_auto{ReplQuotes(json), MakeDummyStorage()};
+    const ThemesManager man(config_auto, "current", "themes", false, ThemeAppearance::Dark);
+    CHECK(man.SelectedThemeName() == "Dark");
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
+    CHECK(config_auto.GetString("current") == "Dark");
+    // Only ONE Theme object was constructed despite switching from Light -> Dark at init.
+    CHECK(man.SelectedTheme()->Generation() == gen_before + 1);
 }

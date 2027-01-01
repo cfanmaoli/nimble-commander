@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <unistd.h>
 #include <string>
 
@@ -38,6 +39,8 @@ NSString *const kSeparator = @"\x1f";
 // bundle -> table -> key -> value. Installed once in +load, never mutated afterwards, so
 // lookups from any thread are safe.
 NSDictionary<NSString *, NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *> *g_overlay = nil;
+NSSet<NSString *> *g_managed_bundles = nil;
+bool g_is_builtin_override = false;
 NSArray<NSDictionary *> *g_manifest_entries = nil;
 NSDictionary<NSString *, NSDictionary *> *g_manifest_index = nil;
 NSBundle *g_main_bundle = nil;
@@ -274,22 +277,22 @@ void AddOverlayEntry(NSMutableDictionary *_overlay,
     by_key[_key] = _value;
 }
 
-// One of the languages the app itself ships: take everything from its .lproj folders and fill
-// the gaps with the English source, so a partially localised language doesn't fall back to
-// whatever the system language happens to be.
-NSDictionary *BuildOverlayFromBuiltInLanguage(const std::string &_code, std::size_t &_count)
+// Loads every .strings table from <language>.lproj across RelevantBundles() into _overlay.
+// When _only_if_missing is true, existing entries are preserved (used for en.lproj fallback).
+void LoadBuiltInLprojStrings(NSArray<NSBundle *> *_bundles,
+                             NSString *_language,
+                             NSMutableDictionary *_overlay,
+                             bool _only_if_missing,
+                             std::size_t &_count)
 {
-    NSMutableDictionary *const overlay = [NSMutableDictionary dictionary];
-    _count = 0;
-    NSString *const language = [NSString stringWithUTF8String:_code.c_str()];
-
-    for( NSBundle *bundle in RelevantBundles() ) {
+    NSFileManager *const fm = [NSFileManager defaultManager];
+    NSString *const lproj_name = [_language stringByAppendingPathExtension:@"lproj"];
+    for( NSBundle *bundle in _bundles ) {
         NSString *const bundle_key = BundleKeyForBundle(bundle);
-        NSString *const lproj =
-            [bundle.resourcePath stringByAppendingPathComponent:[language stringByAppendingPathExtension:@"lproj"]];
-        if( ![[NSFileManager defaultManager] fileExistsAtPath:lproj] )
+        NSString *const lproj = [bundle.resourcePath stringByAppendingPathComponent:lproj_name];
+        if( ![fm fileExistsAtPath:lproj] )
             continue;
-        NSArray<NSString *> *const files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:lproj error:nil];
+        NSArray<NSString *> *const files = [fm contentsOfDirectoryAtPath:lproj error:nil];
         for( NSString *file in files ) {
             if( ![file.pathExtension isEqualToString:@"strings"] )
                 continue;
@@ -304,28 +307,45 @@ NSDictionary *BuildOverlayFromBuiltInLanguage(const std::string &_code, std::siz
                 NSString *const value = strings[key];
                 if( ![value isKindOfClass:NSString.class] || value.length == 0 )
                     continue;
-                AddOverlayEntry(overlay, bundle_key, table, key, value);
+                if( _only_if_missing && _overlay[bundle_key][table][key] != nil )
+                    continue;
+                AddOverlayEntry(_overlay, bundle_key, table, key, value);
                 ++_count;
             }
         }
     }
+}
 
-    if( NSArray<NSDictionary *> *const manifest = ManifestEntries() )
-        for( NSDictionary *entry in manifest ) {
-            if( ![entry isKindOfClass:NSDictionary.class] )
-                continue;
-            NSString *const bundle_key = [entry[@"bundle"] isKindOfClass:NSString.class] ? entry[@"bundle"] : @"";
-            NSString *const table = [entry[@"table"] isKindOfClass:NSString.class] ? entry[@"table"] : kDefaultTable;
-            NSString *const key = [entry[@"key"] isKindOfClass:NSString.class] ? entry[@"key"] : @"";
-            NSString *const source = [entry[@"source"] isKindOfClass:NSString.class] ? entry[@"source"] : @"";
-            if( key.length == 0 || source.length == 0 || [table isEqualToString:kInfoPlistTable] )
-                continue;
-            if( overlay[bundle_key][table][key] != nil )
-                continue;
-            AddOverlayEntry(overlay, bundle_key, table, key, source);
-            ++_count;
-        }
+// One of the languages the app itself ships: take everything from its .lproj folders and fill
+// any gaps from en.lproj (avoiding parsing the 10K-line LocalizationManifest.json during startup;
+// untranslated identity/Base.lproj keys are resolved directly in the swizzled lookup).
+NSDictionary *BuildOverlayFromBuiltInLanguage(const std::string &_code, std::size_t &_count)
+{
+    NSMutableDictionary *const overlay = [NSMutableDictionary dictionary];
+    _count = 0;
+    NSArray<NSBundle *> *const bundles = RelevantBundles();
+    NSMutableSet<NSString *> *const managed = [NSMutableSet setWithCapacity:bundles.count];
+    for( NSBundle *bundle in bundles )
+        [managed addObject:BundleKeyForBundle(bundle)];
+    g_managed_bundles = [managed copy];
+
+    NSString *const language = [NSString stringWithUTF8String:_code.c_str()];
+    LoadBuiltInLprojStrings(bundles, language, overlay, false, _count);
+    if( _code != "en" )
+        LoadBuiltInLprojStrings(bundles, @"en", overlay, true, _count);
     return [overlay copy];
+}
+
+void EnsureNSBundleSwizzled()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const Method original = class_getInstanceMethod(NSBundle.class, @selector(localizedStringForKey:value:table:));
+        const Method replacement =
+            class_getInstanceMethod(NSBundle.class, @selector(nc_langpack_localizedStringForKey:value:table:));
+        if( original && replacement && original != replacement )
+            method_exchangeImplementations(original, replacement);
+    });
 }
 
 void LoadActiveOverlay()
@@ -349,6 +369,7 @@ void LoadActiveOverlay()
     std::size_t count = 0;
     if( built_in ) {
         g_overlay = BuildOverlayFromBuiltInLanguage(identifier, count);
+        g_is_builtin_override = true;
         g_active_entries = count;
         g_active_translated = std::numeric_limits<std::size_t>::max();
         g_active_language = identifier;
@@ -356,6 +377,8 @@ void LoadActiveOverlay()
         return;
     }
 
+    g_is_builtin_override = false;
+    g_managed_bundles = nil;
     NSData *const data = [NSData dataWithContentsOfFile:FromPath(PackFileFor(identifier))];
     if( data.length == 0 )
         return;
@@ -472,11 +495,15 @@ const std::filesystem::path &PacksDirectory()
             nc::upstream::MigrateLegacyForkSupportDirectory(support_root, path, migration_error);
         }
         path /= "LanguagePacks";
-        std::error_code ec;
-        std::filesystem::create_directories(path, ec);
         return path;
     }();
     return directory;
+}
+
+static void EnsurePacksDirectoryExists()
+{
+    std::error_code ec;
+    std::filesystem::create_directories(PacksDirectory(), ec);
 }
 
 std::vector<std::string> BuiltInLanguages()
@@ -508,6 +535,7 @@ void SetActiveLanguageSelection(const std::string &_selection)
         std::filesystem::remove(file, ec);
         return;
     }
+    EnsurePacksDirectoryExists();
     std::ofstream out(file, std::ios::trunc);
     out << _selection << "\n";
 }
@@ -939,6 +967,7 @@ bool ImportPack(const std::filesystem::path &_source, ImportStats &_stats, std::
         // Importing over an existing pack replaces it; keep the previous copy next to it, so that
         // a typo in a translation doesn't silently destroy someone's work. Only the most recent
         // backup is kept - the file is named '<identifier>.json.backup'.
+        EnsurePacksDirectoryExists();
         NSString *const pack_path = FromPath(PackFileFor(identifier));
         NSFileManager *const fm = [NSFileManager defaultManager];
         if( [fm fileExistsAtPath:pack_path] ) {
@@ -996,6 +1025,8 @@ void ReloadActiveLanguagePack()
 {
     @autoreleasepool {
         g_overlay = nil;
+        g_managed_bundles = nil;
+        g_is_builtin_override = false;
         g_manifest_entries = nil;
         g_manifest_index = nil;
         g_active_entries = 0;
@@ -1003,6 +1034,8 @@ void ReloadActiveLanguagePack()
         g_active_language.clear();
         g_active_display_name.clear();
         LoadActiveOverlay();
+        if( g_overlay != nil )
+            EnsureNSBundleSwizzled();
     }
 }
 
@@ -1010,12 +1043,8 @@ void InstallLocalizationOverride()
 {
     g_main_bundle = NSBundle.mainBundle;
     LoadActiveOverlay();
-
-    const Method original = class_getInstanceMethod(NSBundle.class, @selector(localizedStringForKey:value:table:));
-    const Method replacement =
-        class_getInstanceMethod(NSBundle.class, @selector(nc_langpack_localizedStringForKey:value:table:));
-    if( original && replacement && original != replacement )
-        method_exchangeImplementations(original, replacement);
+    if( g_overlay != nil )
+        EnsureNSBundleSwizzled();
 }
 
 } // namespace nc::lang
@@ -1029,19 +1058,29 @@ void InstallLocalizationOverride()
 
 - (NSString *)nc_langpack_localizedStringForKey:(NSString *)_key value:(NSString *)_value table:(NSString *)_table
 {
-    NSString *const original = [self nc_langpack_localizedStringForKey:_key value:_value table:_table];
     if( g_overlay && _key.length ) {
-        NSDictionary *const by_table = g_overlay[BundleKeyForBundle(self)];
+        NSString *const bundle_key = BundleKeyForBundle(self);
+        NSString *const table_name = _table.length ? _table : kDefaultTable;
+        NSDictionary *const by_table = g_overlay[bundle_key];
         if( by_table ) {
-            NSDictionary *const by_key = by_table[_table.length ? _table : kDefaultTable];
+            NSDictionary *const by_key = by_table[table_name];
             if( by_key ) {
                 NSString *const translation = by_key[_key];
                 if( translation )
                     return translation;
             }
         }
+        // When a built-in language override is active, untranslated identity/Base.lproj keys in our
+        // own bundles should fall back to English (value or key) rather than the macOS system language.
+        if( g_is_builtin_override && ![table_name isEqualToString:kInfoPlistTable] &&
+            [g_managed_bundles containsObject:bundle_key] ) {
+            if( _value.length > 0 )
+                return _value;
+            if( !LooksLikeObjectIdentifier(_key) )
+                return _key;
+        }
     }
-    return original;
+    return [self nc_langpack_localizedStringForKey:_key value:_value table:_table];
 }
 
 @end

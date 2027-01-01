@@ -26,6 +26,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"menu.file.always_open_with_submenu",              11'170},
     {"menu.file.open",                                  11'020},
     {"menu.file.execute_in_terminal",                   11'025},
+    {"menu.file.open_in_terminal",                      11'026},
     {"menu.file.reveal_in_opposite_panel",              11'021},
     {"menu.file.reveal_in_opposite_panel_tab",          11'024},
     {"menu.file.feed_filename_to_terminal",             11'022},
@@ -207,6 +208,7 @@ static constexpr std::pair<const char*,int> g_ActionsTags[] = {
     {"viewer.show_goto",                                101'004},
     {"viewer.refresh",                                  101'005},
     {"viewer.toggle_archive",                           101'006},
+    {"viewer.toggle_table",                             101'007},
 
     {"palette.previous_section",                        102'000},
     {"palette.next_section",                            102'001},
@@ -235,6 +237,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"menu.file.always_open_with_submenu",                  "⌥"       }, // alt
     {"menu.file.open",                                      "⇧\\r"    }, // shift+↵
     {"menu.file.execute_in_terminal",                       ""        }, // explicit run in terminal
+    {"menu.file.open_in_terminal",                          ""        }, // open folder in external terminal
     {"menu.file.reveal_in_opposite_panel",                  "⌥\\r"    }, // alt+↵
     {"menu.file.reveal_in_opposite_panel_tab",              "⌥⌘\\r"   }, // alt+cmd+↵
     {"menu.file.calculate_sizes",                           "⇧⌥\\r"   }, // shift+alt+↵
@@ -409,6 +412,7 @@ static constinit std::pair<const char*, const char*> g_DefaultActionShortcuts[] 
     {"viewer.show_goto",                                    "⌘l"      }, // cmd+l
     {"viewer.refresh",                                      "⌘r"      }, // cmd+r
     {"viewer.toggle_archive",                               "⌘4"      }, // cmd+4
+    {"viewer.toggle_table",                                 "⌘5"      }, // cmd+5
 
     {"palette.previous_section",                            "⌘\uF700" }, // cmd+up
     {"palette.next_section",                                "⌘\uF701" }, // cmd+down

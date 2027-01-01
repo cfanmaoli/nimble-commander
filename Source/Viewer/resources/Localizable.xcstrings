@@ -1,6 +1,258 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%llu / %llu rows · %zu cols": {
+      "comment": "Filtered status summary in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%llu / %llu 行 · %zu 列"
+          }
+        }
+      }
+    },
+    "%llu rows · %zu cols": {
+      "comment": "Status summary in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%llu 行 · %zu 列"
+          }
+        }
+      }
+    },
+    "%zu folders, %zu files": {
+      "comment": "Archive viewer summary counts",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu folders, %zu files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu 个文件夹，%zu 个文件"
+          }
+        }
+      }
+    },
+    "%zu items": {
+      "comment": "Archive viewer filter match count",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu 项"
+          }
+        }
+      }
+    },
+    "%zu+ folders, %zu+ files": {
+      "comment": "Archive viewer truncated summary counts",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu+ folders, %zu+ files"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%zu+ 个文件夹，%zu+ 个文件"
+          }
+        }
+      }
+    },
+    "16 Bytes": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "16 Bytes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "16 字节"
+          }
+        }
+      }
+    },
+    "32 Bytes": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "32 Bytes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "32 字节"
+          }
+        }
+      }
+    },
+    "8 Bytes": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "8 Bytes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "8 字节"
+          }
+        }
+      }
+    },
+    "Archive": {
+      "comment": "Menu item title for archive contents viewer mode",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包"
+          }
+        }
+      }
+    },
+    "Auto": {
+      "comment": "Automatic bytes-per-row option in hex viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "Auto-Fit Column Width": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动适应列宽"
+          }
+        }
+      }
+    },
+    "Byte order (Little-Endian / Big-Endian)": {
+      "comment": "Tooltip for hex viewer data inspector endianness toggle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Byte order (Little-Endian / Big-Endian)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字节序（小端 / 大端）"
+          }
+        }
+      }
+    },
+    "Bytes per Row": {
+      "comment": "Hex viewer context menu submenu title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bytes per Row"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行字节数"
+          }
+        }
+      }
+    },
+    "Bytes per row": {
+      "comment": "Tooltip for hex viewer bytes-per-row selector",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bytes per row"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行字节数"
+          }
+        }
+      }
+    },
+    "Cannot copy: the entire selection is not loaded": {
+      "comment": "Hex viewer copy restriction",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot copy: the entire selection is not loaded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法复制：完整选区尚未加载"
+          }
+        }
+      }
+    },
     "Case-sensitive search": {
       "comment": "Menu item option in internal viewer search",
       "extractionState": "manual",
@@ -38,6 +290,420 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭"
+          }
+        }
+      }
+    },
+    "Collapse All": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部折叠"
+          }
+        }
+      }
+    },
+    "Column delimiter": {
+      "comment": "Tooltip for CSV/TSV table viewer delimiter selector",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列分隔符"
+          }
+        }
+      }
+    },
+    "Comma (,)": {
+      "comment": "CSV/TSV table viewer delimiter menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "逗号 (,)"
+          }
+        }
+      }
+    },
+    "Compressed size is %@. Listing contents requires reading the archive stream.": {
+      "comment": "Archive viewer deferred scan detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compressed size is %@. Listing contents requires reading the archive stream."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包大小为 %@，列出目录需要读取完整数据流。"
+          }
+        }
+      }
+    },
+    "Contains encrypted entries. Press Enter in the panel to extract with a password.": {
+      "comment": "Archive viewer encrypted entries notice",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contains encrypted entries. Press Enter in the panel to extract with a password."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含加密条目。在文件面板中按 Enter 输入密码解压。"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "comment": "Copy button title in CSV/TSV table cell detail bar",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
+    "Copy Cell": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制单元格"
+          }
+        }
+      }
+    },
+    "Copy Clicked Byte": {
+      "comment": "Hex viewer context menu submenu title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Clicked Byte"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制点击的字节"
+          }
+        }
+      }
+    },
+    "Copy Column Header": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制列标题"
+          }
+        }
+      }
+    },
+    "Copy Name": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝名称"
+          }
+        }
+      }
+    },
+    "Copy Offset": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Offset"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝偏移量"
+          }
+        }
+      }
+    },
+    "Copy Path": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Path"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝路径"
+          }
+        }
+      }
+    },
+    "Copy Row": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制整行"
+          }
+        }
+      }
+    },
+    "Copy Selection as CSV": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制选区 (CSV)"
+          }
+        }
+      }
+    },
+    "Copy Selection as TSV": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制选区 (TSV)"
+          }
+        }
+      }
+    },
+    "Copy as C Byte Array": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy as C Byte Array"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝为 C 字节数组"
+          }
+        }
+      }
+    },
+    "Copy as Compact Hex": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy as Compact Hex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝为紧凑十六进制"
+          }
+        }
+      }
+    },
+    "Copy as Hex": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy as Hex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝为十六进制"
+          }
+        }
+      }
+    },
+    "Copy as Text": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy as Text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝为文本"
+          }
+        }
+      }
+    },
+    "Data Inspector": {
+      "comment": "Hex viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data Inspector"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数据检视器"
+          }
+        }
+      }
+    },
+    "Decoded": {
+      "comment": "Column ruler title for decoded text column in hex viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decoded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本"
+          }
+        }
+      }
+    },
+    "Empty archive": {
+      "comment": "Archive viewer empty state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空压缩包"
+          }
+        }
+      }
+    },
+    "Empty table": {
+      "comment": "Empty state message in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空表格"
+          }
+        }
+      }
+    },
+    "Encrypted": {
+      "comment": "Archive viewer encrypted badge",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加密"
+          }
+        }
+      }
+    },
+    "Encrypted Archive": {
+      "comment": "Archive viewer encrypted headers state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted Archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加密压缩包"
+          }
+        }
+      }
+    },
+    "Expand All": {
+      "comment": "Archive viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部展开"
           }
         }
       }
@@ -90,6 +756,84 @@
         }
       }
     },
+    "Filter archive entries": {
+      "comment": "Placeholder for search text field in internal viewer archive mode",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter archive entries"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过滤压缩包内的文件"
+          }
+        }
+      }
+    },
+    "Filter rows…": {
+      "comment": "Placeholder for row filter field in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筛选行…"
+          }
+        }
+      }
+    },
+    "Filtering…": {
+      "comment": "Status text while filtering CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在筛选…"
+          }
+        }
+      }
+    },
+    "Find Next": {
+      "comment": "Tooltip for next match button in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find Next"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找下一个"
+          }
+        }
+      }
+    },
+    "Find Previous": {
+      "comment": "Tooltip for previous match button in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find Previous"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找上一个"
+          }
+        }
+      }
+    },
     "Find whole phrase": {
       "comment": "Menu item option in internal viewer search",
       "extractionState": "manual",
@@ -98,6 +842,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "查找整个短语"
+          }
+        }
+      }
+    },
+    "Freeze Col 1": {
+      "comment": "Checkbox title in CSV/TSV table viewer to freeze first column",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冻结首列"
           }
         }
       }
@@ -136,6 +892,36 @@
         }
       }
     },
+    "Header": {
+      "comment": "Checkbox title in CSV/TSV table viewer to treat first row as header",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首行表头"
+          }
+        }
+      }
+    },
+    "Headers are password-protected. Press Enter in the panel to enter the password and browse.": {
+      "comment": "Archive viewer encrypted headers state detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Headers are password-protected. Press Enter in the panel to enter the password and browse."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件列表受密码保护。在文件面板中按 Enter 输入密码浏览。"
+          }
+        }
+      }
+    },
     "Hex": {
       "comment": "Tooltip for menu element",
       "extractionState": "manual",
@@ -148,6 +934,90 @@
         }
       }
     },
+    "Hex bytes (e.g. 4D 5A) or text": {
+      "comment": "Placeholder for search text field in internal viewer hex mode",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hex bytes (e.g. 4D 5A) or text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "十六进制字节（如 4D 5A）或文本"
+          }
+        }
+      }
+    },
+    "Hide Data Inspector": {
+      "comment": "Tooltip for hex viewer data inspector collapse button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Data Inspector"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏数据检视器"
+          }
+        }
+      }
+    },
+    "Indexing %llu rows (%d%%)…": {
+      "comment": "Background indexing progress in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在索引 %llu 行 (%d%%)…"
+          }
+        }
+      }
+    },
+    "Inspecting archive…": {
+      "comment": "Archive viewer loading state",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspecting archive…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取压缩包内容…"
+          }
+        }
+      }
+    },
+    "Invalid regex": {
+      "comment": "Status text in internal viewer search when regex is invalid",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid regex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则无效"
+          }
+        }
+      }
+    },
     "Language highlighting": {
       "comment": "Tooltip for the footer element",
       "extractionState": "manual",
@@ -156,6 +1026,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "语言高亮"
+          }
+        }
+      }
+    },
+    "Large streaming archive": {
+      "comment": "Archive viewer deferred large streaming title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Large streaming archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大型流式压缩包"
+          }
+        }
+      }
+    },
+    "Listing truncated": {
+      "comment": "Archive viewer all-omitted truncated state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listing truncated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列表已截断"
+          }
+        }
+      }
+    },
+    "Modified": {
+      "comment": "Archive viewer column header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改日期"
+          }
+        }
+      }
+    },
+    "Name": {
+      "comment": "Archive viewer column header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称"
+          }
+        }
+      }
+    },
+    "No entries could be shown within inspection safety limits.": {
+      "comment": "Archive viewer all-omitted truncated state detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No entries could be shown within inspection safety limits."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在安全检查限制内无法显示任何条目。"
+          }
+        }
+      }
+    },
+    "Not found": {
+      "comment": "Status text in internal viewer search when no match is found",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到"
+          }
+        }
+      }
+    },
+    "Not in listed items": {
+      "comment": "Archive viewer filter zero matches on truncated listing",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not in listed items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前已列出条目中未找到"
+          }
+        }
+      }
+    },
+    "Offset": {
+      "comment": "Column ruler title for byte offset column in hex viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offset"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "偏移"
           }
         }
       }
@@ -206,6 +1220,18 @@
         }
       }
     },
+    "Pipe (|)": {
+      "comment": "CSV/TSV table viewer delimiter menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "竖线 (|)"
+          }
+        }
+      }
+    },
     "Plain Text": {
       "comment": "Menu element of language selection",
       "extractionState": "manual",
@@ -218,6 +1244,24 @@
         }
       }
     },
+    "Preparing Quick Look preview…": {
+      "comment": "Preview viewer status while staging a remote or archive file for Quick Look",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing Quick Look preview…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备 QuickLook 预览…"
+          }
+        }
+      }
+    },
     "Preview": {
       "comment": "Tooltip for menu element",
       "extractionState": "manual",
@@ -226,6 +1270,42 @@
           "stringUnit": {
             "state": "translated",
             "value": "预览"
+          }
+        }
+      }
+    },
+    "Preview is unavailable for remote or archive files larger than 64 MB.": {
+      "comment": "Preview viewer status when remote or archive file exceeds size limit",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview is unavailable for remote or archive files larger than 64 MB."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法预览超过 64 MB 的远程或压缩包文件。"
+          }
+        }
+      }
+    },
+    "Quick Look": {
+      "comment": "Archive viewer action button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QuickLook 预览"
           }
         }
       }
@@ -254,6 +1334,102 @@
         }
       }
     },
+    "Regular Expression": {
+      "comment": "Tooltip for regex toggle button in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular Expression"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则表达式"
+          }
+        }
+      }
+    },
+    "Regular expression": {
+      "comment": "Menu item option in internal viewer search",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular expression"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正则表达式"
+          }
+        }
+      }
+    },
+    "Remote archive": {
+      "comment": "Archive viewer deferred remote archive title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程压缩包"
+          }
+        }
+      }
+    },
+    "Row": {
+      "comment": "Go to row option in internal viewer table mode",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行号"
+          }
+        }
+      }
+    },
+    "Row %llu / %llu": {
+      "comment": "Footer row position indicator in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %llu / %llu 行"
+          }
+        }
+      }
+    },
+    "Scan Contents": {
+      "comment": "Archive viewer action button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan Contents"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫描内容"
+          }
+        }
+      }
+    },
     "Search in file": {
       "comment": "Placeholder for search text field in internal viewer",
       "extractionState": "manual",
@@ -266,6 +1442,102 @@
         }
       }
     },
+    "Search in table": {
+      "comment": "Placeholder for search text field in internal viewer table mode",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在表格中搜索"
+          }
+        }
+      }
+    },
+    "Semicolon (;)": {
+      "comment": "CSV/TSV table viewer delimiter menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分号 (;)"
+          }
+        }
+      }
+    },
+    "Showing first %zu entries. Press Enter in the panel to browse the full archive.": {
+      "comment": "Archive viewer truncation notice",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing first %zu entries. Press Enter in the panel to browse the full archive."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅显示前 %zu 个条目。在文件面板中按 Enter 浏览完整内容。"
+          }
+        }
+      }
+    },
+    "Size": {
+      "comment": "Archive viewer column header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大小"
+          }
+        }
+      }
+    },
+    "Sorting…": {
+      "comment": "Status text while sorting CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在排序…"
+          }
+        }
+      }
+    },
+    "Tab (\\t)": {
+      "comment": "CSV/TSV table viewer delimiter menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "制表符 (\\t)"
+          }
+        }
+      }
+    },
+    "Table": {
+      "comment": "Menu item title for CSV/TSV table viewer mode",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格"
+          }
+        }
+      }
+    },
     "Text": {
       "comment": "Tooltip for menu element",
       "extractionState": "manual",
@@ -274,6 +1546,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "文本"
+          }
+        }
+      }
+    },
+    "Text encoding": {
+      "comment": "Tooltip for CSV/TSV table viewer encoding selector",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本编码"
+          }
+        }
+      }
+    },
+    "This archive contains no files or folders.": {
+      "comment": "Archive viewer empty state detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This archive contains no files or folders."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此压缩包不包含任何文件或文件夹。"
+          }
+        }
+      }
+    },
+    "This file is not a valid or supported archive format.": {
+      "comment": "Archive viewer unsupported or corrupt archive detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file is not a valid or supported archive format."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此文件不是有效或受支持的压缩包格式。"
+          }
+        }
+      }
+    },
+    "Toggle Data Inspector": {
+      "comment": "Tooltip for hex viewer data inspector toggle button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Data Inspector"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换数据检视器"
+          }
+        }
+      }
+    },
+    "Unable to inspect archive": {
+      "comment": "Archive viewer unsupported or corrupt archive title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to inspect archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法解析压缩包内容"
+          }
+        }
+      }
+    },
+    "Unable to prepare Quick Look preview for this file.": {
+      "comment": "Preview viewer status when staging a remote or archive file for Quick Look fails",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to prepare Quick Look preview for this file."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法为此文件准备 QuickLook 预览。"
+          }
+        }
+      }
+    },
+    "Unable to read table": {
+      "comment": "Error state message in CSV/TSV table viewer",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取表格"
+          }
+        }
+      }
+    },
+    "View as Hex": {
+      "comment": "Archive viewer action button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View as Hex"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以十六进制查看"
+          }
+        }
+      }
+    },
+    "View as Text": {
+      "comment": "CSV/TSV table viewer context menu item",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以文本查看"
           }
         }
       }
@@ -300,686 +1716,6 @@
             "value": "自动换行"
           }
         }
-      }
-    },
-    "Hex bytes (e.g. 4D 5A) or text": {
-      "comment": "Placeholder for search text field in internal viewer hex mode",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hex bytes (e.g. 4D 5A) or text"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "十六进制字节（如 4D 5A）或文本"
-          }
-        }
-      }
-    },
-    "Regular expression": {
-      "comment": "Menu item option in internal viewer search",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Regular expression"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正则表达式"
-          }
-        }
-      }
-    },
-    "Find Previous": {
-      "comment": "Tooltip for previous match button in internal viewer search",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find Previous"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查找上一个"
-          }
-        }
-      }
-    },
-    "Find Next": {
-      "comment": "Tooltip for next match button in internal viewer search",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find Next"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查找下一个"
-          }
-        }
-      }
-    },
-    "Regular Expression": {
-      "comment": "Tooltip for regex toggle button in internal viewer search",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Regular Expression"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正则表达式"
-          }
-        }
-      }
-    },
-    "Not found": {
-      "comment": "Status text in internal viewer search when no match is found",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not found"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未找到"
-          }
-        }
-      }
-    },
-    "Invalid regex": {
-      "comment": "Status text in internal viewer search when regex is invalid",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid regex"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正则无效"
-          }
-        }
-      }
-    },
-    "Offset": {
-      "comment": "Column ruler title for byte offset column in hex viewer",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offset"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "偏移"
-          }
-        }
-      }
-    },
-    "Decoded": {
-      "comment": "Column ruler title for decoded text column in hex viewer",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Decoded"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本"
-          }
-        }
-      }
-    },
-    "Auto": {
-      "comment": "Automatic bytes-per-row option in hex viewer",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动"
-          }
-        }
-      }
-    },
-    "Bytes per row": {
-      "comment": "Tooltip for hex viewer bytes-per-row selector",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bytes per row"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每行字节数"
-          }
-        }
-      }
-    },
-    "Toggle Data Inspector": {
-      "comment": "Tooltip for hex viewer data inspector toggle button",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toggle Data Inspector"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "切换数据检视器"
-          }
-        }
-      }
-    },
-    "Hide Data Inspector": {
-      "comment": "Tooltip for hex viewer data inspector collapse button",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hide Data Inspector"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏数据检视器"
-          }
-        }
-      }
-    },
-    "Byte order (Little-Endian / Big-Endian)": {
-      "comment": "Tooltip for hex viewer data inspector endianness toggle",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Byte order (Little-Endian / Big-Endian)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "字节序（小端 / 大端）"
-          }
-        }
-      }
-    },
-    "Copy as Hex": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy as Hex"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝为十六进制"
-          }
-        }
-      }
-    },
-    "Copy as Compact Hex": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy as Compact Hex"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝为紧凑十六进制"
-          }
-        }
-      }
-    },
-    "Copy as Text": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy as Text"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝为文本"
-          }
-        }
-      }
-    },
-    "Copy as C Byte Array": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy as C Byte Array"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝为 C 字节数组"
-          }
-        }
-      }
-    },
-    "Copy Offset": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy Offset"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拷贝偏移量"
-          }
-        }
-      }
-    },
-    "Bytes per Row": {
-      "comment": "Hex viewer context menu submenu title",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bytes per Row"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每行字节数"
-          }
-        }
-      }
-    },
-    "8 Bytes": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "8 Bytes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "8 字节"
-          }
-        }
-      }
-    },
-    "16 Bytes": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "16 Bytes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "16 字节"
-          }
-        }
-      }
-    },
-    "32 Bytes": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "32 Bytes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "32 字节"
-          }
-        }
-      }
-    },
-    "Data Inspector": {
-      "comment": "Hex viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Data Inspector"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "数据检视器"
-          }
-        }
-      }
-    },
-    "Archive": {
-      "comment": "Menu item title for archive contents viewer mode",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Archive" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "压缩包" } }
-      }
-    },
-    "Filter archive entries": {
-      "comment": "Placeholder for search text field in internal viewer archive mode",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Filter archive entries" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "过滤压缩包内的文件" } }
-      }
-    },
-    "Name": {
-      "comment": "Archive viewer column header",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Name" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "名称" } }
-      }
-    },
-    "Size": {
-      "comment": "Archive viewer column header",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Size" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "大小" } }
-      }
-    },
-    "Modified": {
-      "comment": "Archive viewer column header",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Modified" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "修改日期" } }
-      }
-    },
-    "Encrypted": {
-      "comment": "Archive viewer encrypted badge",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Encrypted" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已加密" } }
-      }
-    },
-    "Inspecting archive…": {
-      "comment": "Archive viewer loading state",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Inspecting archive…" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在读取压缩包内容…" } }
-      }
-    },
-    "Empty archive": {
-      "comment": "Archive viewer empty state title",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Empty archive" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "空压缩包" } }
-      }
-    },
-    "This archive contains no files or folders.": {
-      "comment": "Archive viewer empty state detail",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "This archive contains no files or folders." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此压缩包不包含任何文件或文件夹。" } }
-      }
-    },
-    "Large streaming archive": {
-      "comment": "Archive viewer deferred large streaming title",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Large streaming archive" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "大型流式压缩包" } }
-      }
-    },
-    "Remote archive": {
-      "comment": "Archive viewer deferred remote archive title",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Remote archive" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "远程压缩包" } }
-      }
-    },
-    "Compressed size is %@. Listing contents requires reading the archive stream.": {
-      "comment": "Archive viewer deferred scan detail",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Compressed size is %@. Listing contents requires reading the archive stream." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "压缩包大小为 %@，列出目录需要读取完整数据流。" } }
-      }
-    },
-    "Encrypted Archive": {
-      "comment": "Archive viewer encrypted headers state title",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Encrypted Archive" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已加密压缩包" } }
-      }
-    },
-    "Headers are password-protected. Press Enter in the panel to enter the password and browse.": {
-      "comment": "Archive viewer encrypted headers state detail",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Headers are password-protected. Press Enter in the panel to enter the password and browse." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "文件列表受密码保护。在文件面板中按 Enter 输入密码浏览。" } }
-      }
-    },
-    "Unable to inspect archive": {
-      "comment": "Archive viewer unsupported or corrupt archive title",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Unable to inspect archive" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法解析压缩包内容" } }
-      }
-    },
-    "This file is not a valid or supported archive format.": {
-      "comment": "Archive viewer unsupported or corrupt archive detail",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "This file is not a valid or supported archive format." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此文件不是有效或受支持的压缩包格式。" } }
-      }
-    },
-    "Scan Contents": {
-      "comment": "Archive viewer action button",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Scan Contents" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "扫描内容" } }
-      }
-    },
-    "View as Hex": {
-      "comment": "Archive viewer action button",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "View as Hex" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "以十六进制查看" } }
-      }
-    },
-    "Quick Look": {
-      "comment": "Archive viewer action button",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Quick Look" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "QuickLook 预览" } }
-      }
-    },
-    "Copy Path": {
-      "comment": "Archive viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Copy Path" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拷贝路径" } }
-      }
-    },
-    "Copy Name": {
-      "comment": "Archive viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Copy Name" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拷贝名称" } }
-      }
-    },
-    "Expand All": {
-      "comment": "Archive viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Expand All" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部展开" } }
-      }
-    },
-    "Collapse All": {
-      "comment": "Archive viewer context menu item",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Collapse All" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部折叠" } }
-      }
-    },
-    "Showing first %zu entries. Press Enter in the panel to browse the full archive.": {
-      "comment": "Archive viewer truncation notice",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Showing first %zu entries. Press Enter in the panel to browse the full archive." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅显示前 %zu 个条目。在文件面板中按 Enter 浏览完整内容。" } }
-      }
-    },
-    "Contains encrypted entries. Press Enter in the panel to extract with a password.": {
-      "comment": "Archive viewer encrypted entries notice",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Contains encrypted entries. Press Enter in the panel to extract with a password." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "包含加密条目。在文件面板中按 Enter 输入密码解压。" } }
-      }
-    },
-    "%zu folders, %zu files": {
-      "comment": "Archive viewer summary counts",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "%zu folders, %zu files" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu 个文件夹，%zu 个文件" } }
-      }
-    },
-    "%zu+ folders, %zu+ files": {
-      "comment": "Archive viewer truncated summary counts",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "%zu+ folders, %zu+ files" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu+ 个文件夹，%zu+ 个文件" } }
-      }
-    },
-    "%zu items": {
-      "comment": "Archive viewer filter match count",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "%zu items" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%zu 项" } }
-      }
-    },
-    "Preview is unavailable for remote or archive files larger than 64 MB.": {
-      "comment": "Preview viewer status when remote or archive file exceeds size limit",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Preview is unavailable for remote or archive files larger than 64 MB." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法预览超过 64 MB 的远程或压缩包文件。" } }
-      }
-    },
-    "Preparing Quick Look preview…": {
-      "comment": "Preview viewer status while staging a remote or archive file for Quick Look",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Preparing Quick Look preview…" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在准备 QuickLook 预览…" } }
-      }
-    },
-    "Unable to prepare Quick Look preview for this file.": {
-      "comment": "Preview viewer status when staging a remote or archive file for Quick Look fails",
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Unable to prepare Quick Look preview for this file." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法为此文件准备 QuickLook 预览。" } }
       }
     }
   },

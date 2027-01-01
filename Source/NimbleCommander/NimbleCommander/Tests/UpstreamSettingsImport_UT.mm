@@ -73,12 +73,18 @@ TEST_CASE("Upstream import stages and applies settings with backups")
     REQUIRE(plan.has_value());
 
     std::string error;
+    bool applied = true;
+    REQUIRE(nc::upstream::ApplyPendingImport(fork, error, &applied));
+    CHECK(error.empty());
+    CHECK_FALSE(applied);
+
     REQUIRE(nc::upstream::StagePendingImport(*plan, fork, error));
     CHECK(error.empty());
     CHECK(nc::upstream::HasPendingImport(fork));
 
-    REQUIRE(nc::upstream::ApplyPendingImport(fork, error));
+    REQUIRE(nc::upstream::ApplyPendingImport(fork, error, &applied));
     CHECK(error.empty());
+    CHECK(applied);
     CHECK_FALSE(nc::upstream::HasPendingImport(fork));
     CHECK(ReadFile(fork / "Config/Config.json") == R"({"general":{"theme":"old"}})");
     CHECK(ReadFile(fork / "State/State.json") == R"({"filePanel":{"left":1}})");

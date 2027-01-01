@@ -15,8 +15,9 @@ public:
 
     /**
      * _params will be divided by ' ' character. any "\ " entries will be changed to " ".
+     * Returns true if the child process and reader were started, false on setup or fork failure.
      */
-    void Launch(const char *_full_binary_path, const char *_params, int _sx, int _sy);
+    [[nodiscard]] bool Launch(const char *_full_binary_path, const char *_params, int _sx, int _sy);
 
     void Terminate();
     inline void SetOnChildDied(std::function<void()> _new_handler);

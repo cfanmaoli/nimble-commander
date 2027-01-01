@@ -121,14 +121,13 @@ static bool NCKeyWindowFirstResponderIsTextEditing(NSWindow *_Nonnull window)
     return false;
 }
 
-static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu item title");
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
     const long tag = item.tag;
 
     static const int close_tag = m_ActionsShortcutsManager->TagFromAction("menu.file.close").value();
     if( tag == close_tag ) {
-        item.title = g_CloseWindowTitle;
+        item.title = NSLocalizedString(@"Close Window", "Menu item title");
         return true;
     }
 
@@ -214,13 +213,29 @@ static const auto g_CloseWindowTitle = NSLocalizedString(@"Close Window", "Menu 
                         }
                     }
 
-                    // Find the parent of the menu item to ask it peform the action.
+                    // Find the parent of the menu item to ask it perform the action.
                     // We need to go via this route so that the menu will blink as expected upon this keypress.
+                    // Update the menu first so stale item.enabled == NO from an earlier context (e.g. overlapped
+                    // terminal or dotdot entry) does not silently swallow the action inside
+                    // performActionForItemAtIndex:.
                     if( NSMenu *const parent = item.menu ) {
-                        if( const long idx = [parent indexOfItem:item]; idx >= 0 ) {
+                        [parent update];
+                        NSMenuItem *resolved_item = item;
+                        NSInteger idx = [parent indexOfItem:resolved_item];
+                        if( idx < 0 ) {
+                            resolved_item = [parent itemWithTag:action_tag];
+                            idx = resolved_item != nil ? [parent indexOfItem:resolved_item] : -1;
+                        }
+                        if( idx >= 0 && !resolved_item.isHiddenOrHasHiddenAncestor && resolved_item.isEnabled ) {
                             // Finally, perform the action.
                             [parent performActionForItemAtIndex:idx];
                         }
+                        else {
+                            NSBeep();
+                        }
+                    }
+                    else {
+                        NSBeep();
                     }
 
                     return true; // We've handled the event.

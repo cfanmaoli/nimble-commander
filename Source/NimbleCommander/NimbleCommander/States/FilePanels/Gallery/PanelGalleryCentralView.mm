@@ -7,6 +7,8 @@
 #include <Utility/NativeFSManager.h>
 #include <Utility/StringExtras.h>
 #include <Utility/PathManip.h>
+#include <VFSIcon/WorkspaceExtensionIconsCacheImpl.h>
+#include <VFSIcon/WorkspaceIconsCacheImpl.h>
 #include <Base/dispatch_cpp.h>
 #include <Base/mach_time.h>
 #include <Quartz/Quartz.h>
@@ -15,23 +17,37 @@
 #include <sys/stat.h>
 
 static const std::chrono::nanoseconds g_DebounceDelay = std::chrono::milliseconds{16};
+static constexpr int g_GalleryIconPxSize = 256;
 
-static NSImage *FallbackIconForItem(const VFSListingItem &_item)
+static NSImage *FallbackIconForItem(const VFSListingItem &_item, nc::vfsicon::WorkspaceExtensionIconsCache &_ext_cache)
 {
     if( _item && _item.IsDir() )
-        return [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+        return _ext_cache.GenericFolderIcon(g_GalleryIconPxSize);
     if( _item && _item.HasExtension() ) {
-        if( NSString *const ext = [NSString stringWithUTF8StdString:std::string{_item.Extension()}]; ext.length > 0 ) {
-            if( UTType *const ut_type = [UTType typeWithFilenameExtension:ext] )
-                return [NSWorkspace.sharedWorkspace iconForContentType:ut_type];
-        }
+        if( NSImage *const icon = _ext_cache.IconForExtension(std::string{_item.Extension()}, g_GalleryIconPxSize) )
+            return icon;
     }
-    return [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
+    return _ext_cache.GenericFileIcon(g_GalleryIconPxSize);
+}
+
+static bool IsHighResEnoughForGallery(NSImage *_image) noexcept
+{
+    if( _image == nil )
+        return false;
+    if( _image.size.width >= 128.0 && _image.size.height >= 128.0 )
+        return true;
+    for( NSImageRep *const rep in _image.representations ) {
+        if( rep.pixelsWide >= 128 && rep.pixelsHigh >= 128 )
+            return true;
+    }
+    return false;
 }
 
 @implementation NCPanelGalleryCentralView {
     const nc::utility::UTIDB *m_UTIDB;
     nc::panel::QuickLookVFSBridge *m_VFSBridge;
+    std::shared_ptr<nc::vfsicon::WorkspaceExtensionIconsCache> m_ExtensionIconsCache;
+    std::shared_ptr<nc::vfsicon::WorkspaceIconsCache> m_WorkspaceIconsCache;
     NCQuickLookPreviewCoordinator *m_Coordinator;
     NSColor *m_BackgroundColor;
     QLPreviewView *m_QLView;
@@ -48,21 +64,44 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     QLHazardousExtensionsList:(const std::string &)_ql_hazard_list
                   QLVFSBridge:(nc::panel::QuickLookVFSBridge &)_ql_vfs_bridge
 {
+    return [self initWithFrame:_frame
+                            UTIDB:_UTIDB
+        QLHazardousExtensionsList:_ql_hazard_list
+                      QLVFSBridge:_ql_vfs_bridge
+              extensionIconsCache:nullptr
+              workspaceIconsCache:nullptr];
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+                        UTIDB:(const nc::utility::UTIDB &)_UTIDB
+    QLHazardousExtensionsList:(const std::string &)_ql_hazard_list
+                  QLVFSBridge:(nc::panel::QuickLookVFSBridge &)_ql_vfs_bridge
+          extensionIconsCache:(std::shared_ptr<nc::vfsicon::WorkspaceExtensionIconsCache>)_ext_cache
+          workspaceIconsCache:(std::shared_ptr<nc::vfsicon::WorkspaceIconsCache>)_ws_cache
+{
     dispatch_assert_main_queue();
     self = [super initWithFrame:_frame];
     if( !self )
         return nil;
     m_UTIDB = &_UTIDB;
     m_VFSBridge = &_ql_vfs_bridge;
+    m_ExtensionIconsCache =
+        _ext_cache ? std::move(_ext_cache) : std::make_shared<nc::vfsicon::WorkspaceExtensionIconsCacheImpl>(_UTIDB);
+    m_WorkspaceIconsCache = _ws_cache ? std::move(_ws_cache) : std::make_shared<nc::vfsicon::WorkspaceIconsCacheImpl>();
     m_Coordinator = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_ql_vfs_bridge
                                                   hazardousExtensionsList:_ql_hazard_list];
     __weak NCPanelGalleryCentralView *const weak_self = self;
-    m_Coordinator.onUnmountClear = ^{
+    m_Coordinator.onUnmountClear = ^(NCQuickLookMountRelease _release) {
       if( NCPanelGalleryCentralView *const strong_self = weak_self ) {
-          strong_self->m_CurrentPath.clear();
-          strong_self->m_CurrentHost.reset();
           strong_self->m_QLView.previewItem = nil;
-          strong_self->m_StatusLabel.hidden = true;
+          strong_self->m_QLView.hidden = true;
+          if( _release == NCQuickLookMountRelease::All ) {
+              strong_self->m_CurrentPath.clear();
+              strong_self->m_CurrentHost.reset();
+              strong_self->m_FallbackImageView.image = nil;
+              strong_self->m_FallbackImageView.hidden = true;
+              strong_self->m_StatusLabel.hidden = true;
+          }
       }
     };
 
@@ -149,31 +188,34 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     if( potentially_ql && !is_dataless ) {
         __weak NCPanelGalleryCentralView *const weak_self = self;
         const std::string path_str = _item.Path();
-        [m_Coordinator resolvePreviewForPath:path_str
-                                        host:_item.Host()
-                                   unixFlags:_item.UnixFlags()
-                                    hasFlags:is_native_vfs
-                                    debounce:rapid_scrub
-                                  completion:^(NCQuickLookPreviewOutcome _outcome, NSURL *_url) {
-                                    NCPanelGalleryCentralView *const strong_self = weak_self;
-                                    if( strong_self == nil )
-                                        return;
-                                    if( _outcome == NCQuickLookPreviewOutcome::DatalessCloudFile ) {
-                                        [strong_self setStatusMessage:NSLocalizedString(
-                                                                          @"Cloud-only file (not downloaded locally).",
-                                                                          "QuickLook status for dataless cloud file")];
-                                        [strong_self commitPreviewedIconNow:FallbackIconForItem(_item)];
-                                        return;
-                                    }
-                                    if( (_outcome == NCQuickLookPreviewOutcome::ReadyNativeURL ||
-                                         _outcome == NCQuickLookPreviewOutcome::ReadyVFSURL) &&
-                                        _url != nil ) {
-                                        [strong_self commitQLURL:_url path:path_str];
-                                    }
-                                    else {
-                                        [strong_self commitPreviewedIconNow:FallbackIconForItem(_item)];
-                                    }
-                                  }];
+        [m_Coordinator
+            resolvePreviewForPath:path_str
+                             host:_item.Host()
+                        unixFlags:_item.UnixFlags()
+                         hasFlags:is_native_vfs
+                         debounce:rapid_scrub
+                       completion:^(NCQuickLookPreviewOutcome _outcome, NSURL *_url) {
+                         NCPanelGalleryCentralView *const strong_self = weak_self;
+                         if( strong_self == nil )
+                             return;
+                         if( _outcome == NCQuickLookPreviewOutcome::DatalessCloudFile ) {
+                             [strong_self
+                                 setStatusMessage:NSLocalizedString(@"Cloud-only file (not downloaded locally).",
+                                                                    "QuickLook status for dataless cloud file")];
+                             [strong_self commitPreviewedIconNow:FallbackIconForItem(
+                                                                     _item, *strong_self->m_ExtensionIconsCache)];
+                             return;
+                         }
+                         if( (_outcome == NCQuickLookPreviewOutcome::ReadyNativeURL ||
+                              _outcome == NCQuickLookPreviewOutcome::ReadyVFSURL) &&
+                             _url != nil ) {
+                             [strong_self commitQLURL:_url path:path_str];
+                         }
+                         else {
+                             [strong_self commitPreviewedIconNow:FallbackIconForItem(
+                                                                     _item, *strong_self->m_ExtensionIconsCache)];
+                         }
+                       }];
         return;
     }
 
@@ -203,28 +245,40 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     dispatch_assert_main_queue();
     assert(_item);
 
+    const std::string path = _item.Path();
+    NSImage *placeholder = nil;
+    if( NSImage *const cached = m_WorkspaceIconsCache->IconIfHas(path, g_GalleryIconPxSize);
+        IsHighResEnoughForGallery(cached) ) {
+        // Show the cached high-res icon immediately as a placeholder, then still verify freshness
+        // in the background via ProduceIcon so modified files/custom icons never stay stale.
+        placeholder = cached;
+        [self commitPreviewedIcon:placeholder ticket:_ticket];
+    }
+
     const NSRect bounds = self.bounds;
 
     __weak NCPanelGalleryCentralView *const weak_self = self;
     NCQuickLookPreviewCoordinator *const coordinator = m_Coordinator;
-    const std::string path = _item.Path();
-    auto worker = [weak_self, coordinator, path, _ticket, bounds] {
+    const auto ws_cache = m_WorkspaceIconsCache;
+    auto worker = [weak_self, coordinator, ws_cache, path, _ticket, bounds, placeholder] {
         dispatch_assert_background_queue();
         if( coordinator.isClosed || _ticket != coordinator.currentTicket )
             return; // Expired request
 
-        NSString *const ns_path = [NSString stringWithUTF8StdString:path];
-        if( ns_path == nil )
-            return;
+        NSImage *image = ws_cache->ProduceIcon(path, g_GalleryIconPxSize);
+        if( image == nil ) {
+            NSString *const ns_path = [NSString stringWithUTF8StdString:path];
+            if( ns_path == nil )
+                return;
+            image = [[NSWorkspace sharedWorkspace] iconForFile:ns_path];
+            if( image != nil ) {
+                NSRect tmp_bounds = bounds;
+                [image CGImageForProposedRect:&tmp_bounds context:nil hints:nil];
+            }
+        }
 
-        // Produce the icon. It can be a (very) lazy NSImage, which is completely opaque and system-dependent.
-        NSImage *const image = [[NSWorkspace sharedWorkspace] iconForFile:ns_path];
-
-        if( coordinator.isClosed || _ticket != coordinator.currentTicket )
-            return; // Expired request
-
-        NSRect tmp_bounds = bounds;
-        [image CGImageForProposedRect:&tmp_bounds context:nil hints:nil];
+        if( coordinator.isClosed || _ticket != coordinator.currentTicket || image == nil || image == placeholder )
+            return; // Expired request or already showing the identical verified icon
 
         dispatch_to_main_queue([weak_self, image, _ticket] {
             if( NCPanelGalleryCentralView *const strong_self = weak_self ) {
@@ -246,12 +300,13 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
     const NSRect bounds = self.bounds;
 
     if( _item.IsDir() && !_item.HasExtension() ) {
-        // QuickLookVFSBridge won't fetch it anyway, so just use the generic folder icon right away
-        [self commitPreviewedIcon:[NSImage imageNamed:NSImageNameFolder] ticket:_ticket];
+        // QuickLookVFSBridge won't fetch it anyway, so just use the cached generic folder icon right away
+        [self commitPreviewedIcon:m_ExtensionIconsCache->GenericFolderIcon(g_GalleryIconPxSize) ticket:_ticket];
         return;
     }
 
-    auto worker = [weak_self, coordinator, _item, _ticket, bounds, bridge = m_VFSBridge] {
+    const auto ext_cache = m_ExtensionIconsCache;
+    auto worker = [weak_self, coordinator, ext_cache, _item, _ticket, bounds, bridge = m_VFSBridge] {
         dispatch_assert_background_queue();
         if( coordinator.isClosed || _ticket != coordinator.currentTicket )
             return; // Expired request
@@ -264,7 +319,7 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
             return; // Expired request
 
         if( url == nil ) {
-            NSImage *const fallback = FallbackIconForItem(_item);
+            NSImage *const fallback = FallbackIconForItem(_item, *ext_cache);
             dispatch_to_main_queue([weak_self, fallback, _ticket] {
                 if( NCPanelGalleryCentralView *const main_self = weak_self )
                     [main_self commitPreviewedIcon:fallback ticket:_ticket];
@@ -272,15 +327,28 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
             return;
         }
 
-        NSString *const ns_path = [[NSString alloc] initWithCString:url.fileSystemRepresentation
-                                                           encoding:NSUTF8StringEncoding];
-        NSImage *const image = [[NSWorkspace sharedWorkspace] iconForFile:ns_path];
+        // Resolve and rasterize the ephemeral temp file's icon directly at 256px without inserting
+        // short-lived QuickLookVFSBridge paths into the shared app-wide WorkspaceIconsCache.
+        const char *const local_fs_path = url.fileSystemRepresentation;
+        NSImage *image = local_fs_path != nullptr
+                             ? nc::vfsicon::detail::WorkspaceIconsCacheImplBase::IconBuilderImpl::instance.Build(
+                                   local_fs_path, g_GalleryIconPxSize)
+                             : nil;
+        if( image == nil ) {
+            NSString *const ns_path =
+                url.path
+                    ?: (local_fs_path != nullptr ? [[NSString alloc] initWithCString:local_fs_path
+                                                                            encoding:NSUTF8StringEncoding]
+                                                 : nil);
+            image = ns_path != nil ? [[NSWorkspace sharedWorkspace] iconForFile:ns_path] : nil;
+            if( image != nil ) {
+                NSRect tmp_bounds = bounds;
+                [image CGImageForProposedRect:&tmp_bounds context:nil hints:nil];
+            }
+        }
 
-        if( coordinator.isClosed || _ticket != coordinator.currentTicket )
+        if( coordinator.isClosed || _ticket != coordinator.currentTicket || image == nil )
             return; // Expired request
-
-        NSRect tmp_bounds = bounds;
-        [image CGImageForProposedRect:&tmp_bounds context:nil hints:nil];
 
         dispatch_to_main_queue([weak_self, image, _ticket] {
             if( NCPanelGalleryCentralView *const strong_self = weak_self ) {
@@ -337,6 +405,8 @@ static NSImage *FallbackIconForItem(const VFSListingItem &_item)
         m_QLView.hidden = true;
     if( m_QLView.previewItem != nil )
         m_QLView.previewItem = nil; // NB! Without resetting the preview to nil, it somehow manages to completely freeze
+    [m_Coordinator clearDisplayedNativePath];
+    [m_Coordinator consumeHazardousResetNeeded];
     [m_Coordinator unpinVFSURL];
     if( m_FallbackImageView.hidden )
         m_FallbackImageView.hidden = false;

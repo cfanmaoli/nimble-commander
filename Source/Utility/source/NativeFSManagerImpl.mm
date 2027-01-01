@@ -1,7 +1,9 @@
 // Copyright (C) 2014-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "NativeFSManagerImpl.h"
+#include "NativeFSManagerVolumeLookup.h"
 #include <AppKit/AppKit.h>
 #include <Base/CFPtr.h>
+#include <Base/CFString.h>
 #include <Base/StackAllocator.h>
 #include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
@@ -12,14 +14,20 @@
 #include <Utility/StringExtras.h>
 #include <Utility/SystemInformation.h>
 #include <algorithm>
+#include <climits>
+#include <condition_variable>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
+#include <shared_mutex>
 #include <string_view>
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/ucred.h>
+#include <unordered_map>
+#include <utility>
 
 @interface NCUtilityNativeFSManagerNotificationsReceiver : NSObject
 @property(readwrite, nonatomic) std::function<void(NSNotification *)> onVolumeDidMount;
@@ -37,9 +45,11 @@ namespace nc::utility {
 static const auto g_FirmlinksMappingPath = "/usr/share/firmlinks";
 
 static bool GetAllInfos(NativeFileSystemInfo &_volume);
+static std::shared_ptr<NativeFileSystemInfo> CloneFileSystemInfo(const NativeFileSystemInfo &_src);
 static void PopulateBasicInfoFromStatfs(NativeFileSystemInfo &_volume, const struct statfs &_stat);
+static void PopulateStubVerboseAndFlags(NativeFileSystemInfo &_volume, const struct statfs &_stat);
 static bool GetBasicInfo(NativeFileSystemInfo &_volume);
-static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v);
+static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v, bool _query_trash = true);
 static bool GetVerboseInfo(NativeFileSystemInfo &_volume);
 static bool UpdateSpaceInfo(NativeFileSystemInfo &_volume);
 static bool VolumeHasTrash(const std::string &_volume_path);
@@ -47,7 +57,27 @@ static std::optional<std::string> GetBSDName(const NativeFileSystemInfo &_volume
 static DASessionRef DASessionForMainThread();
 static std::vector<FirmlinksMappingParser::Firmlink> FetchFirmlinks() noexcept;
 
-NativeFSManagerImpl::NativeFSManagerImpl()
+struct NativeFSManagerImpl::VolumeState {
+    mutable std::shared_mutex lock;
+    std::vector<std::shared_ptr<NativeFileSystemInfo>> volumes;
+    NativeFSManagerVolumeLookup volume_lookup;
+    uint64_t mount_sequence = 0;
+    std::unordered_map<std::string, uint64_t> pending_mounts;
+    std::function<bool(NativeFileSystemInfo &)> info_fetcher;
+    std::condition_variable_any async_mount_cv;
+    size_t active_async_mounts = 0;
+    std::condition_variable_any initial_enrichment_cv;
+    size_t active_initial_enrichments = 0;
+    std::vector<FirmlinksMappingParser::Firmlink> root_firmlinks;
+    std::shared_ptr<NativeFileSystemInfo> root_data_volume;
+    bool alive = true;
+
+    void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
+    Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
+    Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
+};
+
+NativeFSManagerImpl::NativeFSManagerImpl() : m_State(std::make_shared<VolumeState>())
 {
     Log::Debug("Started initializing NativeFSManagerImpl {}", static_cast<void *>(this));
     Log::Trace("Gathering info about all native filesystems {}", static_cast<void *>(this));
@@ -56,6 +86,7 @@ NativeFSManagerImpl::NativeFSManagerImpl()
     const int num_mounts = getmntinfo_r_np(&mounts_ptr, MNT_NOWAIT);
     const std::unique_ptr<struct statfs[], decltype(&std::free)> mounts(mounts_ptr, &std::free);
 
+    std::vector<std::shared_ptr<NativeFileSystemInfo>> deferred_local_volumes;
     std::vector<std::shared_ptr<NativeFileSystemInfo>> deferred_remote_volumes;
     for( int i = 0; i < num_mounts; ++i ) {
         const struct statfs &mnt = mounts[i];
@@ -65,24 +96,21 @@ NativeFSManagerImpl::NativeFSManagerImpl()
         const auto volume = std::make_shared<NativeFileSystemInfo>();
         volume->mounted_at_path = mnt.f_mntonname;
         PopulateBasicInfoFromStatfs(*volume, mnt);
+        PopulateStubVerboseAndFlags(*volume, mnt);
 
         if( (mnt.f_flags & MNT_LOCAL) != 0 ) {
             struct stat entry_stat{};
             if( ::stat(volume->mounted_at_path.c_str(), &entry_stat) == 0 )
                 volume->basic.dev_id = entry_stat.st_dev;
-            if( !GetFormatAndInterfacesInfo(*volume) )
+            // Only query fast kernel volume capabilities synchronously; defer slow NSURL/LaunchServices/
+            // IconServices/Trash queries off the main thread, and skip them for hidden nobrowse mounts
+            // (such as Time Machine snapshots and system helper volumes) other than /System/Volumes/Data.
+            if( !GetFormatAndInterfacesInfo(*volume, false) )
                 Log::Error("failed to GetFormatAndInterfacesInfo() on the volume {}", volume->mounted_at_path);
-            if( !GetVerboseInfo(*volume) )
-                Log::Error("failed to GetVerboseInfo() on the volume {}", volume->mounted_at_path);
+            if( !volume->mount_flags.dont_browse || volume->mounted_at_path == "/System/Volumes/Data" )
+                deferred_local_volumes.emplace_back(volume);
         }
         else {
-            // Populate pure-memory URL fields so early eject attempts before background enrichment
-            // finishes never pass a nil CFURLRef to DADiskCreateFromVolumePath.
-            if( NSString *const path_str = [NSString stringWithUTF8String:volume->mounted_at_path.c_str()] ) {
-                volume->verbose.mounted_at_path = path_str;
-                volume->verbose.url = [NSURL fileURLWithPath:path_str isDirectory:true];
-                volume->verbose.localized_name = @"";
-            }
             deferred_remote_volumes.emplace_back(volume);
         }
 
@@ -94,25 +122,79 @@ NativeFSManagerImpl::NativeFSManagerImpl()
     m_RootFirmlinks = FetchFirmlinks();
     InjectRootFirmlinks();
 
-    if( !deferred_remote_volumes.empty() ) {
+    const size_t total_deferred = deferred_local_volumes.size() + deferred_remote_volumes.size();
+    if( total_deferred > 0 ) {
+        {
+            const std::unique_lock lock{m_State->lock};
+            m_State->active_initial_enrichments = total_deferred;
+        }
+
+        for( const auto &stub : deferred_local_volumes ) {
+            dispatch_to_background([state = m_State, stub] {
+                const auto finish = at_scope_end([state] {
+                    const std::unique_lock lock{state->lock};
+                    if( state->active_initial_enrichments > 0 )
+                        --state->active_initial_enrichments;
+                    state->initial_enrichment_cv.notify_all();
+                });
+                {
+                    const std::shared_lock lock{state->lock};
+                    if( !state->alive )
+                        return;
+                }
+                const auto enriched = CloneFileSystemInfo(*stub);
+                @autoreleasepool {
+                    enriched->interfaces.has_trash = VolumeHasTrash(enriched->mounted_at_path);
+                    if( !GetVerboseInfo(*enriched) )
+                        Log::Error("failed to GetVerboseInfo() on the volume {}", enriched->mounted_at_path);
+                }
+                const std::unique_lock lock{state->lock};
+                if( !state->alive )
+                    return;
+                // Only replace the original stub if it is still mounted and not superseded by an in-flight
+                // mount/rename; never resurrect unmounted volumes.
+                const auto it = std::ranges::find(state->volumes, stub);
+                if( it != state->volumes.end() && !state->pending_mounts.contains(stub->mounted_at_path) ) {
+                    *it = enriched;
+                    state->volume_lookup.Insert(enriched, EnsureTrailingSlash(enriched->mounted_at_path));
+                    if( state->root_data_volume == stub ) {
+                        state->root_data_volume = enriched;
+                        for( const auto &firmlink : state->root_firmlinks )
+                            state->volume_lookup.Insert(enriched, EnsureTrailingSlash(firmlink.target));
+                    }
+                }
+            });
+        }
+
         for( const auto &stub : deferred_remote_volumes ) {
             const std::string mount_path = stub->mounted_at_path;
             dispatch_to_background([state = m_State, stub, mount_path] {
+                const auto finish = at_scope_end([state] {
+                    const std::unique_lock lock{state->lock};
+                    if( state->active_initial_enrichments > 0 )
+                        --state->active_initial_enrichments;
+                    state->initial_enrichment_cv.notify_all();
+                });
                 {
-                    const std::lock_guard lock{state->lock};
+                    const std::shared_lock lock{state->lock};
                     if( !state->alive )
                         return;
                 }
                 const auto enriched = std::make_shared<NativeFileSystemInfo>();
                 enriched->mounted_at_path = mount_path;
-                if( !GetAllInfos(*enriched) )
+                bool ok = false;
+                @autoreleasepool {
+                    ok = GetAllInfos(*enriched);
+                }
+                if( !ok )
                     return;
-                const std::lock_guard lock{state->lock};
+                const std::unique_lock lock{state->lock};
                 if( !state->alive )
                     return;
-                // Only replace the original stub if it is still mounted; never resurrect unmounted volumes.
+                // Only replace the original stub if it is still mounted and not superseded by an in-flight
+                // mount/rename; never resurrect unmounted volumes.
                 const auto it = std::ranges::find(state->volumes, stub);
-                if( it != state->volumes.end() ) {
+                if( it != state->volumes.end() && !state->pending_mounts.contains(stub->mounted_at_path) ) {
                     *it = enriched;
                     state->volume_lookup.Insert(enriched, EnsureTrailingSlash(enriched->mounted_at_path));
                 }
@@ -131,8 +213,23 @@ NativeFSManagerImpl::~NativeFSManagerImpl()
 {
     m_Alive->store(false, std::memory_order_release);
     UnsubscribeFromWorkspaceNotifications();
-    const std::lock_guard lock{m_State->lock};
-    m_State->alive = false;
+    {
+        std::function<bool(NativeFileSystemInfo &)> old_fetcher;
+        {
+            const std::unique_lock lock{m_State->lock};
+            m_State->alive = false;
+            m_State->pending_mounts.clear();
+            old_fetcher = std::exchange(m_State->info_fetcher, nullptr);
+        }
+    }
+    {
+        std::vector<UnmountObserver> old_observers;
+        {
+            const std::lock_guard lock{m_UnmountState->lock};
+            m_UnmountState->alive = false;
+            old_observers = std::exchange(m_UnmountState->observers, {});
+        }
+    }
 }
 
 void NativeFSManagerImpl::SubscribeToWorkspaceNotifications()
@@ -247,6 +344,57 @@ static void PopulateBasicInfoFromStatfs(NativeFileSystemInfo &_volume, const str
     _volume.mount_flags.cprotect = _stat.f_flags & MNT_CPROTECT;
 }
 
+static std::shared_ptr<NativeFileSystemInfo> CloneFileSystemInfo(const NativeFileSystemInfo &_src)
+{
+    auto dst = std::make_shared<NativeFileSystemInfo>();
+    dst->mounted_at_path = _src.mounted_at_path;
+    dst->fs_type_name = _src.fs_type_name;
+    dst->mounted_from_name = _src.mounted_from_name;
+    dst->basic.fs_id = _src.basic.fs_id;
+    dst->basic.dev_id = _src.basic.dev_id;
+    dst->basic.owner = _src.basic.owner;
+    dst->basic.block_size = _src.basic.block_size;
+    dst->basic.io_size = _src.basic.io_size;
+    dst->basic.total_blocks.store(_src.basic.total_blocks.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.free_blocks.store(_src.basic.free_blocks.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.available_blocks.store(_src.basic.available_blocks.load(std::memory_order_relaxed),
+                                      std::memory_order_relaxed);
+    dst->basic.total_nodes = _src.basic.total_nodes;
+    dst->basic.free_nodes = _src.basic.free_nodes;
+    dst->basic.mount_flags = _src.basic.mount_flags;
+    dst->basic.total_bytes.store(_src.basic.total_bytes.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.free_bytes.store(_src.basic.free_bytes.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst->basic.available_bytes.store(_src.basic.available_bytes.load(std::memory_order_relaxed),
+                                     std::memory_order_relaxed);
+    dst->mount_flags = _src.mount_flags;
+    dst->format = _src.format;
+    dst->interfaces = _src.interfaces;
+    dst->verbose = _src.verbose;
+    return dst;
+}
+
+static void PopulateStubVerboseAndFlags(NativeFileSystemInfo &_volume, const struct statfs &_stat)
+{
+    // Populate pure-memory URL fields so early eject attempts before background enrichment
+    // finishes never pass a nil CFURLRef to DADiskCreateFromVolumePath.
+    if( NSString *const path_str = [NSString stringWithUTF8String:_volume.mounted_at_path.c_str()] ) {
+        _volume.verbose.mounted_at_path = path_str;
+        _volume.verbose.url = [NSURL fileURLWithPath:path_str isDirectory:true];
+        _volume.verbose.localized_name = @"";
+    }
+
+    constexpr std::string_view kVolumesPrefix = "/Volumes/";
+    if( _volume.mounted_at_path.starts_with(kVolumesPrefix) &&
+        _volume.mounted_at_path.size() > kVolumesPrefix.size() ) {
+        const std::string_view rest = std::string_view{_volume.mounted_at_path}.substr(kVolumesPrefix.size());
+        if( rest.find('/') == std::string_view::npos )
+            _volume.verbose.name = std::string{rest};
+    }
+
+    if( (_stat.f_flags & MNT_LOCAL) != 0 && (_stat.f_flags & (MNT_ROOTFS | MNT_DONTBROWSE)) != 0 )
+        _volume.mount_flags.internal = true;
+}
+
 static bool GetBasicInfo(NativeFileSystemInfo &_volume)
 {
     Log::Trace("Getting basic info about {}", _volume.mounted_at_path);
@@ -269,7 +417,7 @@ static bool GetBasicInfo(NativeFileSystemInfo &_volume)
     return true;
 }
 
-static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v)
+static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v, bool _query_trash)
 {
     Log::Trace("Getting format and interface info about {}", _v.mounted_at_path);
 
@@ -333,7 +481,8 @@ static bool GetFormatAndInterfacesInfo(NativeFileSystemInfo &_v)
     _v.interfaces.snapshot = volume_interfaces & VOL_CAP_INT_SNAPSHOT;
     _v.interfaces.rename_swap = volume_interfaces & VOL_CAP_INT_RENAME_SWAP;
     _v.interfaces.rename_excl = volume_interfaces & VOL_CAP_INT_RENAME_EXCL;
-    _v.interfaces.has_trash = VolumeHasTrash(_v.mounted_at_path);
+    if( _query_trash )
+        _v.interfaces.has_trash = VolumeHasTrash(_v.mounted_at_path);
     return true;
 }
 
@@ -389,25 +538,59 @@ static bool GetVerboseInfo(NativeFileSystemInfo &_volume)
     return true;
 }
 
-void NativeFSManagerImpl::OnDidMount(const std::string &_on_path)
+void NativeFSManagerImpl::DispatchAsyncMount(const std::shared_ptr<VolumeState> &_state,
+                                             std::string _on_path,
+                                             uint64_t _seq)
 {
     // presumably called from main thread, so go async to keep UI smooth
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), [state = m_State, _on_path] {
-        {
-            const std::lock_guard lock{state->lock};
-            if( !state->alive )
-                return;
-        }
-        const auto volume = std::make_shared<NativeFileSystemInfo>();
-        volume->mounted_at_path = _on_path;
-        if( !GetAllInfos(*volume) )
-            return;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0),
+                   [state = _state, on_path = std::move(_on_path), seq = _seq] {
+                       const auto finish_task = at_scope_end([state] {
+                           const std::unique_lock lock{state->lock};
+                           --state->active_async_mounts;
+                           state->async_mount_cv.notify_all();
+                       });
 
-        const std::lock_guard<std::mutex> lock(state->lock);
+                       std::function<bool(NativeFileSystemInfo &)> fetcher;
+                       {
+                           const std::shared_lock lock{state->lock};
+                           if( !state->alive )
+                               return;
+                           const auto it = state->pending_mounts.find(on_path);
+                           if( it == state->pending_mounts.end() || it->second != seq )
+                               return;
+                           fetcher = state->info_fetcher;
+                       }
+                       const auto volume = std::make_shared<NativeFileSystemInfo>();
+                       volume->mounted_at_path = on_path;
+                       const bool ok = fetcher ? fetcher(*volume) : GetAllInfos(*volume);
+
+                       const std::unique_lock lock{state->lock};
+                       if( !state->alive )
+                           return;
+                       const auto it = state->pending_mounts.find(on_path);
+                       if( it == state->pending_mounts.end() || it->second != seq )
+                           return;
+                       state->pending_mounts.erase(it);
+                       if( ok )
+                           state->InsertNewVolume_Unlocked(volume);
+                   });
+}
+
+void NativeFSManagerImpl::OnDidMount(const std::string &_on_path)
+{
+    const auto state = m_State;
+    uint64_t seq = 0;
+    {
+        const std::unique_lock lock{state->lock};
         if( !state->alive )
             return;
-        state->InsertNewVolume_Unlocked(volume);
-    });
+        seq = ++state->mount_sequence;
+        state->pending_mounts[_on_path] = seq;
+        ++state->active_async_mounts;
+    }
+
+    DispatchAsyncMount(state, _on_path, seq);
 }
 
 void NativeFSManagerImpl::VolumeState::InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume)
@@ -428,9 +611,9 @@ uint64_t NativeFSManagerImpl::AddWillUnmountObserver(UnmountCallback _callback)
 {
     if( !_callback )
         return 0;
-    const std::lock_guard lock{m_UnmountObserversLock};
-    const uint64_t ticket = m_NextUnmountObserverTicket++;
-    m_UnmountObservers.push_back(UnmountObserver{.ticket = ticket, .callback = std::move(_callback)});
+    const std::lock_guard lock{m_UnmountState->lock};
+    const uint64_t ticket = m_UnmountState->next_ticket++;
+    m_UnmountState->observers.push_back(UnmountObserver{.ticket = ticket, .callback = std::move(_callback)});
     return ticket;
 }
 
@@ -438,24 +621,27 @@ void NativeFSManagerImpl::RemoveWillUnmountObserver(uint64_t _ticket)
 {
     if( _ticket == 0 )
         return;
-    const std::lock_guard lock{m_UnmountObserversLock};
-    std::erase_if(m_UnmountObservers, [_ticket](const UnmountObserver &_obs) { return _obs.ticket == _ticket; });
+    const std::lock_guard lock{m_UnmountState->lock};
+    std::erase_if(m_UnmountState->observers, [_ticket](const UnmountObserver &_obs) { return _obs.ticket == _ticket; });
 }
 
-void NativeFSManagerImpl::NotifyWillUnmount(const std::string &_on_path)
+void NativeFSManagerImpl::NotifyWillUnmountImpl(const std::shared_ptr<UnmountState> &_unmount_state,
+                                                const std::string &_on_path)
 {
-    if( _on_path.empty() )
+    if( !_unmount_state || _on_path.empty() )
         return;
 
     std::vector<UnmountCallback> callbacks;
     {
-        const std::lock_guard lock{m_UnmountObserversLock};
+        const std::lock_guard lock{_unmount_state->lock};
+        if( !_unmount_state->alive )
+            return;
         const auto now = std::chrono::steady_clock::now();
-        std::erase_if(m_RecentWillUnmounts,
+        std::erase_if(_unmount_state->recent_will_unmounts,
                       [now](const auto &_entry) { return now - _entry.second > std::chrono::seconds{10}; });
-        m_RecentWillUnmounts.emplace_back(_on_path, now);
-        callbacks.reserve(m_UnmountObservers.size());
-        for( const auto &obs : m_UnmountObservers )
+        _unmount_state->recent_will_unmounts.emplace_back(_on_path, now);
+        callbacks.reserve(_unmount_state->observers.size());
+        for( const auto &obs : _unmount_state->observers )
             if( obs.callback )
                 callbacks.push_back(obs.callback);
     }
@@ -474,7 +660,19 @@ void NativeFSManagerImpl::NotifyWillUnmount(const std::string &_on_path)
     if( dispatch_is_main_queue() )
         post_ui_notification();
     else
-        dispatch_to_main_queue(post_ui_notification);
+        dispatch_to_main_queue([_unmount_state, post_ui_notification] {
+            {
+                const std::lock_guard lock{_unmount_state->lock};
+                if( !_unmount_state->alive )
+                    return;
+            }
+            post_ui_notification();
+        });
+}
+
+void NativeFSManagerImpl::NotifyWillUnmount(const std::string &_on_path)
+{
+    NotifyWillUnmountImpl(m_UnmountState, _on_path);
 }
 
 void NativeFSManagerImpl::OnWillUnmount(const std::string &_on_path)
@@ -485,7 +683,8 @@ void NativeFSManagerImpl::OnWillUnmount(const std::string &_on_path)
 void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
 {
     {
-        const std::lock_guard lock{m_State->lock};
+        const std::unique_lock lock{m_State->lock};
+        m_State->pending_mounts.erase(_on_path);
         const auto pred = [=](std::shared_ptr<NativeFileSystemInfo> &_v) { return _v->mounted_at_path == _on_path; };
         const auto it = std::ranges::find_if(m_State->volumes, pred);
         if( it != std::end(m_State->volumes) )
@@ -499,14 +698,16 @@ void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
         // Deliver pre-unmount cache/watcher/UI cleanup if WillUnmount was not recently seen.
         bool already_notified = false;
         {
-            const std::lock_guard lock{m_UnmountObserversLock};
+            const std::lock_guard lock{m_UnmountState->lock};
             const auto now = std::chrono::steady_clock::now();
-            std::erase_if(m_RecentWillUnmounts,
+            std::erase_if(m_UnmountState->recent_will_unmounts,
                           [now](const auto &_entry) { return now - _entry.second > std::chrono::seconds{10}; });
-            for( auto it = m_RecentWillUnmounts.begin(); it != m_RecentWillUnmounts.end(); ++it ) {
+            for( auto it = m_UnmountState->recent_will_unmounts.begin();
+                 it != m_UnmountState->recent_will_unmounts.end();
+                 ++it ) {
                 if( it->first == _on_path ) {
                     already_notified = true;
-                    m_RecentWillUnmounts.erase(it);
+                    m_UnmountState->recent_will_unmounts.erase(it);
                     break;
                 }
             }
@@ -524,55 +725,88 @@ void NativeFSManagerImpl::OnDidUnmount(const std::string &_on_path)
 
 void NativeFSManagerImpl::OnDidRename(const std::string &_old_path, const std::string &_new_path)
 {
-    std::shared_ptr<NativeFileSystemInfo> old_volume;
+    const auto state = m_State;
+    const auto alive = m_Alive;
+    const auto unmount_state = m_UnmountState;
+    const bool path_changed = !_old_path.empty() && _old_path != _new_path;
+
+    std::function<bool(NativeFileSystemInfo &)> fetcher;
+    uint64_t new_path_seq = 0;
+    bool should_notify_old_unmount = false;
+    bool dispatch_async_mount = false;
     {
-        const std::lock_guard lock{m_State->lock};
+        const std::unique_lock lock{state->lock};
+        if( !state->alive )
+            return;
+        state->pending_mounts.erase(_old_path);
+        state->pending_mounts.erase(_new_path);
+
         const auto pred = [&](const std::shared_ptr<NativeFileSystemInfo> &_v) {
             return _v->mounted_at_path == _old_path;
         };
-        if( const auto it = std::ranges::find_if(m_State->volumes, pred); it != std::end(m_State->volumes) )
-            old_volume = *it;
-    }
-
-    if( old_volume ) {
-        // Rebuild volume info off-lock so published NativeFileSystemInfo objects stay immutable
-        // and callers never block on NSURL resource I/O.
-        const auto updated = std::make_shared<NativeFileSystemInfo>();
-        updated->mounted_at_path = _new_path;
-        const bool ok = GetAllInfos(*updated);
-        {
-            const std::lock_guard lock{m_State->lock};
-            if( m_State->alive ) {
-                const auto old_it =
-                    std::ranges::find_if(m_State->volumes, [&](const std::shared_ptr<NativeFileSystemInfo> &_v) {
-                        return _v->mounted_at_path == _old_path;
-                    });
-                if( old_it != std::end(m_State->volumes) ) {
-                    m_State->volumes.erase(old_it);
-                    m_State->volume_lookup.Remove(EnsureTrailingSlash(_old_path));
-                    if( ok )
-                        m_State->InsertNewVolume_Unlocked(updated);
-                }
+        if( const auto old_it = std::ranges::find_if(state->volumes, pred); old_it != std::end(state->volumes) ) {
+            if( path_changed ) {
+                state->volumes.erase(old_it);
+                state->volume_lookup.Remove(EnsureTrailingSlash(_old_path));
+                should_notify_old_unmount = true;
+            }
+            if( !_new_path.empty() ) {
+                fetcher = state->info_fetcher;
+                new_path_seq = ++state->mount_sequence;
+                state->pending_mounts[_new_path] = new_path_seq;
             }
         }
-    }
-    else {
-        OnDidMount(_new_path);
+        else if( !_new_path.empty() ) {
+            new_path_seq = ++state->mount_sequence;
+            state->pending_mounts[_new_path] = new_path_seq;
+            ++state->active_async_mounts;
+            dispatch_async_mount = true;
+        }
     }
 
-    if( !_old_path.empty() ) {
-        NotifyWillUnmount(_old_path);
-        const auto notify_dir_update = [_old_path] { FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_old_path); };
+    if( dispatch_async_mount ) {
+        DispatchAsyncMount(state, _new_path, new_path_seq);
+        return;
+    }
+
+    if( should_notify_old_unmount ) {
+        NotifyWillUnmountImpl(unmount_state, _old_path);
+        const auto notify_dir_update = [alive, _old_path] {
+            if( !alive->load(std::memory_order_acquire) )
+                return;
+            FSEventsDirUpdate::Instance().OnVolumeDidUnmount(_old_path);
+        };
         if( dispatch_is_main_queue() )
             notify_dir_update();
         else
             dispatch_to_main_queue(notify_dir_update);
     }
+
+    if( new_path_seq == 0 )
+        return;
+
+    // Rebuild volume info off-lock so published NativeFileSystemInfo objects stay immutable
+    // and callers never block on NSURL resource I/O.
+    const auto updated = std::make_shared<NativeFileSystemInfo>();
+    updated->mounted_at_path = _new_path;
+    const bool ok = fetcher ? fetcher(*updated) : GetAllInfos(*updated);
+
+    {
+        const std::unique_lock lock{state->lock};
+        if( state->alive ) {
+            const auto pending_it = state->pending_mounts.find(_new_path);
+            if( pending_it != state->pending_mounts.end() && pending_it->second == new_path_seq ) {
+                state->pending_mounts.erase(pending_it);
+                if( ok )
+                    state->InsertNewVolume_Unlocked(updated);
+            }
+        }
+    }
 }
 
 std::vector<NativeFSManager::Info> NativeFSManagerImpl::Volumes() const
 {
-    const std::lock_guard<std::mutex> lock(m_State->lock);
+    const std::shared_lock lock{m_State->lock};
     std::vector<NativeFSManager::Info> volumes(std::begin(m_State->volumes), std::end(m_State->volumes));
     return volumes;
 }
@@ -614,7 +848,7 @@ NativeFSManager::Info NativeFSManagerImpl::VolumeFromFD(int _fd) const noexcept
 
 NativeFSManager::Info NativeFSManagerImpl::VolumeFromPathFast(std::string_view _path) const noexcept
 {
-    const std::lock_guard<std::mutex> lock(m_State->lock);
+    const std::shared_lock lock{m_State->lock};
     return m_State->volume_lookup.FindVolumeForLocation(_path);
 }
 
@@ -623,7 +857,7 @@ NativeFSManager::Info NativeFSManagerImpl::VolumeFromMountPoint(std::string_view
     if( _mount_point.empty() )
         return nullptr;
 
-    const std::lock_guard<std::mutex> lock(m_State->lock);
+    const std::shared_lock lock{m_State->lock};
     return m_State->VolumeFromMountPoint_Unlocked(_mount_point);
 }
 
@@ -649,63 +883,216 @@ NativeFSManagerImpl::VolumeState::VolumeFromBSDName_Unlocked(std::string_view _b
     return nullptr;
 }
 
-NativeFSManager::Info NativeFSManagerImpl::VolumeFromPath(std::string_view _path) const noexcept
+NativeFSManager::Info NativeFSManagerImpl::VolumeFromPathInState(const std::shared_ptr<VolumeState> &_state,
+                                                                 std::string_view _path) noexcept
 {
-    if( _path.empty() )
+    if( !_state || _path.empty() )
         return nullptr;
 
     nc::StackAllocator alloc;
     const std::pmr::string path(_path, &alloc);
-    struct statfs info;
+    struct statfs info{};
     if( statfs(path.c_str(), &info) < 0 )
         return nullptr;
 
-    return VolumeFromMountPoint(info.f_mntonname);
+    const std::shared_lock lock{_state->lock};
+    if( !_state->alive )
+        return nullptr;
+    return _state->VolumeFromMountPoint_Unlocked(info.f_mntonname);
+}
+
+NativeFSManager::Info NativeFSManagerImpl::VolumeFromPath(std::string_view _path) const noexcept
+{
+    return VolumeFromPathInState(m_State, _path);
+}
+
+static bool IsVolumeInfoEjectable(const NativeFileSystemInfo &_volume) noexcept
+{
+    using namespace std::string_view_literals;
+    static const auto excl_list = std::initializer_list<std::string_view>{"/net"sv, "/dev"sv, "/home"sv};
+
+    if( std::ranges::find(excl_list, _volume.mounted_at_path) != excl_list.end() )
+        return false;
+
+    return _volume.mount_flags.ejectable || _volume.mount_flags.removable || !_volume.mount_flags.internal ||
+           !_volume.mount_flags.local;
+}
+
+static std::optional<std::string> CopyDiskVolumeUUID(DADiskRef _disk)
+{
+    if( _disk == nullptr )
+        return std::nullopt;
+    const auto desc = base::CFPtr<CFDictionaryRef>::adopt(DADiskCopyDescription(_disk));
+    if( !desc )
+        return std::nullopt;
+    const auto *raw_uuid = CFDictionaryGetValue(desc.get(), kDADiskDescriptionVolumeUUIDKey);
+    if( raw_uuid == nullptr || CFGetTypeID(raw_uuid) != CFUUIDGetTypeID() )
+        return std::nullopt;
+    const auto uuid_str =
+        base::CFPtr<CFStringRef>::adopt(CFUUIDCreateString(kCFAllocatorDefault, static_cast<CFUUIDRef>(raw_uuid)));
+    if( !uuid_str )
+        return std::nullopt;
+    std::string uuid = base::CFStringGetUTF8StdString(uuid_str.get());
+    if( uuid.empty() )
+        return std::nullopt;
+    return uuid;
+}
+
+static std::optional<std::string> CopyDiskVolumePath(DADiskRef _disk)
+{
+    if( _disk == nullptr )
+        return std::nullopt;
+    const auto desc = base::CFPtr<CFDictionaryRef>::adopt(DADiskCopyDescription(_disk));
+    if( !desc )
+        return std::nullopt;
+    const auto *raw_url = CFDictionaryGetValue(desc.get(), kDADiskDescriptionVolumePathKey);
+    if( raw_url == nullptr || CFGetTypeID(raw_url) != CFURLGetTypeID() )
+        return std::nullopt;
+    const auto url = static_cast<CFURLRef>(raw_url);
+    char fs_path[PATH_MAX];
+    if( CFURLGetFileSystemRepresentation(
+            url, true, reinterpret_cast<UInt8 *>(fs_path), static_cast<CFIndex>(sizeof(fs_path))) &&
+        fs_path[0] != '\0' ) {
+        return std::string{fs_path};
+    }
+    const auto cf_path = base::CFPtr<CFStringRef>::adopt(CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle));
+    if( !cf_path )
+        return std::nullopt;
+    std::string path = base::CFStringGetUTF8StdString(cf_path.get());
+    if( path.empty() )
+        return std::nullopt;
+    return path;
+}
+
+static std::string NormalizeVolumePathNFD(std::string_view _path)
+{
+    while( _path.size() > 1 && _path.back() == '/' )
+        _path.remove_suffix(1);
+    if( _path.empty() )
+        return {};
+    const bool is_ascii =
+        std::ranges::all_of(_path, [](char _c) noexcept { return static_cast<unsigned char>(_c) < 0x80; });
+    if( is_ascii )
+        return std::string{_path};
+
+    const auto cf_str =
+        base::CFPtr<CFStringRef>::adopt(CFStringCreateWithBytes(kCFAllocatorDefault,
+                                                                reinterpret_cast<const UInt8 *>(_path.data()),
+                                                                static_cast<CFIndex>(_path.size()),
+                                                                kCFStringEncodingUTF8,
+                                                                false));
+    if( !cf_str )
+        return std::string{_path};
+    const auto cf_mut =
+        base::CFPtr<CFMutableStringRef>::adopt(CFStringCreateMutableCopy(kCFAllocatorDefault, 0, cf_str.get()));
+    if( !cf_mut )
+        return std::string{_path};
+    CFStringNormalize(cf_mut.get(), kCFStringNormalizationFormD);
+    std::string normalized = base::CFStringGetUTF8StdString(cf_mut.get());
+    while( normalized.size() > 1 && normalized.back() == '/' )
+        normalized.pop_back();
+    return normalized;
+}
+
+bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept;
+bool MatchesNetworkMountEntry(const NativeFileSystemInfo &_volume, const struct statfs &_entry) noexcept;
+
+bool VolumePathsMatch(std::string_view _a, std::string_view _b) noexcept
+{
+    if( _a.empty() || _b.empty() )
+        return false;
+    try {
+        const std::string na = NormalizeVolumePathNFD(_a);
+        const std::string nb = NormalizeVolumePathNFD(_b);
+        if( na.empty() || nb.empty() )
+            return false;
+        return na == nb;
+    } catch( ... ) {
+        return false;
+    }
+}
+
+bool MatchesNetworkMountEntry(const NativeFileSystemInfo &_volume, const struct statfs &_entry) noexcept
+{
+    if( _volume.mounted_from_name.empty() || _entry.f_mntfromname[0] == '\0' )
+        return false;
+    if( _entry.f_mntfromname != _volume.mounted_from_name )
+        return false;
+    if( _entry.f_fsid.val[0] != _volume.basic.fs_id.val[0] || _entry.f_fsid.val[1] != _volume.basic.fs_id.val[1] )
+        return false;
+    return VolumePathsMatch(_entry.f_mntonname, _volume.mounted_at_path);
+}
+
+static bool NetworkMountStillPresent(const NativeFileSystemInfo &_volume) noexcept
+{
+    struct statfs *entries = nullptr;
+    const int count = getmntinfo_r_np(&entries, MNT_NOWAIT);
+    const auto free_entries = at_scope_end([&] { std::free(entries); });
+    if( count <= 0 || entries == nullptr )
+        return false;
+
+    for( int i = 0; i < count; ++i ) {
+        if( MatchesNetworkMountEntry(_volume, entries[i]) )
+            return true;
+    }
+    return false;
+}
+
+bool NativeFSManagerImpl::MatchesDiskIdentity(std::optional<std::string_view> _expected_bsd,
+                                              std::string_view _actual_bsd,
+                                              std::optional<std::string_view> _expected_uuid,
+                                              std::optional<std::string_view> _actual_uuid,
+                                              bool _require_uuid) noexcept
+{
+    const bool bsd_ok =
+        _expected_bsd.has_value() ? (!_actual_bsd.empty() && *_expected_bsd == _actual_bsd) : _actual_bsd.empty();
+    const bool uuid_ok =
+        _require_uuid ? (_expected_uuid.has_value() && !_expected_uuid->empty() && _actual_uuid.has_value() &&
+                         !_actual_uuid->empty() && *_expected_uuid == *_actual_uuid)
+                      : (!_expected_uuid ||
+                         (!_expected_uuid->empty() && _actual_uuid.has_value() && *_expected_uuid == *_actual_uuid));
+    return bsd_ok && uuid_ok;
 }
 
 bool NativeFSManagerImpl::IsVolumeContainingPathEjectable(const std::string &_path)
 {
-    auto volume = VolumeFromPathFast(_path);
-    if( !volume )
-        volume = VolumeFromPath(_path);
-
+    // Fast non-blocking lexical lookup for UI hints (e.g. menu enablement); EjectVolumeContainingPath()
+    // resolves the actual filesystem via statfs() off the main thread before unmounting.
+    const auto volume = VolumeFromPathFast(_path);
     if( !volume )
         return false;
 
-    using namespace std::string_view_literals;
-    static const auto excl_list = std::initializer_list<std::string_view>{"/net"sv, "/dev"sv, "/home"sv};
-
-    if( std::ranges::find(excl_list, volume->mounted_at_path) != excl_list.end() )
-        return false;
-
-    return volume->mount_flags.ejectable || volume->mount_flags.removable || !volume->mount_flags.internal ||
-           !volume->mount_flags.local;
+    return IsVolumeInfoEjectable(*volume);
 }
 
 void NativeFSManagerImpl::EjectVolumeContainingPath(const std::string &_path)
 {
-    dispatch_to_main_queue([this, alive = m_Alive, _path] {
+    dispatch_to_background([state = m_State, alive = m_Alive, unmount_state = m_UnmountState, _path] {
         if( !alive->load(std::memory_order_acquire) )
             return;
-        auto volume = VolumeFromPathFast(_path);
-        if( !volume )
-            volume = VolumeFromPath(_path);
-        if( volume )
-            PerformUnmounting(volume);
+        // Resolve the real mounted filesystem via statfs() so symlinks pointing across volumes eject the target.
+        auto volume = VolumeFromPathInState(state, _path);
+        if( !volume || !IsVolumeInfoEjectable(*volume) )
+            return;
+        dispatch_to_main_queue([alive, unmount_state, volume = std::move(volume)] {
+            if( !alive->load(std::memory_order_acquire) )
+                return;
+            PerformUnmounting(volume, alive, unmount_state);
+        });
     });
 }
 
-void NativeFSManagerImpl::PerformUnmounting(const Info &_volume)
+void NativeFSManagerImpl::PerformUnmounting(const Info &_volume,
+                                            const std::shared_ptr<std::atomic_bool> &_alive,
+                                            const std::shared_ptr<UnmountState> &_unmount_state)
 {
     dispatch_assert_main_queue();
 
-    NotifyWillUnmount(_volume->mounted_at_path);
-
     if( _volume->fs_type_name == "apfs" ) {
-        PerformAPFSUnmounting(_volume);
+        PerformAPFSUnmounting(_volume, _alive, _unmount_state);
     }
     else {
-        PerformGenericUnmounting(_volume);
+        PerformGenericUnmounting(_volume, _unmount_state);
     }
 }
 
@@ -747,6 +1134,8 @@ void NativeFSManagerImpl::InjectRootFirmlinks()
     if( !data_prefix || *data_prefix != *root_prefix )
         return;
 
+    m_State->root_firmlinks = m_RootFirmlinks;
+    m_State->root_data_volume = std::const_pointer_cast<NativeFileSystemInfo>(data_volume_ptr);
     for( const auto &firmlink : m_RootFirmlinks )
         m_State->volume_lookup.Insert(data_volume_ptr, EnsureTrailingSlash(firmlink.target));
 }
@@ -764,22 +1153,42 @@ static void GenericDiskUnmountCallback(DADiskRef _disk, DADissenterRef _dissente
     DADiskEject(whole_disk, kDADiskEjectOptionDefault, nullptr, nullptr);
 }
 
-void NativeFSManagerImpl::PerformGenericUnmounting(const Info &_volume)
+void NativeFSManagerImpl::PerformGenericUnmounting(const Info &_volume,
+                                                   const std::shared_ptr<UnmountState> &_unmount_state)
 {
     const auto url = (__bridge CFURLRef)_volume->verbose.url;
     if( url == nullptr )
         return;
     const auto session = DASessionForMainThread();
-    const DADiskRef disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url);
-    if( disk == nullptr )
+    const auto disk = base::CFPtr<DADiskRef>::adopt(DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url));
+    if( !disk )
         return;
-    const auto release_disk = at_scope_end([=] { CFRelease(disk); });
+
+    const auto expected_bsd = GetBSDName(*_volume);
+    const char *const actual_bsd_cstr = DADiskGetBSDName(disk.get());
+    const std::string_view actual_bsd = actual_bsd_cstr != nullptr ? actual_bsd_cstr : "";
+    if( !MatchesDiskIdentity(expected_bsd, actual_bsd, std::nullopt, std::nullopt) )
+        return;
+
+    if( !expected_bsd ) {
+        const auto disk_volume_path = CopyDiskVolumePath(disk.get());
+        if( !disk_volume_path || !VolumePathsMatch(*disk_volume_path, _volume->mounted_at_path) )
+            return;
+        if( !NetworkMountStillPresent(*_volume) ) {
+            Log::Warn("Aborting unmount of '{}' ({}): original network mount is no longer present",
+                      _volume->mounted_at_path,
+                      _volume->mounted_from_name);
+            return;
+        }
+    }
+
+    NotifyWillUnmountImpl(_unmount_state, _volume->mounted_at_path);
 
     if( _volume->mount_flags.ejectable ) {
-        DADiskUnmount(disk, kDADiskUnmountOptionForce, GenericDiskUnmountCallback, nullptr);
+        DADiskUnmount(disk.get(), kDADiskUnmountOptionForce, GenericDiskUnmountCallback, nullptr);
     }
     else {
-        DADiskUnmount(disk, kDADiskUnmountOptionForce, nullptr, nullptr);
+        DADiskUnmount(disk.get(), kDADiskUnmountOptionForce, nullptr, nullptr);
     }
 }
 
@@ -832,42 +1241,69 @@ static void APFSUnmountCallback([[maybe_unused]] DADiskRef _disk, DADissenterRef
     }
 }
 
-void NativeFSManagerImpl::PerformAPFSUnmounting(const Info &_volume)
+void NativeFSManagerImpl::PerformAPFSUnmounting(const Info &_volume,
+                                                const std::shared_ptr<std::atomic_bool> &_alive,
+                                                const std::shared_ptr<UnmountState> &_unmount_state)
 {
+    const auto url = (__bridge CFURLRef)_volume->verbose.url;
+    if( url == nullptr )
+        return;
+    const auto session = DASessionForMainThread();
+    const auto disk = base::CFPtr<DADiskRef>::adopt(DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url));
+    if( !disk )
+        return;
+
+    const auto expected_bsd = GetBSDName(*_volume);
+    if( !expected_bsd )
+        return;
+    const char *const initial_bsd_cstr = DADiskGetBSDName(disk.get());
+    const std::string_view initial_bsd = initial_bsd_cstr != nullptr ? initial_bsd_cstr : "";
+    if( !MatchesDiskIdentity(expected_bsd, initial_bsd, std::nullopt, std::nullopt) )
+        return;
+
+    const std::optional<std::string> captured_uuid = CopyDiskVolumeUUID(disk.get());
+    if( !captured_uuid || captured_uuid->empty() )
+        return;
+
     if( !_volume->mount_flags.ejectable ) {
-        const auto url = (__bridge CFURLRef)_volume->verbose.url;
-        if( url == nullptr )
-            return;
-        const auto disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, DASessionForMainThread(), url);
-        if( disk == nullptr )
-            return;
-        const auto release_disk = at_scope_end([=] { CFRelease(disk); });
-        DADiskUnmount(disk, kDADiskUnmountOptionForce, nullptr, nullptr);
+        NotifyWillUnmountImpl(_unmount_state, _volume->mounted_at_path);
+        DADiskUnmount(disk.get(), kDADiskUnmountOptionForce, nullptr, nullptr);
         return;
     }
 
-    // Fetch APFS topology off the main thread so ejecting never stalls UI on diskutil IPC.
-    dispatch_to_background([alive = m_Alive, volume = _volume] {
-        if( !alive->load(std::memory_order_acquire) )
-            return;
-        NSDictionary *const apfs_plist = nc::utility::DiskUtility::ListAPFSObjects();
-        if( apfs_plist == nil || !alive->load(std::memory_order_acquire) )
-            return;
-        auto tree = std::make_shared<nc::utility::APFSTree>(apfs_plist);
-        dispatch_to_main_queue([alive, volume, tree = std::move(tree)] {
+    const std::string captured_bsd{initial_bsd};
+
+    // Fetch APFS topology off the main thread while retaining the original DADiskRef and volume identity so a
+    // replacement volume mounted at the same URL cannot receive the forced unmount.
+    dispatch_to_background(
+        [alive = _alive, unmount_state = _unmount_state, volume = _volume, disk, captured_bsd, captured_uuid] {
             if( !alive->load(std::memory_order_acquire) )
                 return;
-            const auto url = (__bridge CFURLRef)volume->verbose.url;
-            if( url == nullptr )
+            NSDictionary *const apfs_plist = nc::utility::DiskUtility::ListAPFSObjects();
+            if( apfs_plist == nil || !alive->load(std::memory_order_acquire) )
                 return;
-            const auto disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, DASessionForMainThread(), url);
-            if( disk == nullptr )
-                return;
-            const auto release_disk = at_scope_end([=] { CFRelease(disk); });
-            auto context = std::make_unique<APFSUnmountingContext>(std::move(*tree), volume);
-            DADiskUnmount(disk, kDADiskUnmountOptionForce, APFSUnmountCallback, context.release());
+            auto tree = std::make_shared<nc::utility::APFSTree>(apfs_plist);
+            dispatch_to_main_queue(
+                [alive, unmount_state, volume, disk, captured_bsd, captured_uuid, tree = std::move(tree)] {
+                    if( !alive->load(std::memory_order_acquire) )
+                        return;
+                    const auto mount_url = (__bridge CFURLRef)volume->verbose.url;
+                    if( mount_url == nullptr )
+                        return;
+                    const auto current_disk = base::CFPtr<DADiskRef>::adopt(
+                        DADiskCreateFromVolumePath(kCFAllocatorDefault, DASessionForMainThread(), mount_url));
+                    if( !current_disk )
+                        return;
+                    const char *const current_bsd_cstr = DADiskGetBSDName(current_disk.get());
+                    const std::string_view current_bsd = current_bsd_cstr != nullptr ? current_bsd_cstr : "";
+                    const std::optional<std::string> current_uuid = CopyDiskVolumeUUID(current_disk.get());
+                    if( !MatchesDiskIdentity(captured_bsd, current_bsd, captured_uuid, current_uuid, true) )
+                        return;
+                    NotifyWillUnmountImpl(unmount_state, volume->mounted_at_path);
+                    auto context = std::make_unique<APFSUnmountingContext>(std::move(*tree), volume);
+                    DADiskUnmount(disk.get(), kDADiskUnmountOptionForce, APFSUnmountCallback, context.release());
+                });
         });
-    });
 }
 
 static bool VolumeHasTrash(const std::string &_volume_path)
@@ -924,6 +1360,70 @@ static std::vector<FirmlinksMappingParser::Firmlink> FetchFirmlinks() noexcept
     } catch( ... ) {
         return {};
     }
+}
+
+struct NativeFSManagerTestPeer {
+    static void SetInfoFetcher(NativeFSManagerImpl &_fsm, std::function<bool(NativeFileSystemInfo &)> _fetcher);
+    static void OnDidMount(NativeFSManagerImpl &_fsm, const std::string &_path);
+    static void OnDidUnmount(NativeFSManagerImpl &_fsm, const std::string &_path);
+    static void OnDidRename(NativeFSManagerImpl &_fsm, const std::string &_old_path, const std::string &_new_path);
+    static bool WaitForAsyncMounts(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
+    static void WaitForAsyncMountsUnconditionally(NativeFSManagerImpl &_fsm);
+    static bool WaitForInitialEnrichments(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout);
+    static size_t PendingMountCount(const NativeFSManagerImpl &_fsm);
+};
+
+void NativeFSManagerTestPeer::SetInfoFetcher(NativeFSManagerImpl &_fsm,
+                                             std::function<bool(NativeFileSystemInfo &)> _fetcher)
+{
+    std::function<bool(NativeFileSystemInfo &)> old_fetcher;
+    {
+        const std::unique_lock lock{_fsm.m_State->lock};
+        old_fetcher = std::exchange(_fsm.m_State->info_fetcher, std::move(_fetcher));
+    }
+}
+
+void NativeFSManagerTestPeer::OnDidMount(NativeFSManagerImpl &_fsm, const std::string &_path)
+{
+    _fsm.OnDidMount(_path);
+}
+
+void NativeFSManagerTestPeer::OnDidUnmount(NativeFSManagerImpl &_fsm, const std::string &_path)
+{
+    _fsm.OnDidUnmount(_path);
+}
+
+void NativeFSManagerTestPeer::OnDidRename(NativeFSManagerImpl &_fsm,
+                                          const std::string &_old_path,
+                                          const std::string &_new_path)
+{
+    _fsm.OnDidRename(_old_path, _new_path);
+}
+
+bool NativeFSManagerTestPeer::WaitForAsyncMounts(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout)
+{
+    std::unique_lock lock{_fsm.m_State->lock};
+    return _fsm.m_State->async_mount_cv.wait_for(
+        lock, _timeout, [&] { return _fsm.m_State->active_async_mounts == 0; });
+}
+
+void NativeFSManagerTestPeer::WaitForAsyncMountsUnconditionally(NativeFSManagerImpl &_fsm)
+{
+    std::unique_lock lock{_fsm.m_State->lock};
+    _fsm.m_State->async_mount_cv.wait(lock, [&] { return _fsm.m_State->active_async_mounts == 0; });
+}
+
+bool NativeFSManagerTestPeer::WaitForInitialEnrichments(NativeFSManagerImpl &_fsm, std::chrono::milliseconds _timeout)
+{
+    std::unique_lock lock{_fsm.m_State->lock};
+    return _fsm.m_State->initial_enrichment_cv.wait_for(
+        lock, _timeout, [&] { return _fsm.m_State->active_initial_enrichments == 0; });
+}
+
+size_t NativeFSManagerTestPeer::PendingMountCount(const NativeFSManagerImpl &_fsm)
+{
+    const std::shared_lock lock{_fsm.m_State->lock};
+    return _fsm.m_State->pending_mounts.size();
 }
 
 } // namespace nc::utility

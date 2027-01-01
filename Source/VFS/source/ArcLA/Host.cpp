@@ -198,6 +198,11 @@ struct ArchiveHost::Impl {
     std::unique_ptr<arc::ArchiveOverlay> m_Overlay;
     size_t m_BatchDepth = 0;
 
+    std::optional<CFStringEncoding> m_DetectedEncoding;
+    ankerl::unordered_dense::set<uint32_t> m_MacMetadataUIDs;
+    ankerl::unordered_dense::map<uint32_t, arc::ZipFastEntry> m_ZipFastEntries;
+    ankerl::unordered_dense::map<uint32_t, arc::TarFastEntry> m_TarFastEntries;
+
     std::mutex m_ObserversLock;
     std::vector<DirObserver> m_Observers;
     unsigned long m_NextObserverTicket = 1;
@@ -423,7 +428,349 @@ std::expected<void, Error> ArchiveHost::DoInit(const VFSCancelChecker &_cancel_c
                                fmt_code, flt_code, flt_count, has_encrypted, Config().password.has_value());
     I->m_Editable.store(I->m_FormatInfo.editable, std::memory_order_release);
 
+    if( (fmt_code & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ZIP && flt_code == ARCHIVE_FILTER_NONE &&
+        !has_encrypted && I->m_ArFile && I->m_ArFile->IsOpened() &&
+        I->m_ArFile->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
+        BuildZipFastReadIndex();
+    }
+    I->m_MacMetadataUIDs.clear();
+
     return {};
+}
+
+namespace {
+
+uint16_t ZipReadU16(const uint8_t *_p) noexcept
+{
+    return static_cast<uint16_t>(static_cast<uint16_t>(_p[0]) | (static_cast<uint16_t>(_p[1]) << 8u));
+}
+
+uint32_t ZipReadU32(const uint8_t *_p) noexcept
+{
+    return static_cast<uint32_t>(_p[0]) | (static_cast<uint32_t>(_p[1]) << 8u) | (static_cast<uint32_t>(_p[2]) << 16u) |
+           (static_cast<uint32_t>(_p[3]) << 24u);
+}
+
+uint64_t ZipReadU64(const uint8_t *_p) noexcept
+{
+    return static_cast<uint64_t>(ZipReadU32(_p)) | (static_cast<uint64_t>(ZipReadU32(_p + 4)) << 32u);
+}
+
+bool ZipReadExactAt(VFSFile &_file, const uint64_t _offset, void *_dst, const size_t _len)
+{
+    auto *ptr = static_cast<uint8_t *>(_dst);
+    size_t done = 0;
+    while( done < _len ) {
+        const auto r = _file.ReadAt(static_cast<off_t>(_offset + done), ptr + done, _len - done);
+        if( !r || *r == 0 )
+            return false;
+        done += *r;
+    }
+    return true;
+}
+
+bool IsAppleDoubleZipEntry(const std::string_view _raw_name) noexcept
+{
+    if( _raw_name.starts_with("__MACOSX/") || _raw_name.find("/__MACOSX/") != std::string_view::npos )
+        return true;
+    if( _raw_name.starts_with(".AppleDouble/") || _raw_name.find("/.AppleDouble/") != std::string_view::npos )
+        return true;
+    const size_t slash = _raw_name.rfind('/');
+    const std::string_view base = (slash == std::string_view::npos) ? _raw_name : _raw_name.substr(slash + 1);
+    return base.starts_with("._");
+}
+
+std::optional<std::string> AppleDoubleCompanionNormPath(const std::string_view _decoded_norm)
+{
+    std::string_view norm = _decoded_norm;
+    while( norm.starts_with("/./") )
+        norm.remove_prefix(2);
+
+    // "/__MACOSX/dir/._name" or "/prefix/__MACOSX/dir/._name" -> "/[prefix/]dir/name"
+    if( const size_t pos = norm.find("/__MACOSX/"); pos != std::string_view::npos ) {
+        const std::string_view prefix = norm.substr(0, pos + 1);
+        const std::string_view rest = norm.substr(pos + std::string_view{"/__MACOSX/"}.size());
+        const size_t slash = rest.rfind('/');
+        const std::string_view dir = (slash == std::string_view::npos) ? std::string_view{} : rest.substr(0, slash + 1);
+        const std::string_view base = (slash == std::string_view::npos) ? rest : rest.substr(slash + 1);
+        if( base.starts_with("._") && base.size() > 2 ) {
+            std::string comp(prefix);
+            comp.append(dir);
+            comp.append(base.substr(2));
+            return comp;
+        }
+        return std::nullopt;
+    }
+    // "/dir/.AppleDouble/name" -> "/dir/name"
+    if( const size_t pos = norm.find("/.AppleDouble/"); pos != std::string_view::npos ) {
+        const std::string_view rest = norm.substr(pos + std::string_view{"/.AppleDouble/"}.size());
+        if( !rest.empty() ) {
+            std::string comp(norm.substr(0, pos + 1));
+            comp.append(rest);
+            return comp;
+        }
+        return std::nullopt;
+    }
+    // Sibling AppleDouble: "/dir/._name" or "/._name" -> "/dir/name" or "/name"
+    if( const size_t slash = norm.rfind('/'); slash != std::string_view::npos ) {
+        const std::string_view base = norm.substr(slash + 1);
+        if( base.starts_with("._") && base.size() > 2 ) {
+            std::string comp(norm.substr(0, slash + 1));
+            comp.append(base.substr(2));
+            return comp;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+void ArchiveHost::BuildZipFastReadIndex()
+{
+    constexpr uint32_t kSigCD = 0x02014b50u;
+    constexpr uint32_t kSigZip64EOCD = 0x06064b50u;
+    constexpr uint32_t kSigZip64Locator = 0x07064b50u;
+    constexpr uint32_t kSigEOCD = 0x06054b50u;
+    constexpr uint16_t kFlagEncryptedMask = 0x0041u; // bit 0 (encrypted) | bit 6 (strong encryption)
+    constexpr uint16_t kMethodStore = 0u;
+    constexpr uint16_t kMethodDeflate = 8u;
+    constexpr uint16_t kExtraZip64 = 0x0001u;
+    constexpr uint16_t kMaxU16 = 0xFFFFu;
+    constexpr uint32_t kMaxU32 = 0xFFFFFFFFu;
+
+    if( !I->m_ArFile || !I->m_ArFile->IsOpened() || I->m_ArFile->GetReadParadigm() != VFSFile::ReadParadigm::Random )
+        return;
+
+    const auto size_exp = I->m_ArFile->Size();
+    if( !size_exp || *size_exp < 22 )
+        return;
+    const uint64_t file_size = *size_exp;
+
+    const size_t tail_len = static_cast<size_t>(std::min<uint64_t>(file_size, 65536ULL + 22ULL));
+    const uint64_t tail_start = file_size - tail_len;
+    std::vector<uint8_t> tail(tail_len);
+    if( !ZipReadExactAt(*I->m_ArFile, tail_start, tail.data(), tail_len) )
+        return;
+
+    std::optional<size_t> eocd_rel;
+    for( size_t i = tail_len - 22 + 1; i-- > 0; ) {
+        if( ZipReadU32(tail.data() + i) == kSigEOCD ) {
+            const uint16_t comment_len = ZipReadU16(tail.data() + i + 20);
+            if( i + 22 + comment_len == tail_len ) {
+                eocd_rel = i;
+                break;
+            }
+        }
+    }
+    if( !eocd_rel )
+        return;
+
+    const uint8_t *const eocd = tail.data() + *eocd_rel;
+    const uint64_t eocd_abs = tail_start + *eocd_rel;
+    const uint16_t disk_num = ZipReadU16(eocd + 4);
+    const uint16_t cd_disk = ZipReadU16(eocd + 6);
+    uint64_t cd_entries = ZipReadU16(eocd + 10);
+    uint64_t cd_size = ZipReadU32(eocd + 12);
+    uint64_t cd_offset = ZipReadU32(eocd + 16);
+
+    if( (disk_num != 0 && disk_num != kMaxU16) || (cd_disk != 0 && cd_disk != kMaxU16) )
+        return;
+
+    const bool needs_zip64 = (cd_entries == kMaxU16 || cd_size == kMaxU32 || cd_offset == kMaxU32 ||
+                              disk_num == kMaxU16 || cd_disk == kMaxU16);
+    if( needs_zip64 ) {
+        if( eocd_abs < 20 )
+            return;
+        uint8_t loc[20];
+        if( !ZipReadExactAt(*I->m_ArFile, eocd_abs - 20, loc, sizeof(loc)) )
+            return;
+        if( ZipReadU32(loc) != kSigZip64Locator )
+            return;
+        const uint32_t loc_disk = ZipReadU32(loc + 4);
+        const uint64_t z64_offset = ZipReadU64(loc + 8);
+        const uint32_t total_disks = ZipReadU32(loc + 16);
+        if( loc_disk != 0 || total_disks > 1 || eocd_abs < 76 || z64_offset > eocd_abs - 76 )
+            return;
+
+        uint8_t z64[56];
+        if( !ZipReadExactAt(*I->m_ArFile, z64_offset, z64, sizeof(z64)) )
+            return;
+        if( ZipReadU32(z64) != kSigZip64EOCD )
+            return;
+        if( ZipReadU32(z64 + 16) != 0 || ZipReadU32(z64 + 20) != 0 )
+            return;
+        cd_entries = ZipReadU64(z64 + 32);
+        cd_size = ZipReadU64(z64 + 40);
+        cd_offset = ZipReadU64(z64 + 48);
+    }
+
+    if( cd_offset > eocd_abs || cd_size > eocd_abs - cd_offset || cd_size > 256ULL * 1024ULL * 1024ULL )
+        return;
+    if( cd_size == 0 || cd_entries == 0 )
+        return;
+
+    std::vector<uint8_t> cd_buf(static_cast<size_t>(cd_size));
+    if( !ZipReadExactAt(*I->m_ArFile, cd_offset, cd_buf.data(), cd_buf.size()) )
+        return;
+
+    StackAllocator alloc;
+    std::pmr::string decoded_path{&alloc};
+    ankerl::unordered_dense::set<std::string, UnorderedStringHashEqual, UnorderedStringHashEqual> seen_paths;
+    ankerl::unordered_dense::set<std::string, UnorderedStringHashEqual, UnorderedStringHashEqual> excluded_paths;
+    seen_paths.reserve(static_cast<size_t>(std::min<uint64_t>(cd_entries, 1000000ULL)));
+
+    size_t pos = 0;
+    for( uint64_t i = 0; i < cd_entries; ++i ) {
+        if( pos + 46 > cd_buf.size() ) {
+            I->m_ZipFastEntries.clear();
+            return;
+        }
+        const uint8_t *const h = cd_buf.data() + pos;
+        if( ZipReadU32(h) != kSigCD ) {
+            I->m_ZipFastEntries.clear();
+            return;
+        }
+
+        const uint16_t gp_flags = ZipReadU16(h + 8);
+        const uint16_t method = ZipReadU16(h + 10);
+        const uint32_t crc = ZipReadU32(h + 16);
+        uint64_t comp_size = ZipReadU32(h + 20);
+        uint64_t uncomp_size = ZipReadU32(h + 24);
+        const uint16_t name_len = ZipReadU16(h + 28);
+        const uint16_t extra_len = ZipReadU16(h + 30);
+        const uint16_t comment_len = ZipReadU16(h + 32);
+        const uint16_t entry_disk = ZipReadU16(h + 34);
+        uint64_t lfh_offset = ZipReadU32(h + 42);
+
+        const size_t total_len = 46ULL + name_len + extra_len + comment_len;
+        if( pos + total_len > cd_buf.size() ) {
+            I->m_ZipFastEntries.clear();
+            return;
+        }
+        const std::string_view raw_name(reinterpret_cast<const char *>(h + 46), name_len);
+        const uint8_t *const extra_ptr = h + 46 + name_len;
+        pos += total_len;
+
+        if( raw_name.empty() )
+            continue;
+        if( entry_disk != 0 && entry_disk != kMaxU16 ) {
+            I->m_ZipFastEntries.clear();
+            return;
+        }
+
+        decoded_path.clear();
+        if( raw_name[0] != '/' )
+            decoded_path.push_back('/');
+        if( I->m_DetectedEncoding ) {
+            AppendDecodedStringToUTF8({reinterpret_cast<const std::byte *>(raw_name.data()), raw_name.size()},
+                                      *I->m_DetectedEncoding,
+                                      decoded_path);
+        }
+        else if( IsValidUTF8String(raw_name.data(), raw_name.size()) ) {
+            decoded_path.append(raw_name.data(), raw_name.size());
+        }
+        else {
+            // Non-UTF-8 without recorded encoding: skip fast path for this entry.
+            continue;
+        }
+
+        while( decoded_path.size() > 1 && decoded_path.back() == '/' )
+            decoded_path.pop_back();
+        if( decoded_path == "/" || decoded_path == "/." )
+            continue;
+
+        if( IsAppleDoubleZipEntry(raw_name) ) {
+            if( auto comp = AppleDoubleCompanionNormPath(decoded_path) ) {
+                if( std::string_view{decoded_path.data(), decoded_path.size()}.starts_with("/./") )
+                    excluded_paths.insert("/." + *comp);
+                excluded_paths.insert(std::move(*comp));
+            }
+            continue;
+        }
+
+        const auto [seen_it, inserted] = seen_paths.emplace(decoded_path.data(), decoded_path.size());
+        if( !inserted ) {
+            // Duplicate pathname in ZIP Central Directory: fall back to libarchive for safety.
+            excluded_paths.emplace(decoded_path.data(), decoded_path.size());
+            continue;
+        }
+
+        if( (gp_flags & kFlagEncryptedMask) != 0 )
+            continue;
+        if( method != kMethodStore && method != kMethodDeflate )
+            continue;
+
+        // Resolve ZIP64 extra field (0x0001) when any 32-bit field is saturated.
+        if( uncomp_size == kMaxU32 || comp_size == kMaxU32 || lfh_offset == kMaxU32 ) {
+            bool resolved_z64 = false;
+            size_t epos = 0;
+            while( epos + 4 <= extra_len ) {
+                const uint16_t tag = ZipReadU16(extra_ptr + epos);
+                const uint16_t sz = ZipReadU16(extra_ptr + epos + 2);
+                if( epos + 4 + sz > extra_len )
+                    break;
+                if( tag == kExtraZip64 ) {
+                    size_t zpos = epos + 4;
+                    const size_t zend = zpos + sz;
+                    if( uncomp_size == kMaxU32 ) {
+                        if( zpos + 8 > zend )
+                            break;
+                        uncomp_size = ZipReadU64(extra_ptr + zpos);
+                        zpos += 8;
+                    }
+                    if( comp_size == kMaxU32 ) {
+                        if( zpos + 8 > zend )
+                            break;
+                        comp_size = ZipReadU64(extra_ptr + zpos);
+                        zpos += 8;
+                    }
+                    if( lfh_offset == kMaxU32 ) {
+                        if( zpos + 8 > zend )
+                            break;
+                        lfh_offset = ZipReadU64(extra_ptr + zpos);
+                        zpos += 8;
+                    }
+                    resolved_z64 = true;
+                    break;
+                }
+                epos += 4 + sz;
+            }
+            if( !resolved_z64 )
+                continue;
+        }
+
+        if( method == kMethodStore && comp_size != uncomp_size )
+            continue;
+        if( lfh_offset > cd_offset || cd_offset - lfh_offset < 30ULL )
+            continue;
+        if( comp_size > cd_offset - lfh_offset - 30ULL )
+            continue;
+
+        const arc::DirEntry *const entry = FindEntryUnlocked(decoded_path);
+        if( entry == nullptr || !S_ISREG(entry->st.st_mode) || entry->aruid == 0 ||
+            entry->aruid == arc::SyntheticArUID )
+            continue;
+        if( I->m_MacMetadataUIDs.contains(entry->aruid) )
+            continue;
+        if( entry->st.st_size < 0 || static_cast<uint64_t>(entry->st.st_size) != uncomp_size )
+            continue;
+
+        I->m_ZipFastEntries.emplace(entry->aruid,
+                                    arc::ZipFastEntry{
+                                        .local_header_offset = lfh_offset,
+                                        .cd_offset = cd_offset,
+                                        .comp_size = comp_size,
+                                        .uncomp_size = uncomp_size,
+                                        .crc32 = crc,
+                                        .method = method,
+                                        .gp_flags = gp_flags,
+                                    });
+    }
+
+    for( const std::string &excl : excluded_paths ) {
+        if( const arc::DirEntry *const entry = FindEntryUnlocked(excl) )
+            I->m_ZipFastEntries.erase(entry->aruid);
+    }
 }
 
 std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecker &_cancel_checker)
@@ -445,6 +792,10 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecke
 
     std::optional<CFStringEncoding> detected_encoding;
     StackAllocator alloc;
+
+    const bool backing_random =
+        I->m_ArFile && I->m_ArFile->IsOpened() && I->m_ArFile->GetReadParadigm() == VFSFile::ReadParadigm::Random;
+    const uint64_t backing_file_size = backing_random ? I->m_ArFile->Size().value_or(0) : 0;
 
     // This string will be reused for each entry path decoding
     std::pmr::string path{&alloc};
@@ -582,6 +933,32 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecke
             I->m_EntryByUID.resize(entry->aruid + 1, std::make_pair(nullptr, 0));
         I->m_EntryByUID[entry->aruid] = std::make_pair(parent_dir, entry_index_in_dir);
 
+        size_t mac_meta_sz = 0;
+        const bool has_mac_meta = (archive_entry_mac_metadata(aentry, &mac_meta_sz) != nullptr && mac_meta_sz > 0) ||
+                                  archive_entry_xattr_count(aentry) > 0;
+        if( has_mac_meta )
+            I->m_MacMetadataUIDs.insert(entry->aruid);
+
+        if( backing_random && isreg && !has_mac_meta &&
+            (archive_format(I->m_Arc) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_TAR &&
+            archive_filter_count(I->m_Arc) == 1 && archive_filter_code(I->m_Arc, 0) == ARCHIVE_FILTER_NONE &&
+            archive_entry_sparse_count(aentry) == 0 && archive_entry_is_data_encrypted(aentry) == 0 &&
+            archive_entry_hardlink(aentry) == nullptr && archive_entry_size_is_set(aentry) != 0 ) {
+            const la_int64_t hdr_pos = archive_read_header_position(I->m_Arc);
+            const la_int64_t data_off = archive_filter_bytes(I->m_Arc, 0);
+            const la_int64_t raw_off = archive_filter_bytes(I->m_Arc, -1);
+            const la_int64_t entry_sz = archive_entry_size(aentry);
+            if( hdr_pos >= 0 && data_off == raw_off && data_off >= hdr_pos + 512 && (data_off % 512) == 0 &&
+                entry_sz >= 0 && static_cast<uint64_t>(data_off) <= backing_file_size &&
+                static_cast<uint64_t>(entry_sz) <= backing_file_size - static_cast<uint64_t>(data_off) ) {
+                I->m_TarFastEntries.emplace(entry->aruid,
+                                            arc::TarFastEntry{
+                                                .data_offset = static_cast<uint64_t>(data_off),
+                                                .size = static_cast<uint64_t>(entry_sz),
+                                            });
+            }
+        }
+
         if( issymlink ) { // read any symlink values at archive opening time
             const char *link = archive_entry_symlink(aentry);
             Symlink symlink;
@@ -620,10 +997,11 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecke
         I->m_TotalFiles++;
     }
 
+    I->m_DetectedEncoding = detected_encoding;
     I->m_TotalArchiveHeaders = aruid;
     I->m_LastItemUID.store(aruid > 0 ? aruid - 1 : 0, std::memory_order_release);
 
-    UpdateDirectorySize(I->m_PathToDir["/"], "/");
+    UpdateDirectorySize(I->m_PathToDir["/"], "/", true);
 
     if( ret == ARCHIVE_EOF )
         return {};
@@ -636,15 +1014,21 @@ std::expected<void, Error> ArchiveHost::ReadArchiveListing(const VFSCancelChecke
     return std::unexpected(Error{Error::POSIX, archive_errno(I->m_Arc)});
 }
 
-uint64_t ArchiveHost::UpdateDirectorySize(arc::Dir &_directory, const std::string &_path)
+uint64_t
+ArchiveHost::UpdateDirectorySize(arc::Dir &_directory, const std::string &_path, const bool _path_free_of_symlinks)
 {
+    _directory.path_free_of_symlinks = _path_free_of_symlinks;
     uint64_t size = 0;
     for( auto &e : _directory.entries )
         if( S_ISDIR(e.st.st_mode) ) {
             const auto subdir_path = _path + e.name + "/";
             const auto it = I->m_PathToDir.find(subdir_path);
             if( it != std::end(I->m_PathToDir) ) {
-                const auto subdir_sz = UpdateDirectorySize(it->second, subdir_path);
+                bool entry_is_symlink = false;
+                if( const auto nit = _directory.name_to_index.find(e.name); nit != _directory.name_to_index.end() )
+                    entry_is_symlink = S_ISLNK(_directory.entries[nit->second].st.st_mode);
+                const auto subdir_sz =
+                    UpdateDirectorySize(it->second, subdir_path, _path_free_of_symlinks && !entry_is_symlink);
                 e.st.st_size = subdir_sz;
                 size += subdir_sz;
             }
@@ -1116,18 +1500,75 @@ const arc::DirEntry *ArchiveHost::FindEntryUnlocked(uint32_t _uid) noexcept
 
 std::expected<void, Error> ArchiveHost::ResolvePath(std::string_view _path, std::pmr::string &_resolved_path)
 {
-    // TODO: make this malloc-free somehow, or at least use stack-backed malloc...
     if( _path.empty() || _path[0] != '/' )
         return std::unexpected(Error{Error::POSIX, ENOENT});
 
-    std::filesystem::path p = EnsureNoTrailingSlash(std::string(_path));
-    p = p.relative_path();
-    std::filesystem::path result_path = "/";
+    std::string_view clean = _path;
+    while( clean.size() > 1 && clean.back() == '/' )
+        clean.remove_suffix(1);
 
-    for( const auto i : p ) {
-        result_path /= i;
+    if( clean.size() == 1 ) {
+        _resolved_path.assign("/", 1);
+        return {};
+    }
 
-        const arc::DirEntry *const entry = FindEntryUnlocked(result_path.native());
+    // O(1) fast path when the parent directory exists directly and has no symlinks anywhere along
+    // its ancestor chain: avoids component-by-component traversal and all heap allocations.
+    const std::string_view parent_dir = utility::PathManip::Parent(clean);
+    const std::string_view filename = utility::PathManip::Filename(clean);
+    if( !parent_dir.empty() && !filename.empty() && filename != "." && filename != ".." ) {
+        if( const auto dir_it = I->m_PathToDir.find(parent_dir);
+            dir_it != I->m_PathToDir.end() && dir_it->second.path_free_of_symlinks ) {
+            const auto name_it = dir_it->second.name_to_index.find(filename);
+            if( name_it == dir_it->second.name_to_index.end() )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+
+            const arc::DirEntry &entry = dir_it->second.entries[name_it->second];
+            if( (entry.st.st_mode & S_IFMT) != S_IFLNK ) {
+                _resolved_path.assign(clean.data(), clean.size());
+                return {};
+            }
+
+            const auto symlink_it = I->m_Symlinks.find(entry.aruid);
+            if( symlink_it == I->m_Symlinks.end() )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+            const auto &s = symlink_it->second;
+            if( s.state == SymlinkState::Unresolved )
+                ResolveSymlink(s.uid);
+            if( s.state != SymlinkState::Resolved )
+                return std::unexpected(Error{Error::POSIX, ENOENT});
+
+            const std::string &target = s.target_path.native();
+            _resolved_path.assign(target.data(), target.size());
+            while( _resolved_path.size() > 1 && _resolved_path.back() == '/' )
+                _resolved_path.pop_back();
+            return {};
+        }
+    }
+
+    // Zero-allocation component-by-component traversal using std::string_view slices into caller's
+    // stack-backed pmr::string buffer.
+    _resolved_path.clear();
+    _resolved_path.push_back('/');
+
+    size_t pos = 1;
+    const size_t len = clean.size();
+    while( pos < len ) {
+        while( pos < len && clean[pos] == '/' )
+            ++pos;
+        if( pos >= len )
+            break;
+
+        const size_t slash = clean.find('/', pos);
+        const std::string_view comp =
+            (slash == std::string_view::npos) ? clean.substr(pos) : clean.substr(pos, slash - pos);
+        pos = (slash == std::string_view::npos) ? len : (slash + 1);
+
+        if( _resolved_path.size() > 1 )
+            _resolved_path.push_back('/');
+        _resolved_path.append(comp.data(), comp.size());
+
+        const arc::DirEntry *const entry = FindEntryUnlocked(_resolved_path);
         if( !entry )
             return std::unexpected(Error{Error::POSIX, ENOENT});
 
@@ -1142,11 +1583,13 @@ std::expected<void, Error> ArchiveHost::ResolvePath(std::string_view _path, std:
             if( s.state != SymlinkState::Resolved )
                 return std::unexpected(Error{Error::POSIX, ENOENT}); // current part points to nowhere
 
-            result_path = s.target_path;
+            const std::string &target = s.target_path.native();
+            _resolved_path.assign(target.data(), target.size());
+            while( _resolved_path.size() > 1 && _resolved_path.back() == '/' )
+                _resolved_path.pop_back();
         }
     }
 
-    _resolved_path = result_path.native();
     return {};
 }
 
@@ -1430,6 +1873,33 @@ std::expected<ArchiveHost::OpenReadTarget, Error> ArchiveHost::OpenItemForReadin
                 return std::unexpected(Error{Error::POSIX, EISDIR});
 
             target_uid = entry->aruid;
+        }
+
+        // O(1) direct random/concurrent read fast paths for unencrypted STORE/DEFLATE ZIP entries
+        // and uncompressed TAR entries when backed by a random-access file.
+        if( target_uid != 0 && I->m_ArFile && I->m_ArFile->IsOpened() &&
+            I->m_ArFile->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {
+            if( const auto zit = I->m_ZipFastEntries.find(target_uid); zit != I->m_ZipFastEntries.end() ) {
+                const auto &ze = zit->second;
+                return OpenReadTarget{DirectZipReadResult{
+                    .backing_file = I->m_ArFile,
+                    .local_header_offset = ze.local_header_offset,
+                    .cd_offset = ze.cd_offset,
+                    .comp_size = ze.comp_size,
+                    .uncomp_size = ze.uncomp_size,
+                    .crc32 = ze.crc32,
+                    .method = ze.method,
+                    .gp_flags = ze.gp_flags,
+                }};
+            }
+            if( const auto tit = I->m_TarFastEntries.find(target_uid); tit != I->m_TarFastEntries.end() ) {
+                const auto &te = tit->second;
+                return OpenReadTarget{DirectTarReadResult{
+                    .backing_file = I->m_ArFile,
+                    .data_offset = te.data_offset,
+                    .size = te.size,
+                }};
+            }
         }
     }
 
@@ -2373,6 +2843,10 @@ std::expected<void, Error> ArchiveHost::CommitOverlayLocked(const VFSCancelCheck
         std::swap(I->m_PathToDir, staged_host->I->m_PathToDir);
         std::swap(I->m_Symlinks, staged_host->I->m_Symlinks);
         std::swap(I->m_EntryByUID, staged_host->I->m_EntryByUID);
+        std::swap(I->m_DetectedEncoding, staged_host->I->m_DetectedEncoding);
+        std::swap(I->m_MacMetadataUIDs, staged_host->I->m_MacMetadataUIDs);
+        std::swap(I->m_ZipFastEntries, staged_host->I->m_ZipFastEntries);
+        std::swap(I->m_TarFastEntries, staged_host->I->m_TarFastEntries);
         I->m_TotalFiles = staged_host->I->m_TotalFiles;
         I->m_TotalDirs = staged_host->I->m_TotalDirs;
         I->m_TotalRegs = staged_host->I->m_TotalRegs;

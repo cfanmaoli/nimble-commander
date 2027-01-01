@@ -5,10 +5,12 @@
 #include <Cocoa/Cocoa.h>
 #include <Base/LRUCache.h>
 #include <Base/intrusive_ptr.h>
-#include <mutex>
-#include <string>
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace nc::vfsicon {
 
@@ -70,8 +72,12 @@ private:
 
     using Container = base::LRUCache<Key, base::intrusive_ptr<Info>, m_CacheSize, KeyHash>;
 
-    Container m_Items;
-    std::mutex m_ItemsLock;
+    struct State {
+        Container items;
+        std::mutex items_lock;
+    };
+
+    std::shared_ptr<State> m_State;
 };
 
 } // namespace nc::vfsicon

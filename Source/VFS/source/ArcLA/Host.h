@@ -127,12 +127,28 @@ public:
     std::expected<std::unique_ptr<arc::State>, Error> ArchiveStateForUID(uint32_t _requested_item,
                                                                          const VFSCancelChecker &_cancel_checker = {});
 
-    // Internal hooks used by arc::File for staged reads and writes.
+    // Internal hooks used by arc::File for staged, direct O(1), and libarchive reads/writes.
     struct StagedReadResult {
         std::string temp_path;
         uint64_t size = 0;
     };
-    using OpenReadTarget = std::variant<std::unique_ptr<arc::State>, StagedReadResult>;
+    struct DirectZipReadResult {
+        VFSFilePtr backing_file;
+        uint64_t local_header_offset = 0;
+        uint64_t cd_offset = 0;
+        uint64_t comp_size = 0;
+        uint64_t uncomp_size = 0;
+        uint32_t crc32 = 0;
+        uint16_t method = 0;
+        uint16_t gp_flags = 0;
+    };
+    struct DirectTarReadResult {
+        VFSFilePtr backing_file;
+        uint64_t data_offset = 0;
+        uint64_t size = 0;
+    };
+    using OpenReadTarget =
+        std::variant<std::unique_ptr<arc::State>, StagedReadResult, DirectZipReadResult, DirectTarReadResult>;
     std::expected<OpenReadTarget, Error> OpenItemForReading(std::string_view _path, unsigned long _open_flags);
 
     struct WriteTarget {
@@ -197,7 +213,8 @@ private:
     const class VFSArchiveHostConfiguration &Config() const;
 
     std::expected<void, Error> ReadArchiveListing(const VFSCancelChecker &_cancel_checker = {});
-    uint64_t UpdateDirectorySize(arc::Dir &_directory, const std::string &_path);
+    void BuildZipFastReadIndex();
+    uint64_t UpdateDirectorySize(arc::Dir &_directory, const std::string &_path, bool _path_free_of_symlinks);
     arc::Dir *FindOrBuildDir(std::string_view _path_with_tr_sl);
 
     void InsertDummyDirInto(arc::Dir *_parent, std::string_view _dir_name);

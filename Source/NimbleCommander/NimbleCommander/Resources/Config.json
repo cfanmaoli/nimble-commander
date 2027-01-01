@@ -558,7 +558,13 @@
          * True if the terminal shown in place of the inactive panel should follow the panel next to it to other
          * folders. Its folder can be synchronized manually with "Sync Terminal Folder with Panel" either way.
          */
-        "oppositePanelFollowsFolder": true
+        "oppositePanelFollowsFolder": true,
+
+        /**
+         * Path to the external terminal application bundle (.app) used by "Open in Terminal".
+         * Empty string defaults to macOS Terminal (/System/Applications/Utilities/Terminal.app).
+         */
+        "externalTerminalPath": ""
     },
 
     /**

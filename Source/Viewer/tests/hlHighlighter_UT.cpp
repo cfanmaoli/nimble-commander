@@ -1,6 +1,7 @@
 // Copyright (C) 2024-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
 #include "Highlighting/Highlighter.h"
+#include <thread>
 #include <tree_sitter/nc_ts_pack.h>
 
 #define PREFIX "hl::Highlighter "
@@ -149,6 +150,51 @@ TEST_CASE(PREFIX "Evaluates #match?, #not-match?, and #lua-match? predicates via
     CHECK(custom_styles[custom_src.find("UPPER_ID")] == Style::Constant);
     CHECK(custom_styles[custom_src.find("lower_id")] == Style::Function);
     CHECK(custom_styles[custom_src.find("__TAG1")] == Style::Attribute);
+}
+
+TEST_CASE(PREFIX "Thread-local TSParser/TSQueryCursor reuse handles alternating grammars and multi-thread cleanup")
+{
+    LexerSettings cpp_set;
+    cpp_set.name = "cpp";
+    LexerSettings py_set;
+    py_set.name = "python";
+    LexerSettings json_set;
+    json_set.name = "json";
+
+    const Highlighter cpp_hl(cpp_set);
+    const Highlighter py_hl(py_set);
+    const Highlighter json_hl(json_set);
+
+    const std::string cpp_src = "int v = 42;\n";
+    const std::string py_src = "def f():\n    return \"ok\"\n";
+    const std::string json_src = "{\"a\": true}\n";
+
+    auto run_loop = [&] {
+        for( int i = 0; i < 8; ++i ) {
+            const auto s_cpp = cpp_hl.Highlight(cpp_src);
+            REQUIRE(s_cpp.size() == cpp_src.size());
+            CHECK(s_cpp[0] == Style::Type);
+            CHECK(s_cpp[cpp_src.find("42")] == Style::Number);
+
+            const auto s_py = py_hl.Highlight(py_src);
+            REQUIRE(s_py.size() == py_src.size());
+            CHECK(s_py[0] == Style::Keyword);
+            CHECK(s_py[py_src.find("ok")] == Style::String);
+
+            const auto s_json = json_hl.Highlight(json_src);
+            REQUIRE(s_json.size() == json_src.size());
+            CHECK(s_json[json_src.find("true")] == Style::Constant);
+        }
+    };
+
+    // Exercise same-thread parser language switching and reset.
+    run_loop();
+
+    // Exercise independent worker threads and pthread_key thread-exit destructor cleanup.
+    std::thread t1(run_loop);
+    std::thread t2(run_loop);
+    t1.join();
+    t2.join();
 }
 
 } // namespace HLHighlighterTests

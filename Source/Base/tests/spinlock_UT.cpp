@@ -48,6 +48,11 @@ TEST_CASE(PREFIX "contested passage")
 
 TEST_CASE(PREFIX "try_lock() takes only a free lock")
 {
+    static_assert(sizeof(nc::spinlock) == 4);
+    static_assert(!std::is_copy_constructible_v<nc::spinlock>);
+    static_assert(!std::is_copy_assignable_v<nc::spinlock>);
+    static_assert(std::is_trivially_destructible_v<nc::spinlock>);
+
     nc::spinlock lock;
     REQUIRE(lock.try_lock());
     CHECK(!lock.try_lock());

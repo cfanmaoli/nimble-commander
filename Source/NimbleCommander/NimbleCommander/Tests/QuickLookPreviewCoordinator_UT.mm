@@ -6,6 +6,7 @@
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/States/FilePanels/Actions/DefaultAction.h>
+#include <NimbleCommander/States/FilePanels/Gallery/PanelGalleryCentralView.h>
 #include <NimbleCommander/States/FilePanels/PanelControllerActionsDispatcher.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/QuickLookPanel.h>
@@ -16,7 +17,9 @@
 #include <Utility/ActionsShortcutsManager.h>
 #include <Utility/FSEventsFileUpdateImpl.h>
 #include <Utility/NativeFSManagerImpl.h>
+#include <Utility/ObjCpp.h>
 #include <Utility/TemporaryFileStorageImpl.h>
+#include <Utility/UTIImpl.h>
 #include <VFS/Native.h>
 #include <VFS/VFSGenericMemReadOnlyFile.h>
 #include <VFS/VFSListingInput.h>
@@ -26,9 +29,13 @@
 #include <Viewer/ViewerSearchView.h>
 #include <Viewer/ViewerView.h>
 #include <Viewer/ViewerViewController.h>
+#include <Quartz/Quartz.h>
+#include <chrono>
 #include <dirent.h>
 #include <filesystem>
+#include <fstream>
 #include <sys/stat.h>
+#include <thread>
 
 #define PREFIX "NCQuickLookPreviewCoordinator "
 
@@ -42,6 +49,15 @@ struct Fixture {
         EnsureCurrentTheme();
     }
 
+    ~Fixture()
+    {
+        // Wait for any in-flight background worker holding a temporary lock on native_host
+        // before tearing down fs_man / fsevents.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( native_host.use_count() > 1 && std::chrono::steady_clock::now() < deadline )
+            std::this_thread::yield();
+    }
+
     static void EnsureCurrentTheme()
     {
         static const bool init = [] {
@@ -49,7 +65,7 @@ struct Fixture {
                 R"({"current":"Light","themes":{"themes_v1":[{"themeName":"Light","themeAppearance":"light"}]}})";
             [[clang::no_destroy]] static nc::config::ConfigImpl cfg{
                 kJson, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
-            [[clang::no_destroy]] static nc::ThemesManager mgr{cfg, "current", "themes"};
+            [[clang::no_destroy]] static nc::ThemesManager mgr{cfg, "current", "themes", true};
             (void)mgr;
             return true;
         }();
@@ -140,22 +156,60 @@ TEST_CASE(PREFIX "Rapid scrub detection and ticket invalidation")
                              }]);
 }
 
-TEST_CASE(PREFIX "Unmount callback fires only when active native path is under mount")
+TEST_CASE(PREFIX "Unmount callback splits All vs DisplayedOnly and preserves unrelated pending requests")
 {
     Fixture f;
     NCQuickLookPreviewCoordinator *const coord = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:f.bridge
-                                                                               hazardousExtensionsList:""];
+                                                                               hazardousExtensionsList:"pdf"];
     __block int cleared_count = 0;
-    coord.onUnmountClear = ^{
+    __block NCQuickLookMountRelease last_release = NCQuickLookMountRelease::None;
+    coord.onUnmountClear = ^(NCQuickLookMountRelease _release) {
       ++cleared_count;
+      last_release = _release;
     };
 
     [coord beginExternalRequestForPath:"/Volumes/USB/photo.jpg" host:f.native_host];
-    [coord releaseIfUnderMount:"/Volumes/USB2"];
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB2"] == NCQuickLookMountRelease::None);
     CHECK(cleared_count == 0);
 
-    [coord releaseIfUnderMount:"/Volumes/USB"];
+    const uint64_t t_usb = coord.currentTicket;
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB"] == NCQuickLookMountRelease::All);
     CHECK(cleared_count == 1);
+    CHECK(last_release == NCQuickLookMountRelease::All);
+    CHECK(coord.currentTicket > t_usb);
+
+    // Commit a displayed native preview on /Volumes/USB, then start an unrelated pending request on /tmp.
+    __block bool resolved = false;
+    REQUIRE([coord resolvePreviewForPath:"/Volumes/USB/doc.pdf"
+                                    host:f.native_host
+                               unixFlags:0
+                                hasFlags:true
+                                debounce:false
+                              completion:^(NCQuickLookPreviewOutcome _out, NSURL *_url) {
+                                resolved = (_out == NCQuickLookPreviewOutcome::ReadyNativeURL && _url != nil);
+                              }]);
+    REQUIRE(resolved);
+    [coord markPreviewCommittedAtPath:"/Volumes/USB/doc.pdf"];
+    REQUIRE(coord.currentPreviewIsHazardous);
+
+    const uint64_t unrelated_ticket = [coord beginExternalRequestForPath:"/tmp/local.txt" host:f.native_host];
+
+    // Unmounting /Volumes/USB must release only the displayed preview and leave the unrelated pending ticket intact.
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB"] == NCQuickLookMountRelease::DisplayedOnly);
+    CHECK(cleared_count == 2);
+    CHECK(last_release == NCQuickLookMountRelease::DisplayedOnly);
+    CHECK(coord.currentTicket == unrelated_ticket);
+    CHECK_FALSE(coord.currentPreviewIsHazardous);
+
+    // A second unmount notification for /Volumes/USB is now a no-op.
+    CHECK([coord releaseIfUnderMount:"/Volumes/USB"] == NCQuickLookMountRelease::None);
+    CHECK(cleared_count == 2);
+
+    // Unmounting /tmp cancels the pending request via All.
+    CHECK([coord releaseIfUnderMount:"/tmp"] == NCQuickLookMountRelease::All);
+    CHECK(cleared_count == 3);
+    CHECK(last_release == NCQuickLookMountRelease::All);
+    CHECK(coord.currentTicket > unrelated_ticket);
 }
 
 @interface NCPanelQLOverlay (FloatingPreviewTestAccess)
@@ -722,13 +776,32 @@ TEST_CASE("QuickLookVFSBridge::IsDirectoryPackage unifies native and UTType pack
     CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(native_dir));
 
     const auto virtual_app = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Virtual.app", true);
+    const auto virtual_app_upper = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "UPPER.APP", true);
     const auto virtual_rtfd = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Doc.rtfd", true);
     const auto virtual_fw = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Lib.framework", true);
+    const auto virtual_bundle = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Plugin.bundle", true);
+    const auto virtual_pkg = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Installer.pkg", true);
     const auto virtual_txt_dir = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Notes.txt", true);
     const auto virtual_dir = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "VirtualDir", true);
     CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_app));
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_app_upper));
     CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_rtfd));
     CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_fw));
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_bundle));
+    // Verify dual-format package extensions (like .pkg / .pages / .numbers / .key) match UTTypePackage/UTTypeBundle.
+    auto expected_pkg_by_uttype = [](NSString *_ext) {
+        UTType *const pkg_type = [UTType typeWithFilenameExtension:_ext conformingToType:UTTypePackage];
+        if( pkg_type != nil && !pkg_type.isDynamic )
+            return true;
+        UTType *const bundle_type = [UTType typeWithFilenameExtension:_ext conformingToType:UTTypeBundle];
+        return bundle_type != nil && !bundle_type.isDynamic;
+    };
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_pkg) == expected_pkg_by_uttype(@"pkg"));
+    for( const auto &[filename, ext_ns] : std::vector<std::pair<std::string, NSString *>>{
+             {"Deck.key", @"key"}, {"Sheet.numbers", @"numbers"}, {"Doc.pages", @"pages"}} ) {
+        const auto item = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", filename, true);
+        CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item) == expected_pkg_by_uttype(ext_ns));
+    }
     CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_txt_dir));
     CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_dir));
 }
@@ -895,5 +968,321 @@ TEST_CASE("spaceCalculatesFolderSize opens folder preview and calculates size")
         CHECK(state.makeFalseCalls == 0);
         CHECK(panel.calcPreviewSizeCalls == 0);
         CHECK(panel.updateQLCalls == 0);
+    }
+}
+
+TEST_CASE("NCPanelGalleryCentralView hides QL and fallback views on volume unmount")
+{
+    Fixture f;
+    const auto sample_path = f.tmp.directory / "sample.txt";
+    {
+        std::ofstream ofs(sample_path);
+        ofs << "hello";
+    }
+    const auto listing = f.native_host->FetchSingleItemListing(sample_path.native(), 0);
+    REQUIRE(listing.has_value());
+    REQUIRE((*listing)->Count() == 1);
+
+    nc::utility::UTIDBImpl utidb;
+    @autoreleasepool {
+        NCPanelGalleryCentralView *const view =
+            [[NCPanelGalleryCentralView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                       UTIDB:utidb
+                                   QLHazardousExtensionsList:""
+                                                 QLVFSBridge:f.bridge];
+        REQUIRE(view != nil);
+
+        [view showVFSItem:(*listing)->Item(0)];
+
+        QLPreviewView *const ql_view = [view valueForKey:@"m_QLView"];
+        NSImageView *const fallback = [view valueForKey:@"m_FallbackImageView"];
+        NSTextField *const status = [view valueForKey:@"m_StatusLabel"];
+        REQUIRE(ql_view != nil);
+        REQUIRE(fallback != nil);
+        REQUIRE(status != nil);
+        REQUIRE(!ql_view.hidden);
+        REQUIRE(ql_view.previewItem != nil);
+
+        // Also populate fallback image so unmount clearing of both preview paths is verified.
+        fallback.image = [NSImage imageNamed:NSImageNameFolder];
+        fallback.hidden = false;
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        NSString *const mount_ns = [NSString stringWithUTF8String:f.tmp.directory.c_str()];
+        REQUIRE(mount_ns != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:unmount_notif
+                                                          object:nil
+                                                        userInfo:@{@"path": mount_ns}];
+
+        CHECK(ql_view.previewItem == nil);
+        CHECK(ql_view.hidden);
+        CHECK(fallback.image == nil);
+        CHECK(fallback.hidden);
+        CHECK(status.hidden);
+    }
+}
+
+TEST_CASE("NCPanelGalleryCentralView DisplayedOnly unmount hides old QL preview without cancelling pending local item")
+{
+    Fixture f;
+    const auto vol_dir = f.tmp.directory / "vol";
+    const auto local_dir = f.tmp.directory / "local";
+    std::filesystem::create_directories(vol_dir);
+    std::filesystem::create_directories(local_dir);
+
+    const auto ext_path = vol_dir / "ext.txt";
+    const auto local_path = local_dir / "local.txt";
+    {
+        std::ofstream(ext_path) << "external";
+        std::ofstream(local_path) << "local";
+    }
+    const auto ext_listing = f.native_host->FetchSingleItemListing(ext_path.native(), 0);
+    const auto local_listing = f.native_host->FetchSingleItemListing(local_path.native(), 0);
+    REQUIRE(ext_listing.has_value());
+    REQUIRE(local_listing.has_value());
+
+    nc::utility::UTIDBImpl utidb;
+    @autoreleasepool {
+        NCPanelGalleryCentralView *const view =
+            [[NCPanelGalleryCentralView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                       UTIDB:utidb
+                                   QLHazardousExtensionsList:""
+                                                 QLVFSBridge:f.bridge];
+        REQUIRE(view != nil);
+
+        QLPreviewView *const ql_view = [view valueForKey:@"m_QLView"];
+        NCQuickLookPreviewCoordinator *const coord = [view valueForKey:@"m_Coordinator"];
+        REQUIRE(ql_view != nil);
+        REQUIRE(coord != nil);
+
+        [view showVFSItem:(*ext_listing)->Item(0)];
+        REQUIRE(!ql_view.hidden);
+        REQUIRE(ql_view.previewItem != nil);
+
+        // Prime rapid-scrub timing so the switch to local_path is debounced (pending) while ext_path stays displayed.
+        [coord notePreviewSwitchAndCheckRapidScrub];
+        [view showVFSItem:(*local_listing)->Item(0)];
+        REQUIRE(ql_view.previewItem != nil);
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        NSString *const vol_ns = [NSString stringWithUTF8String:vol_dir.c_str()];
+        REQUIRE(vol_ns != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:unmount_notif object:nil userInfo:@{@"path": vol_ns}];
+
+        // Displayed preview from the unmounting volume must be cleared and hidden immediately.
+        CHECK(ql_view.previewItem == nil);
+        CHECK(ql_view.hidden);
+
+        // The unrelated pending local preview must still resolve and display.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( ql_view.previewItem == nil && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+
+        REQUIRE(ql_view.previewItem != nil);
+        CHECK_FALSE(ql_view.hidden);
+        NSURL *const shown_url = nc::objc_cast<NSURL>(ql_view.previewItem);
+        REQUIRE(shown_url != nil);
+        CHECK(std::filesystem::weakly_canonical(shown_url.fileSystemRepresentation) ==
+              std::filesystem::weakly_canonical(local_path));
+    }
+}
+
+TEST_CASE("NCPanelGalleryCentralView switching from external QL preview to local fallback clears displayed native path")
+{
+    Fixture f;
+    const auto vol_dir = f.tmp.directory / "vol";
+    const auto local_dir = f.tmp.directory / "local";
+    const auto local_folder = local_dir / "MyFolder";
+    std::filesystem::create_directories(vol_dir);
+    std::filesystem::create_directories(local_folder);
+
+    const auto ext_path = vol_dir / "ext.txt";
+    {
+        std::ofstream(ext_path) << "external";
+    }
+    const auto ext_listing = f.native_host->FetchSingleItemListing(ext_path.native(), 0);
+    const auto folder_listing = f.native_host->FetchSingleItemListing(local_folder.native(), 0);
+    REQUIRE(ext_listing.has_value());
+    REQUIRE(folder_listing.has_value());
+
+    nc::utility::UTIDBImpl utidb;
+    @autoreleasepool {
+        NCPanelGalleryCentralView *const view =
+            [[NCPanelGalleryCentralView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)
+                                                       UTIDB:utidb
+                                   QLHazardousExtensionsList:""
+                                                 QLVFSBridge:f.bridge];
+        REQUIRE(view != nil);
+
+        QLPreviewView *const ql_view = [view valueForKey:@"m_QLView"];
+        NSImageView *const fallback = [view valueForKey:@"m_FallbackImageView"];
+        NCQuickLookPreviewCoordinator *const coord = [view valueForKey:@"m_Coordinator"];
+        REQUIRE(ql_view != nil);
+        REQUIRE(fallback != nil);
+        REQUIRE(coord != nil);
+
+        // First preview an external-volume file via QuickLook.
+        [view showVFSItem:(*ext_listing)->Item(0)];
+        REQUIRE(!ql_view.hidden);
+        REQUIRE(ql_view.previewItem != nil);
+
+        // Switch to a local directory (non-QL fallback icon path).
+        [view showVFSItem:(*folder_listing)->Item(0)];
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( (fallback.hidden || fallback.image == nil) && std::chrono::steady_clock::now() < deadline )
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+
+        REQUIRE_FALSE(fallback.hidden);
+        REQUIRE(fallback.image != nil);
+        CHECK(ql_view.hidden);
+        CHECK(ql_view.previewItem == nil);
+
+        // Ejecting the previously previewed external volume must not touch the active local fallback view.
+        CHECK([coord releaseIfUnderMount:vol_dir.native()] == NCQuickLookMountRelease::None);
+
+        NSString *const unmount_notif =
+            [[NSString alloc] initWithBytes:nc::utility::NativeFSManager::VolumeWillUnmountNotification.data()
+                                     length:nc::utility::NativeFSManager::VolumeWillUnmountNotification.size()
+                                   encoding:NSUTF8StringEncoding];
+        NSString *const vol_ns = [NSString stringWithUTF8String:vol_dir.c_str()];
+        REQUIRE(vol_ns != nil);
+        [NSNotificationCenter.defaultCenter postNotificationName:unmount_notif object:nil userInfo:@{@"path": vol_ns}];
+
+        CHECK_FALSE(fallback.hidden);
+        CHECK(fallback.image != nil);
+    }
+}
+
+TEST_CASE("NCPanelQLPanelAdaptor supports standalone folder brief info, package QuickLook, status messages, and "
+          "custom focus restoration")
+{
+    Fixture f;
+    const auto sub_dir = f.tmp.directory / "SubDir";
+    std::filesystem::create_directories(sub_dir);
+    {
+        std::ofstream(sub_dir / "child.txt") << "hello";
+    }
+    const auto app_dir = f.tmp.directory / "FakeApp.app";
+    std::filesystem::create_directories(app_dir / "Contents");
+    {
+        std::ofstream(app_dir / "Contents" / "Info.plist")
+            << "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict/></plist>";
+    }
+
+    nc::config::ConfigImpl config("{}", std::make_shared<nc::config::NonPersistentOverwritesStorage>(""));
+    @autoreleasepool {
+        NSWindow *const parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 320)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        parent.releasedWhenClosed = NO;
+
+        NCPanelQLPanelAdaptor *const adaptor = [[NCPanelQLPanelAdaptor alloc] initWithBridge:f.bridge config:config];
+        NSObject *const owner1 = [[NSObject alloc] init];
+        NSObject *const owner2 = [[NSObject alloc] init];
+
+        __block int restore_count = 0;
+        [adaptor showForOwner:owner1
+                 parentWindow:parent
+               onRestoreFocus:^{
+                 ++restore_count;
+               }];
+        REQUIRE(adaptor.isVisible);
+        REQUIRE(adaptor.owner == owner1);
+
+        NSPanel *const panel = [adaptor valueForKey:@"m_Panel"];
+        NCPanelQLOverlay *const overlay = [adaptor valueForKey:@"m_Overlay"];
+        REQUIRE(panel != nil);
+        REQUIRE(overlay != nil);
+
+        auto pump_until = [](const std::function<bool()> &_pred) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while( !_pred() && std::chrono::steady_clock::now() < deadline )
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+            return _pred();
+        };
+
+        // 1. Standalone folder (forPanel:nil) probes off main thread and renders folder brief info.
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, sub_dir.native()} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"SubDir"]);
+        REQUIRE(pump_until([&] {
+            NSView *const fv = [overlay valueForKey:@"m_FolderView"];
+            return fv != nil && !fv.hidden;
+        }));
+        NSView *const folder_view = [overlay valueForKey:@"m_FolderView"];
+        REQUIRE(folder_view != nil);
+        CHECK_FALSE(folder_view.hidden);
+        CHECK([overlay valueForKey:@"m_Viewer"] == nil);
+
+        // 2. Standalone .app package routes directly to system QuickLook (not FolderBriefInfo, not Viewer).
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, app_dir.native()} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"FakeApp.app"]);
+        REQUIRE(pump_until([&] {
+            NSView *const qv = [overlay valueForKey:@"m_QL"];
+            return qv != nil && !qv.hidden && folder_view.hidden;
+        }));
+        NSView *const ql_view = [overlay valueForKey:@"m_QL"];
+        REQUIRE(ql_view != nil);
+        CHECK_FALSE(ql_view.hidden);
+        CHECK(folder_view.hidden);
+        CHECK([overlay valueForKey:@"m_Viewer"] == nil);
+
+        // 2b. Standalone root "/" (where FetchSingleItemListing fails) falls back to ::stat("/") and renders folder
+        // brief info cleanly instead of failing in Viewer.
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, "/"} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"/"]);
+        REQUIRE(pump_until([&] { return !folder_view.hidden && ql_view.hidden; }));
+        CHECK_FALSE(folder_view.hidden);
+        CHECK(ql_view.hidden);
+        CHECK([overlay valueForKey:@"m_Viewer"] == nil);
+        NSTextField *const root_status_label = [overlay valueForKey:@"m_StatusLabel"];
+        CHECK((root_status_label == nil || root_status_label.hidden));
+
+        // 2c. Rapid consecutive standalone probes supersede stale tickets so the latest target wins.
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, sub_dir.native()} forPanel:nil];
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, app_dir.native()} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"FakeApp.app"]);
+        REQUIRE(pump_until([&] { return !ql_view.hidden && folder_view.hidden; }));
+        CHECK_FALSE(ql_view.hidden);
+        CHECK(folder_view.hidden);
+
+        // 3. Explicit status message clears active preview views and displays the message + title.
+        [adaptor showStatusMessage:@"Item is missing from disk." title:@"gone.txt"];
+        CHECK([panel.title isEqualToString:@"gone.txt"]);
+        NSTextField *const status_label = [overlay valueForKey:@"m_StatusLabel"];
+        REQUIRE(status_label != nil);
+        CHECK_FALSE(status_label.hidden);
+        CHECK([status_label.stringValue isEqualToString:@"Item is missing from disk."]);
+        CHECK(folder_view.hidden);
+        CHECK(ql_view.hidden);
+
+        // 4. Tab (return focus) and closeAndRestoreFocus both invoke custom onRestoreFocus callback.
+        REQUIRE(overlay.onReturnFocusRequested != nil);
+        overlay.onReturnFocusRequested();
+        CHECK(restore_count == 1);
+        CHECK(adaptor.isVisible);
+
+        [adaptor closeAndRestoreFocus];
+        CHECK_FALSE(adaptor.isVisible);
+        CHECK(restore_count == 2);
+
+        // 5. Taking ownership with another owner (no custom focus callback) clears previous callback.
+        [adaptor showForOwner:owner1
+                 parentWindow:parent
+               onRestoreFocus:^{
+                 ++restore_count;
+               }];
+        [adaptor showForOwner:owner2 parentWindow:parent];
+        CHECK(adaptor.owner == owner2);
+        [adaptor closeAndRestoreFocus];
+        CHECK(restore_count == 2);
+
+        [parent close];
     }
 }

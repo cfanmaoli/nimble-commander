@@ -1097,6 +1097,23 @@
         }
       }
     },
+    "Collection changes could not be saved to disk.": {
+      "comment": "Warning banner in File Collector when saving collections to disk fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collection changes could not be saved to disk."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将集合更改保存到磁盘。"
+          }
+        }
+      }
+    },
     "Collector": {
       "comment": "Short toolbar label for File Collector",
       "localizations": {
@@ -1776,6 +1793,23 @@
         }
       }
     },
+    "Could not open archive.": {
+      "comment": "Notice in File Collector when opening an archive fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Could not open archive."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开此归档文件。"
+          }
+        }
+      }
+    },
     "Could not open this file.": {
       "comment": "Opposite-panel viewer open error",
       "localizations": {
@@ -2437,6 +2471,17 @@
         }
       }
     },
+    "External terminal application not found.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到外部终端应用。"
+          }
+        }
+      },
+      "comment": "Alert title when the configured external terminal app is missing"
+    },
     "FTP Server": {
       "extractionState": "manual",
       "localizations": {
@@ -2578,6 +2623,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件收集箱"
+          }
+        }
+      }
+    },
+    "File Collector changes could not be saved.": {
+      "comment": "Quit warning title when File Collector persistence fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File Collector changes could not be saved."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存文件收集箱的更改。"
           }
         }
       }
@@ -3524,6 +3586,17 @@
         }
       }
     },
+    "Item is missing from disk.": {
+      "comment": "Preview status in File Collector when the selected item no longer exists on disk",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件已不存在于磁盘上。"
+          }
+        }
+      }
+    },
     "Items": {
       "comment": "Folder brief info preview items section header",
       "localizations": {
@@ -3610,6 +3683,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "KB"
+          }
+        }
+      }
+    },
+    "Keep Open": {
+      "comment": "Quit warning primary button to cancel quitting",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持打开"
           }
         }
       }
@@ -5097,6 +5187,23 @@
         }
       }
     },
+    "Quit Without Saving": {
+      "comment": "Quit warning secondary button to quit without saving File Collector",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit Without Saving"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不保存并退出"
+          }
+        }
+      }
+    },
     "RAM": {
       "comment": "Brief System Information ram box title",
       "localizations": {
@@ -5562,6 +5669,23 @@
         }
       }
     },
+    "Saved collections file is unreadable; changes are temporary and won't overwrite it.": {
+      "comment": "Warning banner in File Collector when saved collections file could not be loaded",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved collections file is unreadable; changes are temporary and won't overwrite it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取已保存的集合文件；当前更改为临时内容，不会覆盖原文件。"
+          }
+        }
+      }
+    },
     "Scanning took too long, so only the first %ld entries are shown. Some directories (usually ones synced by a cloud provider) answer very slowly. The time limit can be raised with the filePanel.general.flatViewMaxSeconds setting.": {
       "comment": "Body of the alert shown when the flat scan hit its time budget; %ld is the number of entries that fit",
       "extractionState": "manual",
@@ -5781,6 +5905,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已选择 %@，共 9 个文件"
+          }
+        }
+      }
+    },
+    "Selected item is missing or unmounted.": {
+      "comment": "Notice in File Collector when opening or previewing a missing or unmounted item",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选条目已缺失或所在宗卷已卸载。"
           }
         }
       }
@@ -6733,6 +6868,23 @@
         }
       }
     },
+    "The saved File Collector file could not be read, so your changes were kept in memory to avoid overwriting it. Quit anyway and discard those temporary changes?": {
+      "comment": "Quit warning body when File Collector persistence is blocked due to unreadable file",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved File Collector file could not be read, so your changes were kept in memory to avoid overwriting it. Quit anyway and discard those temporary changes?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取已保存的文件收集箱数据，因此当前更改仅保留在内存中以避免覆盖原文件。仍要退出并放弃这些临时更改吗？"
+          }
+        }
+      }
+    },
     "The selected items are %@ in size.\nAre you sure you want to open them?": {
       "localizations": {
         "zh-Hans": {
@@ -6742,6 +6894,28 @@
           }
         }
       }
+    },
+    "The system Terminal application could not be found. Choose an external terminal in Settings → Terminal.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能找到系统“终端”应用。请在“设置 → 终端”中选择外部终端。"
+          }
+        }
+      },
+      "comment": "Alert detail when system Terminal.app cannot be found"
+    },
+    "The terminal application could not be launched.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动该终端应用。"
+          }
+        }
+      },
+      "comment": "Fallback alert detail when external terminal launch fails"
     },
     "The window has %@ tabs. Are you sure you want to close this window?": {
       "comment": "Asking user to close window with additional tabs",
@@ -6991,6 +7165,17 @@
           }
         }
       }
+    },
+    "Unable to open folder in “%@”.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在“%@”中打开文件夹。"
+          }
+        }
+      },
+      "comment": "Alert title when opening a folder in external terminal fails"
     },
     "Unable to run the external tool \"%s\"": {
       "comment": "Message text alerting the inability to run an external tool",
@@ -7311,6 +7496,16 @@
         }
       }
     },
+    "Viewer ▶ Toggle Table": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看器 ▶ 切换表格视图"
+          }
+        }
+      }
+    },
     "Viewer ▶ Toggle Text": {
       "localizations": {
         "zh-Hans": {
@@ -7328,6 +7523,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "宗卷名称："
+          }
+        }
+      }
+    },
+    "Volume is unmounted.": {
+      "comment": "Preview status in File Collector when the selected item's volume is unmounted",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所在宗卷已卸载。"
           }
         }
       }
@@ -7453,6 +7659,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "你无法撤销此操作。"
+          }
+        }
+      }
+    },
+    "Your latest File Collector changes could not be written to disk. Quit anyway and discard unsaved changes?": {
+      "comment": "Quit warning body when File Collector persistence fails to write",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your latest File Collector changes could not be written to disk. Quit anyway and discard unsaved changes?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将最新的文件收集箱更改写入磁盘。仍要退出并放弃未保存的更改吗？"
           }
         }
       }
@@ -7897,6 +8120,17 @@
           }
         }
       }
+    },
+    "“%@” does not exist. Choose another external terminal in Settings → Terminal.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”不存在。请在“设置 → 终端”中选择其他外部终端。"
+          }
+        }
+      },
+      "comment": "Alert detail when a custom external terminal app is missing"
     },
     "“%@” is %@ in size.\nAre you sure you want to open it?": {
       "localizations": {

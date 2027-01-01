@@ -1,5 +1,7 @@
 #include "../XCConfig/common.xcconfig"
 
+GCC_OPTIMIZATION_LEVEL[config=Release] = 3
+
 HEADER_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/include/ $(PROJECT_DIR)/include/Base/
 
 PRODUCT_NAME = $(TARGET_NAME)

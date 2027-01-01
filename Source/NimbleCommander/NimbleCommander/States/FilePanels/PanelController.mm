@@ -53,6 +53,8 @@
 
 #include <algorithm>
 #include <array>
+#include <numeric>
+#include <pstld/pstld.h>
 #include <span>
 #include <vector>
 
@@ -61,7 +63,6 @@ using namespace nc::core;
 using namespace nc::panel;
 using namespace std::literals;
 
-static constexpr size_t g_MaxSizeCalculationCommitBatches = 40;
 static constexpr std::chrono::nanoseconds g_PreviewSizeDebounceDelay = std::chrono::milliseconds{150};
 static constexpr std::chrono::nanoseconds g_FilesystemHintTriggerDelay = std::chrono::milliseconds{500}; // 0.5s
 
@@ -218,6 +219,9 @@ static void HeatUpConfigValues()
 
 - (void)accumulateChangedNames:(const std::vector<std::string> &)_names;
 - (void)schedulePendingRefresh;
+- (void)drainPendingRefreshIfIdle;
+- (void)flushPendingRefresh;
+- (void)cancelBackgroundOperationsUpdatingQuickLook:(bool)_update_quick_look;
 - (void)refreshPanelIncrementallyWithChangedNames:(std::vector<std::string>)_names
                                  oldestEventTicks:(std::chrono::nanoseconds)_oldest_event_ticks;
 - (void)applyPatchedListing:(const VFSListingPtr &)_listing
@@ -227,6 +231,8 @@ static void HeatUpConfigValues()
                        removed:(const std::vector<unsigned> &)_removed
                       appended:(unsigned)_appended
     cancelBackgroundOperations:(bool)_cancel_background;
+- (void)applyPreparedPatch:(data::Model::PreparedPatch &&)_prepared
+           fallbackRemoved:(const std::vector<unsigned> &)_removed;
 - (void)installPreparedReload:(data::Model::PreparedLoad &&)_prepared;
 - (void)reportFlatViewTruncation:(size_t)_scanned_items
                      directories:(size_t)_scanned_directories
@@ -460,6 +466,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
     bool m_PendingFullRefresh;
     bool m_PendingFullRefreshForce;
     bool m_PendingRefreshScheduled;
+    bool m_PendingRefreshDeferred;
 
     // VFS listing fetch flags
     unsigned long m_VFSFetchingFlags;
@@ -612,6 +619,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         m_PendingFullRefresh = false;
         m_PendingFullRefreshForce = false;
         m_PendingRefreshScheduled = false;
+        m_PendingRefreshDeferred = false;
         m_FlatTruncationReported = false;
         m_ViewLayoutIndex = m_Layouts->DefaultLayoutIndex();
         m_AssignedViewLayout = m_Layouts->DefaultLayout();
@@ -626,6 +634,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
             dispatch_to_main_queue([=] {
                 PanelController *const panel = static_cast<PanelController *>(weakself);
                 [panel startPendingDirectoryLoadIfPossible];
+                [panel drainPendingRefreshIfIdle];
                 [panel updateSpinningIndicator];
             });
         };
@@ -841,39 +850,59 @@ namespace {
       if( pc == nil )
           return;
       pc->m_PendingRefreshScheduled = false;
-
-      // don't step on the toes of an operation that is already running - try again a bit later
-      if( !pc->m_DirectoryLoadingQ.Empty() || pc->m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
-          pc->m_DirectoryReLoadingQ.Length() > 0 ) {
-          [pc schedulePendingRefresh];
-          return;
-      }
-
-      if( pc->m_PendingFullRefresh ) {
-          const bool force = pc->m_PendingFullRefreshForce;
-          pc->m_PendingFullRefresh = false;
-          pc->m_PendingFullRefreshForce = false;
-          pc->m_PendingChangedNames.clear();
-          pc->m_OldestPendingChangeTicks = std::chrono::nanoseconds{0};
-          [pc refreshPanelDiscardingCaches:force];
-          return;
-      }
-
-      std::vector<std::string> names;
-      names.swap(pc->m_PendingChangedNames);
-      const auto batch_oldest_ticks = pc->m_OldestPendingChangeTicks;
-      pc->m_OldestPendingChangeTicks = std::chrono::nanoseconds{0};
-      if( names.empty() )
-          return;
-      std::ranges::sort(names);
-      names.erase(std::ranges::unique(names).begin(), names.end());
-      if( names.size() > 2048 ) {
-          // too many to patch, the bookkeeping would cost more than a reload
-          [pc refreshPanel];
-          return;
-      }
-      [pc refreshPanelIncrementallyWithChangedNames:std::move(names) oldestEventTicks:batch_oldest_ticks];
+      [pc flushPendingRefresh];
     });
+}
+
+- (void)drainPendingRefreshIfIdle
+{
+    dispatch_assert_main_queue();
+    if( !m_PendingRefreshDeferred )
+        return;
+    if( !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
+        m_DirectoryReLoadingQ.Length() > 0 ) {
+        return;
+    }
+    m_PendingRefreshDeferred = false;
+    [self flushPendingRefresh];
+}
+
+- (void)flushPendingRefresh
+{
+    dispatch_assert_main_queue();
+    // Don't step on the toes of an operation that is already running - queue on_change and
+    // streaming install completions will drain us immediately when idle instead of polling.
+    if( !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
+        m_DirectoryReLoadingQ.Length() > 0 ) {
+        m_PendingRefreshDeferred = true;
+        return;
+    }
+
+    m_PendingRefreshDeferred = false;
+    if( m_PendingFullRefresh ) {
+        const bool force = m_PendingFullRefreshForce;
+        m_PendingFullRefresh = false;
+        m_PendingFullRefreshForce = false;
+        m_PendingChangedNames.clear();
+        m_OldestPendingChangeTicks = std::chrono::nanoseconds{0};
+        [self refreshPanelDiscardingCaches:force];
+        return;
+    }
+
+    std::vector<std::string> names;
+    names.swap(m_PendingChangedNames);
+    const auto batch_oldest_ticks = m_OldestPendingChangeTicks;
+    m_OldestPendingChangeTicks = std::chrono::nanoseconds{0};
+    if( names.empty() )
+        return;
+    std::ranges::sort(names);
+    names.erase(std::ranges::unique(names).begin(), names.end());
+    if( names.size() > 2048 ) {
+        // too many to patch, the bookkeeping would cost more than a reload
+        [self refreshPanel];
+        return;
+    }
+    [self refreshPanelIncrementallyWithChangedNames:std::move(names) oldestEventTicks:batch_oldest_ticks];
 }
 
 - (void)refreshPanelIncrementallyWithChangedNames:(std::vector<std::string>)_names
@@ -918,6 +947,11 @@ namespace {
         changes.push_back(Change{.name = name, .old_index = indices.empty() ? -1 : static_cast<int>(indices.front())});
     }
 
+    constexpr unsigned kOffMainPatchThreshold = 2048;
+    std::shared_ptr<data::Model::PatchSnapshot> patch_snapshot;
+    if( listing->Count() >= kOffMainPatchThreshold )
+        patch_snapshot = std::make_shared<data::Model::PatchSnapshot>(m_Data.SnapshotForPatch());
+
     const unsigned long fetch_flags = m_VFSFetchingFlags;
     __weak PanelController *weak_self = self;
     m_DirectoryReLoadingQ.Run([=] {
@@ -925,33 +959,84 @@ namespace {
             return;
         const auto perf_begin = std::chrono::steady_clock::now();
 
+        const auto cancel_checker = VFSCancelChecker([&] { return m_DirectoryReLoadingQ.IsStopped(); });
         std::vector<unsigned> removed;
         std::vector<VFSListingPtr> appended;
         bool need_full_reload = false;
-        for( const auto &change : changes ) {
-            const std::expected<VFSListingPtr, Error> fetched =
-                host->FetchSingleItemListing(directory + change.name, fetch_flags, [] { return false; });
-            if( fetched ) {
-                appended.emplace_back(*fetched);
-                if( change.old_index >= 0 )
-                    removed.emplace_back(static_cast<unsigned>(change.old_index));
-            }
-            else if( fetched.error().Domain() == Error::POSIX && fetched.error().Code() == ENOENT ) {
-                // the entry is really gone
-                if( change.old_index >= 0 )
-                    removed.emplace_back(static_cast<unsigned>(change.old_index));
-            }
-            else {
-                // something unusual, e.g. a permission problem - let the slow path deal with it
-                if( std::getenv("NC_PERF_LOG") != nullptr )
-                    PerfLog("[perf] incr.fetch-failed domain={} code={} name={}",
-                            fetched.error().Domain(),
-                            fetched.error().Code(),
-                            change.name);
-                need_full_reload = true;
-                break;
+        if( changes.size() > 16 && host->IsNativeFS() ) {
+            std::vector<std::expected<VFSListingPtr, Error>> results(changes.size(),
+                                                                     std::unexpected(Error{Error::POSIX, ECANCELED}));
+            std::vector<size_t> indices(changes.size());
+            std::iota(indices.begin(), indices.end(), size_t{0});
+            std::atomic_bool aborted{false};
+            pstld::for_each(indices.begin(), indices.end(), [&](const size_t _idx) {
+                if( aborted.load(std::memory_order_relaxed) || m_DirectoryReLoadingQ.IsStopped() )
+                    return;
+                auto fetched =
+                    host->FetchSingleItemListing(directory + changes[_idx].name, fetch_flags, cancel_checker);
+                if( !fetched && !(fetched.error().Domain() == Error::POSIX && fetched.error().Code() == ENOENT) )
+                    aborted.store(true, std::memory_order_relaxed);
+                results[_idx] = std::move(fetched);
+            });
+            if( m_DirectoryReLoadingQ.IsStopped() )
+                return;
+            removed.reserve(changes.size());
+            appended.reserve(changes.size());
+            for( size_t i = 0; i < changes.size(); ++i ) {
+                auto &fetched = results[i];
+                if( fetched ) {
+                    appended.emplace_back(std::move(*fetched));
+                    if( changes[i].old_index >= 0 )
+                        removed.emplace_back(static_cast<unsigned>(changes[i].old_index));
+                }
+                else if( fetched.error().Domain() == Error::POSIX && fetched.error().Code() == ENOENT ) {
+                    if( changes[i].old_index >= 0 )
+                        removed.emplace_back(static_cast<unsigned>(changes[i].old_index));
+                }
+                else {
+                    if( std::getenv("NC_PERF_LOG") != nullptr )
+                        PerfLog("[perf] incr.fetch-failed domain={} code={} name={}",
+                                fetched.error().Domain(),
+                                fetched.error().Code(),
+                                changes[i].name);
+                    need_full_reload = true;
+                    break;
+                }
             }
         }
+        else {
+            for( const auto &change : changes ) {
+                if( m_DirectoryReLoadingQ.IsStopped() )
+                    return;
+                const std::expected<VFSListingPtr, Error> fetched =
+                    host->FetchSingleItemListing(directory + change.name, fetch_flags, cancel_checker);
+                if( m_DirectoryReLoadingQ.IsStopped() )
+                    return;
+                if( fetched ) {
+                    appended.emplace_back(*fetched);
+                    if( change.old_index >= 0 )
+                        removed.emplace_back(static_cast<unsigned>(change.old_index));
+                }
+                else if( fetched.error().Domain() == Error::POSIX && fetched.error().Code() == ENOENT ) {
+                    // the entry is really gone
+                    if( change.old_index >= 0 )
+                        removed.emplace_back(static_cast<unsigned>(change.old_index));
+                }
+                else {
+                    // something unusual, e.g. a permission problem - let the slow path deal with it
+                    if( std::getenv("NC_PERF_LOG") != nullptr )
+                        PerfLog("[perf] incr.fetch-failed domain={} code={} name={}",
+                                fetched.error().Domain(),
+                                fetched.error().Code(),
+                                change.name);
+                    need_full_reload = true;
+                    break;
+                }
+            }
+        }
+
+        if( m_DirectoryReLoadingQ.IsStopped() )
+            return;
 
         if( need_full_reload ) {
             dispatch_to_main_queue([=] {
@@ -996,6 +1081,22 @@ namespace {
             return;
         }
 
+        if( m_DirectoryReLoadingQ.IsStopped() )
+            return;
+
+        std::shared_ptr<data::Model::PreparedPatch> prepared_patch;
+        if( patch_snapshot != nullptr && patched->IsUniform() ) {
+            try {
+                prepared_patch = std::make_shared<data::Model::PreparedPatch>(
+                    data::Model::PreparePatch(patched, removed, appended_count, std::move(*patch_snapshot)));
+            } catch( ... ) {
+                prepared_patch.reset();
+            }
+            *patch_snapshot = {};
+            if( m_DirectoryReLoadingQ.IsStopped() )
+                return;
+        }
+
         dispatch_to_main_queue([=] {
             PanelController *const pc = weak_self;
             if( pc == nil )
@@ -1017,11 +1118,72 @@ namespace {
                 }
                 return;
             }
-            [pc applyPatchedListing:patched removed:removed appended:appended_count];
+            if( prepared_patch != nullptr )
+                [pc applyPreparedPatch:std::move(*prepared_patch) fallbackRemoved:removed];
+            else
+                [pc applyPatchedListing:patched removed:removed appended:appended_count];
             if( _oldest_event_ticks > std::chrono::nanoseconds{0} )
                 pc->m_LastCleanIncrementalTicks = std::max(pc->m_LastCleanIncrementalTicks, _oldest_event_ticks);
         });
     });
+}
+
+- (void)applyPreparedPatch:(data::Model::PreparedPatch &&)_prepared
+           fallbackRemoved:(const std::vector<unsigned> &)_removed
+{
+    const VFSListingPtr patched_listing = _prepared.listing;
+    const bool removed_empty = _removed.empty();
+    const size_t removed_count = _removed.size();
+    const unsigned appended = _prepared.appended_count;
+    Log::Info("Applying a prepared patched listing, {} entries ({} dropped, {} added)",
+              patched_listing->Count(),
+              removed_count,
+              appended);
+    [self cancelBackgroundOperationsUpdatingQuickLook:false];
+    const std::optional<std::string> top_item = [m_View topVisibleItemName];
+    const NSPoint viewport_position = [m_View viewportScrollPosition];
+    if( std::getenv("NC_PERF_LOG") != nullptr )
+        PerfLog("[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
+    const auto perf_begin = std::chrono::steady_clock::now();
+    const auto pers = CursorBackup{m_View.curpos, m_Data};
+    if( !m_Data.InstallPreparedPatch(std::move(_prepared)) )
+        m_Data.ApplyPatchedListing(patched_listing, _removed, appended);
+    const auto perf_patched = std::chrono::steady_clock::now();
+    m_DataGeneration++;
+    const auto perf_view_begin = std::chrono::steady_clock::now();
+    [m_View dataUpdated];
+    const auto perf_view_done = std::chrono::steady_clock::now();
+    [m_QuickSearch dataUpdated];
+    const auto perf_qs_done = std::chrono::steady_clock::now();
+    const bool focused_requested = [self checkAgainstRequestedFocusing];
+    if( focused_requested ) {
+        Log::Trace("Cursor position was changed by requested focusing, skipping RestoredCursorPosition()");
+    }
+    else {
+        m_View.curpos = pers.RestoredCursorPosition();
+    }
+    [self onCursorChanged];
+    if( !focused_requested ) {
+        if( removed_empty && appended != 0 && !std::isnan(viewport_position.x) && !std::isnan(viewport_position.y) )
+            [m_View restoreViewportScrollPosition:viewport_position];
+        else if( top_item )
+            [m_View scrollToTopItemNamed:*top_item];
+    }
+    [m_View setNeedsDisplay];
+    if( std::getenv("NC_PERF_LOG") != nullptr ) {
+        using namespace std::chrono;
+        const auto perf_end = steady_clock::now();
+        const auto ms = [](auto _from, auto _to) {
+            return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
+        };
+        PerfLog("[perf] incr.ui.prep n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
+                patched_listing->Count(),
+                ms(perf_begin, perf_patched),
+                ms(perf_view_begin, perf_view_done),
+                ms(perf_view_done, perf_qs_done),
+                ms(perf_qs_done, perf_end),
+                ms(perf_begin, perf_end));
+    }
 }
 
 - (void)applyPatchedListing:(const VFSListingPtr &)_listing
@@ -1039,7 +1201,7 @@ namespace {
     Log::Info(
         "Applying a patched listing, {} entries ({} dropped, {} added)", _listing->Count(), _removed.size(), _appended);
     if( _cancel_background )
-        [self CancelBackgroundOperations];
+        [self cancelBackgroundOperationsUpdatingQuickLook:false];
     // The table reloads its rows wholesale when the count changes by more than a thousand - keep
     // the item the user is looking at in place instead of dropping the viewport to the top.
     const std::optional<std::string> top_item = [m_View topVisibleItemName];
@@ -1164,7 +1326,7 @@ namespace {
 - (void)installPreparedReload:(data::Model::PreparedLoad &&)_prepared
 {
     assert(dispatch_is_main_queue());
-    [self CancelBackgroundOperations];
+    [self cancelBackgroundOperationsUpdatingQuickLook:false];
     const std::optional<std::string> top_item = [m_View topVisibleItemName];
     const auto pers = CursorBackup{m_View.curpos, m_Data};
     m_Data.InstallLoad(std::move(_prepared));
@@ -1202,7 +1364,8 @@ namespace {
         m_PendingFullRefreshForce = m_PendingFullRefreshForce || _force;
         m_PendingChangedNames.clear();
         m_OldestPendingChangeTicks = std::chrono::nanoseconds{0};
-        [self schedulePendingRefresh];
+        m_PendingRefreshDeferred = true;
+        [self drainPendingRefreshIfIdle];
         return;
     }
 
@@ -1350,43 +1513,23 @@ namespace {
     dispatch_assert_background_queue();
     assert(!_items.empty());
 
-    // divide all items into maximum of g_MaxSizeCalculationCommitBatches batches as equally as
-    // possible
-    const size_t items_count = _items.size();
-    const size_t batches = std::min(g_MaxSizeCalculationCommitBatches, items_count);
-    const size_t items_per_batch = items_count / batches;
-    const size_t items_leftover = items_count - (items_per_batch * batches);
-
-    for( size_t batch = 0, items_first = 0, items_last = 0; batch != batches; ++batch ) {
-        items_first = items_last;
-        items_last += items_per_batch + (batch < items_leftover ? 1 : 0);
-
-        panel::CalculatedSizesBatch calculated;
-        calculated.items.reserve(items_last - items_first);
-        calculated.sizes.reserve(items_last - items_first);
-
-        for( size_t item_index = items_first; item_index != items_last; ++item_index ) {
-            if( m_DirectorySizeCountingQ.IsStopped() )
-                return;
-
-            auto &i = _items[item_index];
-            if( !i.IsDir() )
-                continue;
-
-            const std::expected<uint64_t, Error> result = i.Host()->CalculateDirectorySize(
-                !i.IsDotDot() ? i.Path() : i.Directory(), [=] { return m_DirectorySizeCountingQ.IsStopped(); });
-
-            if( !result )
-                continue; // silently skip items that caused erros while calculating size
-
-            calculated.items.emplace_back(i);
-            calculated.sizes.emplace_back(*result);
-        }
-
-        if( calculated.items.empty() )
+    std::vector<VFSListingItem> dir_items;
+    dir_items.reserve(_items.size());
+    bool all_native = true;
+    for( const auto &item : _items ) {
+        if( !item.IsDir() )
             continue;
+        if( !item.Host()->IsNativeFS() )
+            all_native = false;
+        dir_items.emplace_back(item);
+    }
+    if( dir_items.empty() )
+        return;
 
-        auto commit_batch = [=, calculated = std::move(calculated)] {
+    const auto post_commit = [self](panel::CalculatedSizesBatch &&_calculated) {
+        if( _calculated.items.empty() )
+            return;
+        auto commit_batch = [self, calculated = std::move(_calculated)] {
             assert(!calculated.items.empty());
 
             // may cause re-sorting if current sorting is by size so save the cursor
@@ -1413,7 +1556,6 @@ namespace {
                 const auto sort = m_Data.SortMode().sort;
                 if( sort == data::SortMode::SortBySize || sort == data::SortMode::SortBySizeRev ) {
                     [m_View dataUpdated];
-                    [m_View volatileDataChanged];
                     m_View.curpos = pers.RestoredCursorPosition();
                 }
                 else {
@@ -1423,10 +1565,78 @@ namespace {
             }
         };
         dispatch_to_main_queue(std::move(commit_batch));
+    };
+
+    constexpr auto kCommitInterval = std::chrono::milliseconds{75};
+    const size_t hw = std::max<size_t>(1, std::thread::hardware_concurrency());
+    const size_t worker_count = all_native ? std::min<size_t>({dir_items.size(), hw, size_t{6}}) : size_t{1};
+
+    std::atomic<size_t> next_index{0};
+    std::mutex batch_mutex;
+    panel::CalculatedSizesBatch pending_batch;
+    auto last_commit_time = std::chrono::steady_clock::now();
+
+    auto worker = [&] {
+        while( true ) {
+            if( m_DirectorySizeCountingQ.IsStopped() )
+                return;
+            const size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+            if( idx >= dir_items.size() )
+                return;
+
+            const auto &i = dir_items[idx];
+            const std::expected<uint64_t, Error> result = i.Host()->CalculateDirectorySize(
+                !i.IsDotDot() ? i.Path() : i.Directory(), [self] { return m_DirectorySizeCountingQ.IsStopped(); });
+
+            if( !result )
+                continue; // silently skip items that caused errors while calculating size
+
+            panel::CalculatedSizesBatch to_commit;
+            {
+                const std::lock_guard<std::mutex> lock(batch_mutex);
+                pending_batch.items.emplace_back(i);
+                pending_batch.sizes.emplace_back(*result);
+                const auto now = std::chrono::steady_clock::now();
+                if( now - last_commit_time >= kCommitInterval ) {
+                    to_commit.items.swap(pending_batch.items);
+                    to_commit.sizes.swap(pending_batch.sizes);
+                    last_commit_time = now;
+                }
+            }
+            if( !to_commit.items.empty() )
+                post_commit(std::move(to_commit));
+        }
+    };
+
+    if( worker_count <= 1 ) {
+        worker();
+    }
+    else {
+        nc::base::DispatchGroup group{nc::base::DispatchGroup::Default};
+        for( size_t w = 1; w < worker_count; ++w )
+            group.Run(worker);
+        worker();
+        group.Wait();
+    }
+
+    if( !m_DirectorySizeCountingQ.IsStopped() ) {
+        panel::CalculatedSizesBatch remaining;
+        {
+            const std::lock_guard<std::mutex> lock(batch_mutex);
+            remaining.items.swap(pending_batch.items);
+            remaining.sizes.swap(pending_batch.sizes);
+        }
+        if( !remaining.items.empty() )
+            post_commit(std::move(remaining));
     }
 }
 
 - (void)CancelBackgroundOperations
+{
+    [self cancelBackgroundOperationsUpdatingQuickLook:true];
+}
+
+- (void)cancelBackgroundOperationsUpdatingQuickLook:(bool)_update_quick_look
 {
     // Invalidate the chunks of an incremental load that is being torn down: the fetching queue
     // will stop at its next checkpoint, but the chunks it has already posted must not land on top
@@ -1441,7 +1651,8 @@ namespace {
     m_DirectoryLoadingQ.Stop();
     m_DirectoryReLoadingQ.Stop();
     [self cancelPreviewSizeCalculation];
-    [self updateAttachedQuickLook];
+    if( _update_quick_look )
+        [self updateAttachedQuickLook];
 }
 
 - (bool)isCalculatingDirectorySizes
@@ -1657,6 +1868,7 @@ namespace {
     m_OldestPendingChangeTicks = std::chrono::nanoseconds{0};
     m_PendingFullRefresh = false;
     m_PendingFullRefreshForce = false;
+    m_PendingRefreshDeferred = false;
     m_LastFullReloadStartTicks = nc::base::machtime();
     m_LastCleanIncrementalTicks = std::chrono::nanoseconds{0};
     if( self.isUniform ) {
@@ -2106,8 +2318,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 data::Model::PrepareAppend(patched, appended, *stream_state));
             m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
             dispatch_or_run_in_main_queue([self, stream_id, batch = _batch, prepared_append] {
-                const auto finish_pending =
-                    at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
+                const auto finish_pending = at_scope_end([self] {
+                    if( m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel) == 1 )
+                        [self drainPendingRefreshIfIdle];
+                });
                 if( m_StreamingLoadId.load() != stream_id )
                     return;
                 const unsigned total_count = prepared_append->listing->Count();
@@ -2222,8 +2436,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 *stream_state = data::Model::MakeAppendState(*prepared, _sort_mode);
                 m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
                 dispatch_or_run_in_main_queue([self, stream_id, prepared, _request] {
-                    const auto finish_pending =
-                        at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
+                    const auto finish_pending = at_scope_end([self] {
+                        if( m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel) == 1 )
+                            [self drainPendingRefreshIfIdle];
+                    });
                     if( m_StreamingLoadId.load() != stream_id )
                         return;
                     const auto perf_begin = std::chrono::steady_clock::now();
@@ -2530,7 +2746,7 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             return;
         m_DeferredInitialLoad = nullptr;
         m_DeferredLocation.reset();
-        [self CancelBackgroundOperations]; // clean running operations if any
+        [self cancelBackgroundOperationsUpdatingQuickLook:false]; // clean running operations if any
         if( !_preserve_flat_view && m_FlatView ) {
             m_FlatView = false;
             m_FlatViewHost.reset();
@@ -2997,11 +3213,10 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 // reflects all filesystem changes completed before the hint.
                 if( me->m_LastFullReloadStartTicks > timestamp )
                     return;
-                // On huge directories, avoid forcing an expensive full reload if a clean
+                // Avoid forcing an expensive full reload on large directories if a clean
                 // incremental patch from FSEvents received strictly after the hint already applied
-                // and no full reload is pending.
-                constexpr unsigned kFullReloadCheckThreshold = 50'000;
-                if( me->m_Data.Listing().Count() > kFullReloadCheckThreshold && !me->m_PendingFullRefresh &&
+                // and no full reload is pending. Small directories keep the cheap fallback reload.
+                if( me->m_Data.RawEntriesCount() >= 2048 && !me->m_PendingFullRefresh &&
                     me->m_LastCleanIncrementalTicks > timestamp )
                     return;
 

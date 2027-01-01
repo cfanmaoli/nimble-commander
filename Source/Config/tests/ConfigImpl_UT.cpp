@@ -55,12 +55,16 @@ TEST_CASE("Config Json Value parses comments, compares numbers across signedness
 
     // Order-independent object equality
     Value reordered{kObjectType};
+    reordered.ReserveObject(2);
     reordered.AddMember("b", Value(2));
     reordered.AddMember("a", Value(1));
     Value ordered{kObjectType};
+    ordered.ReserveObject(2);
     ordered.AddMember("a", Value(1));
     ordered.AddMember("b", Value(2));
     CHECK(ordered == reordered);
+    const Value copied = ordered;
+    CHECK(copied == reordered);
 
     // Round-trip serialization
     const std::string serialized = SerializeJSON(root, true);

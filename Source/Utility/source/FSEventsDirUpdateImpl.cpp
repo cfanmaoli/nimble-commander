@@ -39,7 +39,7 @@ static std::string GetRealPath(std::string_view _path_in)
     return path_out;
 }
 
-static void StopAndReleaseStreamOnEventsQueue(FSEventStreamRef _stream)
+static void StopAndReleaseStream(FSEventStreamRef _stream)
 {
     if( _stream == nullptr )
         return;
@@ -52,6 +52,7 @@ FSEventsDirUpdateImpl::FSEventsDirUpdateImpl()
 {
     const auto attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
     m_EventsQueue = dispatch_queue_create("com.nimblecommander.fsevents-dir-update", attr);
+    m_TeardownQueue = dispatch_queue_create("com.nimblecommander.fsevents-dir-update.teardown", attr);
 }
 
 static bool IsDirPathOnVolume(std::string_view _path, std::string_view _mount) noexcept
@@ -90,18 +91,27 @@ FSEventsDirUpdateImpl::~FSEventsDirUpdateImpl()
         m_Watches.clear();
         m_TicketToPath.clear();
     }
-    if( m_EventsQueue != nullptr ) {
+    if( m_TeardownQueue != nullptr ) {
         const auto tear_down = [&watches] {
             for( const auto &watch : watches ) {
                 if( watch->stream != nullptr ) {
-                    StopAndReleaseStreamOnEventsQueue(watch->stream);
+                    StopAndReleaseStream(watch->stream);
                     watch->stream = nullptr;
                 }
             }
         };
-        dispatch_sync(m_EventsQueue, ^{
+        dispatch_sync(m_TeardownQueue, ^{
           tear_down();
         });
+#if !OS_OBJECT_USE_OBJC
+        dispatch_release(m_TeardownQueue);
+#endif
+        m_TeardownQueue = nullptr;
+    }
+    if( m_EventsQueue != nullptr ) {
+        dispatch_sync(m_EventsQueue,
+                      ^{
+                      });
 #if !OS_OBJECT_USE_OBJC
         dispatch_release(m_EventsQueue);
 #endif
@@ -165,7 +175,7 @@ void FSEventsDirUpdateImpl::FSEventsDirUpdateCallback([[maybe_unused]] ConstFSEv
                                                       [[maybe_unused]] const FSEventStreamEventId _ids[])
 {
     const auto &watch_ptr = *static_cast<const std::shared_ptr<WatchData> *>(_user_data);
-    if( !watch_ptr )
+    if( !watch_ptr || watch_ptr->cancelled.load(std::memory_order_acquire) )
         return;
 
     const char **const paths = reinterpret_cast<const char **>(_paths);
@@ -217,6 +227,8 @@ void FSEventsDirUpdateImpl::FSEventsDirUpdateCallback([[maybe_unused]] ConstFSEv
 
     auto shared_watch = watch_ptr;
     dispatch_to_main_queue([shared_watch = std::move(shared_watch), changed_names = std::move(changed_names)] {
+        if( shared_watch->cancelled.load(std::memory_order_acquire) )
+            return;
         // Snapshot currently registered handlers on the main queue right before invoking them so a
         // ticket removed via RemoveWatchPathWithTicket() never fires stale callbacks afterward,
         // including if handler A unregisters handler B reentrantly during this dispatch.
@@ -332,7 +344,8 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
         FSEventStreamSetDispatchQueue(stream, m_EventsQueue);
         if( !FSEventStreamStart(stream) ) {
             Log::Error("FSEventStreamStart failed to start");
-            StopAndReleaseStreamOnEventsQueue(stream);
+            new_watch->cancelled.store(true, std::memory_order_release);
+            StopAndReleaseStream(stream);
             return;
         }
         new_watch->stream = stream;
@@ -351,8 +364,25 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
                 m_TicketToPath.emplace(ticket, dir_path);
             }
         }
-        if( duplicate )
-            StopAndReleaseStreamOnEventsQueue(stream);
+        if( duplicate ) {
+            new_watch->cancelled.store(true, std::memory_order_release);
+            if( m_TeardownQueue != nullptr ) {
+                auto *const holder = new std::shared_ptr<WatchData>(std::move(new_watch));
+                dispatch_async_f(
+                    m_TeardownQueue, holder, +[](void *_raw) {
+                        const std::unique_ptr<std::shared_ptr<WatchData>> watch{
+                            static_cast<std::shared_ptr<WatchData> *>(_raw)};
+                        if( (*watch)->stream != nullptr ) {
+                            StopAndReleaseStream((*watch)->stream);
+                            (*watch)->stream = nullptr;
+                        }
+                    });
+            }
+            else {
+                StopAndReleaseStream(stream);
+                new_watch->stream = nullptr;
+            }
+        }
         started = true;
     };
     dispatch_sync(m_EventsQueue, ^{
@@ -438,14 +468,14 @@ void FSEventsDirUpdateImpl::RemoveWatchPathWithTicket(uint64_t _ticket)
             m_Watches.erase(watch_it);
         }
     }
-    if( watch_to_stop && m_EventsQueue != nullptr ) {
+    if( watch_to_stop && m_TeardownQueue != nullptr ) {
         auto *const holder = new std::shared_ptr<WatchData>(std::move(watch_to_stop));
         dispatch_async_f(
-            m_EventsQueue, holder, +[](void *_raw) {
+            m_TeardownQueue, holder, +[](void *_raw) {
                 const std::unique_ptr<std::shared_ptr<WatchData>> watch{
                     static_cast<std::shared_ptr<WatchData> *>(_raw)};
                 if( (*watch)->stream != nullptr ) {
-                    StopAndReleaseStreamOnEventsQueue((*watch)->stream);
+                    StopAndReleaseStream((*watch)->stream);
                     (*watch)->stream = nullptr;
                 }
             });

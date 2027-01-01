@@ -5,41 +5,50 @@
 
 namespace nc::panel::actions {
 
-static const auto g_SortAscImage = [NSImage imageNamed:@"NSAscendingSortIndicator"];
-static const auto g_SortDescImage = [NSImage imageNamed:@"NSDescendingSortIndicator"];
+static NSImage *SortAscImage() noexcept
+{
+    static NSImage *const image = [NSImage imageNamed:@"NSAscendingSortIndicator"];
+    return image;
+}
+
+static NSImage *SortDescImage() noexcept
+{
+    static NSImage *const image = [NSImage imageNamed:@"NSDescendingSortIndicator"];
+    return image;
+}
 
 static NSImage *ImageFromSortMode(data::SortMode::Mode _mode)
 {
     // NOLINTBEGIN(bugprone-branch-clone)
     switch( _mode ) {
         case data::SortMode::SortByName:
-            return g_SortAscImage;
+            return SortAscImage();
         case data::SortMode::SortByNameRev:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortByExt:
-            return g_SortAscImage;
+            return SortAscImage();
         case data::SortMode::SortByExtRev:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortBySize:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortBySizeRev:
-            return g_SortAscImage;
+            return SortAscImage();
         case data::SortMode::SortByBirthTime:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortByBirthTimeRev:
-            return g_SortAscImage;
+            return SortAscImage();
         case data::SortMode::SortByModTime:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortByModTimeRev:
-            return g_SortAscImage;
+            return SortAscImage();
         case data::SortMode::SortByAddTime:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortByAddTimeRev:
-            return g_SortAscImage;
+            return SortAscImage();
         case data::SortMode::SortByAccessTime:
-            return g_SortDescImage;
+            return SortDescImage();
         case data::SortMode::SortByAccessTimeRev:
-            return g_SortAscImage;
+            return SortAscImage();
         default:
             return nil;
     }

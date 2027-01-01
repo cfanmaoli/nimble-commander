@@ -13,7 +13,7 @@ class ExtensionsWhitelistImpl : public ExtensionsWhitelist
 public:
     ExtensionsWhitelistImpl(const nc::utility::UTIDB &_uti_db, const std::vector<std::string> &_allowed_utis);
     ~ExtensionsWhitelistImpl() override;
-    bool AllowExtension(const std::string &_extension) const override;
+    bool AllowExtension(std::string_view _extension) const override;
 
 private:
     using WhitelistStorage =

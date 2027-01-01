@@ -1,6 +1,7 @@
 // Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CopyingJob.h"
 #include "CopyingJobInternal.h"
+#include "../NativeBulkScan.h"
 #include "../Statistics.h"
 #include "Helpers.h"
 #include "NativeFSHelpers.h"
@@ -94,6 +95,26 @@ void CopyingJob::Perform()
     }
     m_PathCompositionType = composition_type;
 
+    if( m_NativeFSManager ) {
+        // APFS Volume Groups (e.g. "/" and "/System/Volumes/Data" on macOS 10.15+) share a
+        // logical st_dev across distinct mounts. Never key m_VolumeInfoCache by a colliding dev_t.
+        m_AmbiguousDevIds.clear();
+        const auto volumes = m_NativeFSManager->Volumes();
+        std::vector<dev_t> seen_devs;
+        seen_devs.reserve(volumes.size());
+        for( const auto &vol : volumes ) {
+            if( !vol || vol->basic.dev_id == 0 )
+                continue;
+            if( std::ranges::find(seen_devs, vol->basic.dev_id) != seen_devs.end() ) {
+                if( std::ranges::find(m_AmbiguousDevIds, vol->basic.dev_id) == m_AmbiguousDevIds.end() )
+                    m_AmbiguousDevIds.push_back(vol->basic.dev_id);
+            }
+            else {
+                seen_devs.push_back(vol->basic.dev_id);
+            }
+        }
+    }
+
     if( m_IsDestinationHostNative ) {
         const auto fs_info = copying::FindFirstFSInfoUpToRoot(*m_NativeFSManager, m_DestinationPath);
         if( !fs_info ) {
@@ -101,6 +122,8 @@ void CopyingJob::Perform()
             return;
         }
         m_DestinationNativeFSInfo = fs_info;
+        if( IsCacheableDevId(fs_info->basic.dev_id) )
+            m_VolumeInfoCache.emplace_back(fs_info->basic.dev_id, fs_info);
     }
 
     auto [scan_result, source_db] = ScanSourceItems();
@@ -234,13 +257,8 @@ void CopyingJob::ProcessItems()
             return;
     }
 
-    // Do a permissions fixup if required afterwards
-    ApplyPermissionFixups();
-    if( BlockIfPaused(); IsStopped() )
-        return;
-
-    // Do a timestamp fixup if required afterwards
-    ApplyTimestampsFixups();
+    // Apply permissions and timestamps fixups in a single reverse pass over directories
+    ApplyDirectoryMetadataFixups();
     if( BlockIfPaused(); IsStopped() )
         return;
 
@@ -317,10 +335,8 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number, bool &_subtre
     });
     const auto is_same_native_volume = [&]() {
         assert(m_NativeFSManager);
-        const auto src_fsinfo = m_NativeFSManager->VolumeFromPath(source_path);
-        if( src_fsinfo == nullptr )
-            return false;
-        return src_fsinfo == m_DestinationNativeFSInfo;
+        const auto src_fsinfo = VolumeInfoForDevPath(m_SourceItems.ItemDev(_item_number), source_path);
+        return utility::NativeFSManager::SameVolume(src_fsinfo, m_DestinationNativeFSInfo);
     };
 
     StepResult step_result = StepResult::Stop;
@@ -478,8 +494,8 @@ CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
                 dynamic_cast<vfs::NativeHost &>(*m_DestinationHost), _source_path, _destination_path);
         }
         else { // move
-            const auto src_fs_info = m_NativeFSManager->VolumeFromPath(_source_path);
-            const auto same_volume = src_fs_info == m_DestinationNativeFSInfo;
+            const auto src_fs_info = VolumeInfoForDevPath(m_SourceItems.ItemDev(_source_index), _source_path);
+            const auto same_volume = utility::NativeFSManager::SameVolume(src_fs_info, m_DestinationNativeFSInfo);
             if( same_volume ) { // rename
                 const auto rename_result = RenameNativeDirectory(dynamic_cast<vfs::NativeHost &>(*m_DestinationHost),
                                                                  _source_path,
@@ -613,6 +629,7 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
         }
     };
     const auto stat_flags = m_Options.preserve_symlinks ? VFSFlags::F_NoFollow : 0;
+    std::vector<char> bulk_scratch;
 
     for( auto &i : m_VFSListingItems ) {
         if( BlockIfPaused(); IsStopped() )
@@ -621,15 +638,210 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
         const auto host_indx = db.InsertOrFindHost(i.Host());
         auto &host = db.Host(host_indx);
         const auto base_dir_indx = db.InsertOrFindBaseDir(i.Directory());
+        const bool can_bulk_scan = CanUseNativeBulkScan(host);
         std::vector<std::pair<int32_t, uint64_t>> active_dirs;
-        std::function<StepResult(int _parent_ind,
-                                 const std::string &_full_relative_path,
-                                 const std::string &_item_name)> // need function holder for recursion to work
-            scan_item =
-                [this, &db, &mark_incomplete, stat_flags, host_indx, &host, base_dir_indx, &active_dirs, &scan_item](
-                    int _parent_ind,
-                    const std::string &_full_relative_path,
-                    const std::string &_item_name) -> StepResult {
+
+        std::function<StepResult(int, const std::string &, const std::string &, const VFSStat &)> process_entry;
+        std::function<StepResult(int, const std::string &, const std::string &)> scan_item;
+
+        process_entry = [this,
+                         &db,
+                         &mark_incomplete,
+                         stat_flags,
+                         host_indx,
+                         &host,
+                         base_dir_indx,
+                         can_bulk_scan,
+                         &bulk_scratch,
+                         &active_dirs,
+                         &process_entry,
+                         &scan_item](int _parent_ind,
+                                     const std::string &_full_relative_path,
+                                     const std::string &_item_name,
+                                     const VFSStat &_st) -> StepResult {
+            const std::string path = db.BaseDir(base_dir_indx) + _full_relative_path;
+
+            if( S_ISREG(_st.mode) ) {
+                // check if file is an external EA
+                const auto *const src_fs_man =
+                    host.IsNativeFS() ? &dynamic_cast<vfs::NativeHost &>(host).NativeFSManager() : m_NativeFSManager;
+                if( src_fs_man != nullptr &&
+                    copying::IsAnExternalExtenedAttributesStorage(host, path, _item_name, _st, src_fs_man) )
+                    // we're skipping "._xxx" files as they are processed by OS itself
+                    // when we copy xattrs
+                    return StepResult::Ok;
+
+                db.InsertItem(host_indx, base_dir_indx, _parent_ind, _item_name, _st);
+            }
+            else if( S_ISLNK(_st.mode) ) {
+                db.InsertItem(host_indx, base_dir_indx, _parent_ind, _item_name, _st);
+            }
+            else if( S_ISDIR(_st.mode) ) {
+                bool tracked_dir_identity = false;
+                if( !m_Options.preserve_symlinks && _st.meaning.inode && _st.inode != 0 ) {
+                    const std::pair<int32_t, uint64_t> dir_id{_st.dev, _st.inode};
+                    if( std::ranges::find(active_dirs, dir_id) != active_dirs.end() ) {
+                        switch( m_OnCantAccessSourceItem(Error{Error::POSIX, ELOOP}, path, host) ) {
+                            case CantAccessSourceItemResolution::Skip:
+                            case CantAccessSourceItemResolution::Retry:
+                                mark_incomplete(_parent_ind);
+                                return StepResult::Skipped;
+                            case CantAccessSourceItemResolution::Stop:
+                                return StepResult::Stop;
+                        }
+                    }
+                    active_dirs.push_back(dir_id);
+                    tracked_dir_identity = true;
+                }
+                const auto pop_active_dir = at_scope_end([&] {
+                    if( tracked_dir_identity )
+                        active_dirs.pop_back();
+                });
+
+                const int my_indx = db.InsertItem(host_indx, base_dir_indx, _parent_ind, _item_name, _st);
+
+                bool should_go_inside = m_Options.docopy;
+                if( !should_go_inside ) {
+                    // if we're not copying - need to check if vfs is the same.
+                    // comparing hosts by their addresses, which is NOT GREAT at all
+                    if( &host != &*m_DestinationHost )
+                        should_go_inside = true;
+                }
+                if( !should_go_inside ) {
+                    // check if we're on the same native volume
+                    if( m_IsDestinationHostNative &&
+                        !utility::NativeFSManager::SameVolume(
+                            m_DestinationNativeFSInfo,
+                            VolumeInfoForDevPath(_st.meaning.dev ? static_cast<dev_t>(_st.dev) : 0, path)) )
+                        should_go_inside = true;
+                }
+                if( !should_go_inside ) {
+                    // if we're renaming, and there's a destination file already
+                    if( !m_IsSingleDirectoryCaseRenaming ) {
+                        const auto dest_path = ComposeDestinationNameForItemInDB(my_indx, db);
+                        const bool is_case_rename =
+                            !m_DestinationHost->IsCaseSensitiveAtPath(dest_path) && LowercaseEqual(path, dest_path);
+                        if( !is_case_rename && m_DestinationHost->Stat(dest_path, VFSFlags::F_NoFollow).has_value() )
+                            should_go_inside = true;
+                    }
+                }
+
+                if( should_go_inside ) {
+                    bool bulk_handled = false;
+                    if( can_bulk_scan ) {
+                        while( true ) {
+                            auto bulk = ReadNativeDirBulk(
+                                path, BulkScanAttrs::Basic, !m_Options.preserve_symlinks, bulk_scratch, [this] {
+                                    if( BlockIfPaused(); IsStopped() )
+                                        return true;
+                                    return false;
+                                });
+                            if( bulk.status == BulkScanStatus::Cancelled || IsStopped() )
+                                return StepResult::Stop;
+                            if( bulk.status == BulkScanStatus::Unsupported )
+                                break; // fall back to IterateDirectoryListing + Stat
+                            if( bulk.status == BulkScanStatus::AccessError ) {
+                                switch( m_OnCantAccessSourceItem(Error{Error::POSIX, bulk.error_code}, path, host) ) {
+                                    case CantAccessSourceItemResolution::Skip:
+                                        mark_incomplete(my_indx);
+                                        return StepResult::Skipped;
+                                    case CantAccessSourceItemResolution::Stop:
+                                        return StepResult::Stop;
+                                    case CantAccessSourceItemResolution::Retry:
+                                        continue;
+                                }
+                            }
+
+                            bulk_handled = true;
+                            for( auto &entry : bulk.entries ) {
+                                if( BlockIfPaused(); IsStopped() )
+                                    return StepResult::Stop;
+
+                                const std::string child_rel = fmt::format("{}/{}", _full_relative_path, entry.name);
+                                if( entry.error != 0 ) {
+                                    const std::string child_path = db.BaseDir(base_dir_indx) + child_rel;
+                                    Error err{Error::POSIX, entry.error};
+                                    bool resolved = false;
+                                    while( true ) {
+                                        switch( m_OnCantAccessSourceItem(err, child_path, host) ) {
+                                            case CantAccessSourceItemResolution::Skip:
+                                                mark_incomplete(my_indx);
+                                                break;
+                                            case CantAccessSourceItemResolution::Stop:
+                                                return StepResult::Stop;
+                                            case CantAccessSourceItemResolution::Retry: {
+                                                const std::expected<VFSStat, Error> exp_st =
+                                                    host.Stat(child_path, stat_flags);
+                                                if( exp_st ) {
+                                                    entry.stat = *exp_st;
+                                                    resolved = true;
+                                                    break;
+                                                }
+                                                err = exp_st.error();
+                                                continue;
+                                            }
+                                        }
+                                        break;
+                                    }
+                                    if( !resolved )
+                                        continue;
+                                }
+
+                                const auto sub_result = process_entry(my_indx, child_rel, entry.name, entry.stat);
+                                if( sub_result == StepResult::Stop )
+                                    return StepResult::Stop;
+                            }
+                            break;
+                        }
+                    }
+
+                    if( !bulk_handled ) {
+                        std::vector<std::string> dir_ents;
+                        while( true ) {
+                            const auto callback = [&](auto &_) {
+                                // A single huge directory can take a long time to enumerate. Check for
+                                // pause/stop here as well, not only between directories.
+                                if( BlockIfPaused(); IsStopped() )
+                                    return false;
+                                dir_ents.emplace_back(_.name);
+                                return true;
+                            };
+                            const std::expected<void, Error> rc = host.IterateDirectoryListing(path, callback);
+                            if( IsStopped() )
+                                return StepResult::Stop;
+                            if( rc )
+                                break;
+                            switch( m_OnCantAccessSourceItem(rc.error(), path, host) ) {
+                                case CantAccessSourceItemResolution::Skip:
+                                    mark_incomplete(my_indx);
+                                    return StepResult::Skipped;
+                                case CantAccessSourceItemResolution::Stop:
+                                    return StepResult::Stop;
+                                case CantAccessSourceItemResolution::Retry:
+                                    continue;
+                            }
+                        }
+
+                        for( auto &entry : dir_ents ) {
+                            if( BlockIfPaused(); IsStopped() )
+                                return StepResult::Stop;
+
+                            // go into recursion
+                            const auto sub_result =
+                                scan_item(my_indx, fmt::format("{}/{}", _full_relative_path, entry), entry);
+                            if( sub_result == StepResult::Stop )
+                                return StepResult::Stop;
+                        }
+                    }
+                }
+            }
+
+            return StepResult::Ok;
+        };
+
+        scan_item =
+            [this, &db, &mark_incomplete, stat_flags, &host, base_dir_indx, &process_entry](
+                int _parent_ind, const std::string &_full_relative_path, const std::string &_item_name) -> StepResult {
             // compose a full path for current entry
             const std::string path = db.BaseDir(base_dir_indx) + _full_relative_path;
 
@@ -652,110 +864,7 @@ std::tuple<CopyingJob::StepResult, copying::SourceItems> CopyingJob::ScanSourceI
                 }
             }
 
-            if( S_ISREG(st.mode) ) {
-                // check if file is an external EA
-                const auto *const src_fs_man =
-                    host.IsNativeFS() ? &dynamic_cast<vfs::NativeHost &>(host).NativeFSManager() : m_NativeFSManager;
-                if( src_fs_man != nullptr &&
-                    copying::IsAnExternalExtenedAttributesStorage(host, path, _item_name, st, src_fs_man) )
-                    // we're skipping "._xxx" files as they are processed by OS itself
-                    // when we copy xattrs
-                    return StepResult::Ok;
-
-                db.InsertItem(host_indx, base_dir_indx, _parent_ind, _item_name, st);
-            }
-            else if( S_ISLNK(st.mode) ) {
-                db.InsertItem(host_indx, base_dir_indx, _parent_ind, _item_name, st);
-            }
-            else if( S_ISDIR(st.mode) ) {
-                bool tracked_dir_identity = false;
-                if( !m_Options.preserve_symlinks && st.meaning.inode && st.inode != 0 ) {
-                    const std::pair<int32_t, uint64_t> dir_id{st.dev, st.inode};
-                    if( std::ranges::find(active_dirs, dir_id) != active_dirs.end() ) {
-                        switch( m_OnCantAccessSourceItem(Error{Error::POSIX, ELOOP}, path, host) ) {
-                            case CantAccessSourceItemResolution::Skip:
-                            case CantAccessSourceItemResolution::Retry:
-                                mark_incomplete(_parent_ind);
-                                return StepResult::Skipped;
-                            case CantAccessSourceItemResolution::Stop:
-                                return StepResult::Stop;
-                        }
-                    }
-                    active_dirs.push_back(dir_id);
-                    tracked_dir_identity = true;
-                }
-                const auto pop_active_dir = at_scope_end([&] {
-                    if( tracked_dir_identity )
-                        active_dirs.pop_back();
-                });
-
-                const int my_indx = db.InsertItem(host_indx, base_dir_indx, _parent_ind, _item_name, st);
-
-                bool should_go_inside = m_Options.docopy;
-                if( !should_go_inside ) {
-                    // if we're not copying - need to check if vfs is the same.
-                    // comparing hosts by their addresses, which is NOT GREAT at all
-                    if( &host != &*m_DestinationHost )
-                        should_go_inside = true;
-                }
-                if( !should_go_inside ) {
-                    // check if we're on the same native volume
-                    if( m_IsDestinationHostNative &&
-                        m_DestinationNativeFSInfo != m_NativeFSManager->VolumeFromPath(path) )
-                        should_go_inside = true;
-                }
-                if( !should_go_inside ) {
-                    // if we're renaming, and there's a destination file already
-                    if( !m_IsSingleDirectoryCaseRenaming ) {
-                        const auto dest_path = ComposeDestinationNameForItemInDB(my_indx, db);
-                        const bool is_case_rename =
-                            !m_DestinationHost->IsCaseSensitiveAtPath(dest_path) && LowercaseEqual(path, dest_path);
-                        if( !is_case_rename && m_DestinationHost->Stat(dest_path, VFSFlags::F_NoFollow).has_value() )
-                            should_go_inside = true;
-                    }
-                }
-
-                if( should_go_inside ) {
-                    std::vector<std::string> dir_ents;
-                    while( true ) {
-                        const auto callback = [&](auto &_) {
-                            // A single huge directory can take a long time to enumerate. Check for
-                            // pause/stop here as well, not only between directories.
-                            if( BlockIfPaused(); IsStopped() )
-                                return false;
-                            dir_ents.emplace_back(_.name);
-                            return true;
-                        };
-                        const std::expected<void, Error> rc = host.IterateDirectoryListing(path, callback);
-                        if( IsStopped() )
-                            return StepResult::Stop;
-                        if( rc )
-                            break;
-                        switch( m_OnCantAccessSourceItem(rc.error(), path, host) ) {
-                            case CantAccessSourceItemResolution::Skip:
-                                mark_incomplete(my_indx);
-                                return StepResult::Skipped;
-                            case CantAccessSourceItemResolution::Stop:
-                                return StepResult::Stop;
-                            case CantAccessSourceItemResolution::Retry:
-                                continue;
-                        }
-                    }
-
-                    for( auto &entry : dir_ents ) {
-                        if( BlockIfPaused(); IsStopped() )
-                            return StepResult::Stop;
-
-                        // go into recursion
-                        const auto sub_result =
-                            scan_item(my_indx, fmt::format("{}/{}", _full_relative_path, entry), entry);
-                        if( sub_result == StepResult::Stop )
-                            return StepResult::Stop;
-                    }
-                }
-            }
-
-            return StepResult::Ok;
+            return process_entry(_parent_ind, _full_relative_path, _item_name, st);
         };
 
         const std::string item_filename{i.Filename()};
@@ -797,11 +906,28 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
     auto &io = routedio::RoutedIO::Default;
 
     // Single-syscall APFS clone fast path before opening source_fd: when copying (not moving) a
-    // local non-dataless regular file to a nonexistent destination on the same APFS volume with
-    // full metadata preservation, clonefileat() avoids open/fstat/fcntl/close overhead completely.
-    if( m_Options.docopy && m_Options.verification == CopyingOptions::ChecksumVerification::Never &&
-        m_Options.copy_xattrs && m_Options.copy_file_times && m_Options.copy_unix_flags && m_Options.copy_unix_owners &&
-        !io.isrouted() && m_DestinationNativeFSInfo && m_DestinationNativeFSInfo->mount_flags.local ) {
+    // local non-dataless regular file to a nonexistent destination on the same clone-capable volume
+    // with full metadata preservation, clonefileat() avoids open/fstat/fcntl/close overhead.
+    // Gated on destination clone capability and same-volume check to avoid doomed syscalls on
+    // cross-volume or non-APFS (exFAT/HFS+) copies.
+    const auto can_try_quick_clone = [&]() -> bool {
+        if( !m_Options.docopy || m_Options.verification != CopyingOptions::ChecksumVerification::Never ||
+            !m_Options.copy_xattrs || !m_Options.copy_file_times || !m_Options.copy_unix_flags ||
+            !m_Options.copy_unix_owners || io.isrouted() || !m_DestinationNativeFSInfo ||
+            !m_DestinationNativeFSInfo->mount_flags.local || !m_DestinationNativeFSInfo->interfaces.clone )
+            return false;
+        if( m_CurrentlyProcessingSourceItemIndex >= 0 &&
+            m_CurrentlyProcessingSourceItemIndex < m_SourceItems.ItemsAmount() ) {
+            const dev_t scanned_dev = m_SourceItems.ItemDev(m_CurrentlyProcessingSourceItemIndex);
+            if( scanned_dev != 0 ) {
+                const auto src_vol = VolumeInfoForDevPath(scanned_dev, _src_path);
+                if( !utility::NativeFSManager::SameVolume(src_vol, m_DestinationNativeFSInfo) )
+                    return false;
+            }
+        }
+        return true;
+    };
+    if( can_try_quick_clone() ) {
         struct stat quick_src_st{};
         if( ::lstat(_src_path.c_str(), &quick_src_st) == 0 && S_ISREG(quick_src_st.st_mode) &&
             (quick_src_st.st_flags & (SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE)) == 0 &&
@@ -843,10 +969,12 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
 
     TurnIntoBlockingOrThrow(source_fd);
 
-    // get information about source file
-    struct stat src_stat_buffer;
+    // Query live open-FD metadata + EF_NO_XATTRS + ATTR_CMN_EXTENDED_SECURITY in one syscall
+    // (falling back cleanly to fstat() with conservative hints if fgetattrlist() is unavailable).
+    NativeFDStatWithHints src_stat_hints{};
+    struct stat &src_stat_buffer = src_stat_hints.st;
     while( true ) {
-        const auto rc = fstat(source_fd, &src_stat_buffer);
+        const auto rc = FStatNativeFDWithHints(source_fd, src_stat_hints);
         if( rc == 0 )
             break;
         switch( m_OnCantAccessSourceItem(Error{Error::POSIX, errno}, _src_path, _native_host) ) {
@@ -868,7 +996,7 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         while( true ) {
             source_fd = io.open(_src_path.c_str(), O_RDONLY);
             if( source_fd >= 0 ) {
-                if( fstat(source_fd, &src_stat_buffer) == 0 ) {
+                if( FStatNativeFDWithHints(source_fd, src_stat_hints) == 0 ) {
                     if( (src_stat_buffer.st_flags & SF_DATALESS) == 0 || src_stat_buffer.st_size > 0 )
                         break;
                     errno = EIO;
@@ -1013,7 +1141,8 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
     // staging, it can also safely replace an existing destination atomically via rename().
     if( may_use_clone && m_Options.docopy && m_Options.verification == CopyingOptions::ChecksumVerification::Never &&
         m_Options.copy_xattrs && m_Options.copy_file_times && m_Options.copy_unix_flags && m_Options.copy_unix_owners &&
-        !io.isrouted() && src_fs_info_holder == m_DestinationNativeFSInfo && !was_dataless &&
+        !io.isrouted() && m_DestinationNativeFSInfo && m_DestinationNativeFSInfo->interfaces.clone &&
+        utility::NativeFSManager::SameVolume(src_fs_info_holder, m_DestinationNativeFSInfo) && !was_dataless &&
         (src_stat_buffer.st_flags & (SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE)) == 0 &&
         (src_stat_buffer.st_mode & (S_ISUID | S_ISGID)) == 0 ) {
         if( fclonefileat(source_fd, AT_FDCWD, write_target_path.c_str(), CLONE_ACL) == 0 ) {
@@ -1094,9 +1223,9 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
 
     // find fs info for destination file.
     struct stat dst_fd_stat{};
-    const auto dst_fs_info_holder = (fstat(destination_fd, &dst_fd_stat) == 0)
-                                        ? VolumeInfoForDev(dst_fd_stat.st_dev, destination_fd)
-                                        : m_NativeFSManager->VolumeFromFD(destination_fd);
+    const bool have_dst_fd_stat = (fstat(destination_fd, &dst_fd_stat) == 0);
+    const auto dst_fs_info_holder = have_dst_fd_stat ? VolumeInfoForDev(dst_fd_stat.st_dev, destination_fd)
+                                                     : m_NativeFSManager->VolumeFromFD(destination_fd);
     if( !dst_fs_info_holder )
         return StepResult::Stop; // something VERY BAD has happened, can't go on
     auto &dst_fs_info = *dst_fs_info_holder;
@@ -1304,13 +1433,15 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         std::ignore = ftruncate(destination_fd, static_cast<off_t>(initial_writing_offset + destination_bytes_written));
     }
 
-    // Copy xattrs (staged/new files start clean so no EraseXattrs needed)
-    if( m_Options.copy_xattrs && do_copy_xattrs ) {
+    // Copy xattrs (staged/new files start clean so no EraseXattrs needed; skip flistxattr when
+    // the kernel confirmed EF_NO_XATTRS on the already-open source_fd).
+    if( m_Options.copy_xattrs && do_copy_xattrs && !src_stat_hints.known_no_xattrs ) {
         CopyXattrsFromNativeFDToNativeFD(source_fd, destination_fd);
     }
 
-    // Copy extended ACLs if present (never clobber existing destination ACL in Append mode)
-    if( m_Options.copy_unix_flags && do_set_unix_flags ) {
+    // Copy extended ACLs if present (never clobber existing destination ACL in Append mode; skip
+    // acl_get_fd_np when live fgetattrlist confirmed no ATTR_CMN_EXTENDED_SECURITY).
+    if( m_Options.copy_unix_flags && do_set_unix_flags && !src_stat_hints.known_no_acl ) {
         if( acl_t acl = acl_get_fd_np(source_fd, ACL_TYPE_EXTENDED) ) {
             const auto free_acl = at_scope_end([acl] { acl_free(acl); });
             std::ignore = acl_set_fd_np(destination_fd, acl, ACL_TYPE_EXTENDED);
@@ -1325,7 +1456,9 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
     }
 
     // Apply ownership BEFORE fchmod so POSIX chown does not strip S_ISUID / S_ISGID bits.
-    if( m_Options.copy_unix_owners ) {
+    // Skip no-op chown when destination_fd already has exact source uid/gid.
+    if( m_Options.copy_unix_owners && (!have_dst_fd_stat || src_stat_buffer.st_uid != dst_fd_stat.st_uid ||
+                                       src_stat_buffer.st_gid != dst_fd_stat.st_gid) ) {
         if( io.isrouted() )
             io.lchown(write_target_path.c_str(), src_stat_buffer.st_uid, src_stat_buffer.st_gid);
         else
@@ -1696,9 +1829,9 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
     // find fs info for destination file (cached by dev_t).
     assert(m_NativeFSManager);
     struct stat dst_fd_stat{};
-    const auto dst_fs_info_holder = (fstat(destination_fd, &dst_fd_stat) == 0)
-                                        ? VolumeInfoForDev(dst_fd_stat.st_dev, destination_fd)
-                                        : m_NativeFSManager->VolumeFromFD(destination_fd);
+    const bool have_dst_fd_stat = (fstat(destination_fd, &dst_fd_stat) == 0);
+    const auto dst_fs_info_holder = have_dst_fd_stat ? VolumeInfoForDev(dst_fd_stat.st_dev, destination_fd)
+                                                     : m_NativeFSManager->VolumeFromFD(destination_fd);
     if( !dst_fs_info_holder )
         return StepResult::Stop; // something VERY BAD has happened, can't go on
     auto &dst_fs_info = *dst_fs_info_holder;
@@ -1883,8 +2016,9 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
         do_set_times = false;
     }
 
-    // change ownership before fchmod so S_ISUID / S_ISGID bits are preserved
-    if( m_Options.copy_unix_owners ) {
+    // change ownership before fchmod so S_ISUID / S_ISGID bits are preserved; skip no-op chown.
+    if( m_Options.copy_unix_owners && (!have_dst_fd_stat || src_stat_buffer.uid != dst_fd_stat.st_uid ||
+                                       src_stat_buffer.gid != dst_fd_stat.st_gid) ) {
         if( io.isrouted() )
             io.lchown(write_target_path.c_str(), src_stat_buffer.uid, src_stat_buffer.gid);
         else
@@ -2558,17 +2692,20 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
                     return {StepResult::Ok, SourceItemAftermath::NoChanges};
                 const auto clean_dst_fd = at_scope_end([&] { close(dst_fd); });
 
-                struct stat src_stat;
-                if( fstat(src_fd, &src_stat) != 0 )
+                NativeFDStatWithHints src_stat_hints{};
+                if( FStatNativeFDWithHints(src_fd, src_stat_hints) != 0 )
                     return {StepResult::Ok, SourceItemAftermath::NoChanges};
+                const struct stat &src_stat = src_stat_hints.st;
 
-                if( m_Options.copy_xattrs )
+                if( m_Options.copy_xattrs && !src_stat_hints.known_no_xattrs )
                     CopyXattrsFromNativeFDToNativeFD(src_fd, dst_fd);
 
+                DirectoryMetadataFixup dir_fixup;
+                dir_fixup.path = std::filesystem::path{_dst_path};
+
                 if( m_Options.copy_unix_flags ) {
-                    const mode_t mode = src_stat.st_mode & copying::g_ChModMask;
-                    m_TargetPermissionsFixupEpilogue.push_back(
-                        {.path = std::filesystem::path{_dst_path}, .mode = mode});
+                    dir_fixup.mode = src_stat.st_mode & copying::g_ChModMask;
+                    dir_fixup.has_mode = true;
                     const uint32_t safe_flags =
                         src_stat.st_flags & ~static_cast<uint32_t>(SF_DATALESS | UF_IMMUTABLE | SF_IMMUTABLE);
                     if( safe_flags != 0 ) {
@@ -2584,16 +2721,28 @@ CopyingJob::RenameNativeDirectory(vfs::NativeHost &_native_host,
                     }
                 }
 
-                if( m_Options.copy_unix_owners )
-                    io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+                if( m_Options.copy_unix_owners ) {
+                    struct stat dst_fd_stat{};
+                    const bool have_dst_stat = (fstat(dst_fd, &dst_fd_stat) == 0);
+                    if( !have_dst_stat || src_stat.st_uid != dst_fd_stat.st_uid ||
+                        src_stat.st_gid != dst_fd_stat.st_gid ) {
+                        if( io.isrouted() )
+                            io.lchown(_dst_path.c_str(), src_stat.st_uid, src_stat.st_gid);
+                        else
+                            fchown(dst_fd, src_stat.st_uid, src_stat.st_gid);
+                    }
+                }
 
                 if( m_Options.copy_file_times ) {
-                    m_TargetTimestampFixupEpilogue.push_back({.path = std::filesystem::path{_dst_path},
-                                                              .atime = src_stat.st_atimespec,
-                                                              .mtime = src_stat.st_mtimespec,
-                                                              .ctime = src_stat.st_ctimespec,
-                                                              .btime = src_stat.st_birthtimespec});
+                    dir_fixup.atime = src_stat.st_atimespec;
+                    dir_fixup.mtime = src_stat.st_mtimespec;
+                    dir_fixup.ctime = src_stat.st_ctimespec;
+                    dir_fixup.btime = src_stat.st_birthtimespec;
+                    dir_fixup.has_times = true;
                 }
+
+                if( dir_fixup.has_mode || dir_fixup.has_times )
+                    m_TargetDirMetadataFixupEpilogue.emplace_back(std::move(dir_fixup));
 
                 return {StepResult::Ok, SourceItemAftermath::NeedsToBeDeleted};
             }
@@ -3055,26 +3204,59 @@ CopyingJob::StepResult CopyingJob::VerifyCopiedFile(const copying::ChecksumExpec
         }
     }
     uint64_t szleft = *sz;
-    void *buf = m_Buffers[0].get();
     const uint64_t buf_sz = m_BufferSize;
+    uint8_t *cur_buf = m_Buffers[0].get();
+    uint8_t *next_buf = m_Buffers[1].get();
 
-    while( szleft > 0 ) {
+    const auto handle_read_error = [&](const std::expected<size_t, Error> &_r) -> StepResult {
+        const Error err = _r ? Error{Error::POSIX, EIO} : _r.error();
+        switch( m_OnDestinationFileReadError(err, _exp.destination_path, *m_DestinationHost) ) {
+            case DestinationFileReadErrorResolution::Skip:
+                return StepResult::Skipped;
+            case DestinationFileReadErrorResolution::Stop:
+                return StepResult::Stop;
+        }
+        return StepResult::Stop;
+    };
+
+    if( szleft > 0 ) {
         if( BlockIfPaused(); IsStopped() )
             return StepResult::Stop;
 
-        const std::expected<size_t, Error> r = file->Read(buf, std::min(szleft, buf_sz));
-        if( !r || *r == 0 ) {
-            const Error err = r ? Error{Error::POSIX, EIO} : r.error();
-            switch( m_OnDestinationFileReadError(err, _exp.destination_path, *m_DestinationHost) ) {
-                case DestinationFileReadErrorResolution::Skip:
-                    return StepResult::Skipped;
-                case DestinationFileReadErrorResolution::Stop:
-                    return StepResult::Stop;
+        const size_t first_req = static_cast<size_t>(std::min(szleft, buf_sz));
+        const std::expected<size_t, Error> first_r = file->Read(cur_buf, first_req);
+        if( !first_r || *first_r == 0 || *first_r > first_req )
+            return handle_read_error(first_r);
+
+        size_t cur_len = *first_r;
+        szleft -= cur_len;
+
+        // Overlap reading the next buffer on m_IOGroup concurrently with SHA-256 hashing of the
+        // current buffer; small single-chunk files stay completely synchronous on the job thread.
+        while( cur_len > 0 ) {
+            if( BlockIfPaused(); IsStopped() )
+                return StepResult::Stop;
+
+            const bool prefetch_next = (szleft > 0);
+            const size_t next_req = prefetch_next ? static_cast<size_t>(std::min(szleft, buf_sz)) : 0;
+            std::expected<size_t, Error> next_r;
+            if( prefetch_next ) {
+                m_IOGroup.Run([&file, next_buf, next_req, &next_r] { next_r = file->Read(next_buf, next_req); });
             }
-        }
-        else {
-            szleft -= *r;
-            hash.Feed(buf, *r);
+
+            hash.Feed(cur_buf, cur_len);
+
+            if( prefetch_next ) {
+                m_IOGroup.Wait();
+                if( !next_r || *next_r == 0 || *next_r > next_req )
+                    return handle_read_error(next_r);
+                cur_len = *next_r;
+                szleft -= cur_len;
+                std::swap(cur_buf, next_buf);
+            }
+            else {
+                cur_len = 0;
+            }
         }
     }
     std::ignore = file->Close();
@@ -3106,16 +3288,44 @@ const CopyingOptions &CopyingJob::Options() const noexcept
     return m_Options;
 }
 
+bool CopyingJob::IsCacheableDevId(const dev_t _dev) const noexcept
+{
+    if( _dev == 0 )
+        return false;
+    return std::ranges::find(m_AmbiguousDevIds, _dev) == m_AmbiguousDevIds.end();
+}
+
 std::shared_ptr<const utility::NativeFileSystemInfo> CopyingJob::VolumeInfoForDev(const dev_t _dev, const int _fd) const
 {
-    for( const auto &[cached_dev, cached_info] : m_VolumeInfoCache )
-        if( cached_dev == _dev )
-            return cached_info;
+    const bool cacheable = IsCacheableDevId(_dev);
+    if( cacheable ) {
+        for( const auto &[cached_dev, cached_info] : m_VolumeInfoCache )
+            if( cached_dev == _dev )
+                return cached_info;
+    }
 
     if( !m_NativeFSManager )
         return nullptr;
     auto info = m_NativeFSManager->VolumeFromFD(_fd);
-    if( info )
+    if( info && cacheable && info->basic.dev_id == _dev )
+        m_VolumeInfoCache.emplace_back(_dev, info);
+    return info;
+}
+
+std::shared_ptr<const utility::NativeFileSystemInfo> CopyingJob::VolumeInfoForDevPath(const dev_t _dev,
+                                                                                      const std::string &_path) const
+{
+    const bool cacheable = IsCacheableDevId(_dev);
+    if( cacheable ) {
+        for( const auto &[cached_dev, cached_info] : m_VolumeInfoCache )
+            if( cached_dev == _dev )
+                return cached_info;
+    }
+
+    if( !m_NativeFSManager )
+        return nullptr;
+    auto info = m_NativeFSManager->VolumeFromPath(_path);
+    if( info && cacheable && info->basic.dev_id == _dev )
         m_VolumeInfoCache.emplace_back(_dev, info);
     return info;
 }

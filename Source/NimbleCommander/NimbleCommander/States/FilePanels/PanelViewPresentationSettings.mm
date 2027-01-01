@@ -1,4 +1,5 @@
 // Copyright (C) 2017-2021 Michael Kazakov. Subject to GNU General Public License version 3.
+#include <AppKit/AppKit.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include "PanelViewPresentationSettings.h"
 
@@ -41,6 +42,15 @@ ByteCountFormatter::Type GetSelectionSizeFormat() noexcept
         return v;
     }();
     return format;
+}
+
+NSImage *SymlinkArrowImage() noexcept
+{
+    [[clang::no_destroy]] static NSImage *const image = [] {
+        NSData *const data = [[NSDataAsset alloc] initWithName:@"AliasBadgeIcon"].data;
+        return data != nil ? [[NSImage alloc] initWithData:data] : nil;
+    }();
+    return image;
 }
 
 } // namespace nc::panel

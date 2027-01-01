@@ -4,6 +4,7 @@
 #include <Base/mach_time.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <vector>
 #include <xpc/xpc.h>
@@ -298,6 +299,25 @@ TEST_CASE(PREFIX "IsRetryableXPCError classification")
     CHECK(IsRetryableXPCError(AsXPCObject(XPC_ERROR_CONNECTION_INTERRUPTED)));
     CHECK(IsRetryableXPCError(AsXPCObject(XPC_ERROR_CONNECTION_INVALID)));
     CHECK_FALSE(IsRetryableXPCError(AsXPCObject(XPC_ERROR_TERMINATION_IMMINENT)));
+}
+
+TEST_CASE(PREFIX "Pre-cancelled HighlightAsync returns cancellation error without touching XPC")
+{
+    auto cancel = std::make_shared<std::atomic_bool>(true);
+    std::expected<std::vector<Style>, std::string> result;
+    bool done = false;
+    Client::HighlightAsync(
+        std::string{"int x = 1;"},
+        std::string{R"({"grammar": "cpp"})"},
+        [&](std::expected<std::vector<Style>, std::string> _res) {
+            result = std::move(_res);
+            done = true;
+        },
+        dispatch_get_main_queue(),
+        cancel);
+    REQUIRE(WaitWithRunloop(std::chrono::seconds{5}, std::chrono::milliseconds{1}, [&] { return done; }));
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().contains("cancelled"));
 }
 
 } // namespace HLClientTests

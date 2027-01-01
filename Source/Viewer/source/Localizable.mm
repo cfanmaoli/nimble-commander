@@ -31,6 +31,11 @@ NSString *FooterModeArchiveTitle()
     return NSLocalizedString(@"Archive", "Menu item title for archive contents viewer mode");
 }
 
+NSString *FooterModeTableTitle()
+{
+    return NSLocalizedString(@"Table", "Menu item title for CSV/TSV table viewer mode");
+}
+
 NSString *FooterModeTooltip()
 {
     return NSLocalizedString(@"View mode", "Tooltip for the footer element");
@@ -76,6 +81,16 @@ NSString *ViewControllerSearchInArchivePlaceholder()
 {
     return NSLocalizedString(@"Filter archive entries",
                              "Placeholder for search text field in internal viewer archive mode");
+}
+
+NSString *ViewControllerSearchInTablePlaceholder()
+{
+    return NSLocalizedString(@"Search in table", "Placeholder for search text field in internal viewer table mode");
+}
+
+NSString *ViewControllerGoToRowTitle()
+{
+    return NSLocalizedString(@"Row", "Go to row option in internal viewer table mode");
 }
 
 NSString *ViewControllerCaseSensitiveSearchMenuTitle()
@@ -204,6 +219,16 @@ NSString *HexMenuCopyOffsetTitle()
     return NSLocalizedString(@"Copy Offset", "Hex viewer context menu item");
 }
 
+NSString *HexMenuSelectionNotLoadedTitle()
+{
+    return NSLocalizedString(@"Cannot copy: the entire selection is not loaded", "Hex viewer copy restriction");
+}
+
+NSString *HexMenuCopyClickedByteTitle()
+{
+    return NSLocalizedString(@"Copy Clicked Byte", "Hex viewer context menu submenu title");
+}
+
 NSString *HexMenuBytesPerRowTitle()
 {
     return NSLocalizedString(@"Bytes per Row", "Hex viewer context menu submenu title");
@@ -262,6 +287,17 @@ NSString *ArchiveStatusEmptyTitle()
 NSString *ArchiveStatusEmptyDetail()
 {
     return NSLocalizedString(@"This archive contains no files or folders.", "Archive viewer empty state detail");
+}
+
+NSString *ArchiveStatusTruncatedTitle()
+{
+    return NSLocalizedString(@"Listing truncated", "Archive viewer all-omitted truncated state title");
+}
+
+NSString *ArchiveStatusTruncatedDetail()
+{
+    return NSLocalizedString(@"No entries could be shown within inspection safety limits.",
+                             "Archive viewer all-omitted truncated state detail");
 }
 
 NSString *ArchiveStatusDeferredStreamingTitle()
@@ -370,6 +406,11 @@ NSString *ArchiveFilterMatchesFormat()
     return NSLocalizedString(@"%zu items", "Archive viewer filter match count");
 }
 
+NSString *ArchiveFilterNotFoundInPartialStatus()
+{
+    return NSLocalizedString(@"Not in listed items", "Archive viewer filter zero matches on truncated listing");
+}
+
 NSString *PreviewTooLargeStatus()
 {
     return NSLocalizedString(@"Preview is unavailable for remote or archive files larger than 64 MB.",
@@ -386,6 +427,131 @@ NSString *PreviewPrepareFailedStatus()
 {
     return NSLocalizedString(@"Unable to prepare Quick Look preview for this file.",
                              "Status message when extracting a remote or archive file for Quick Look preview fails");
+}
+
+NSString *TableDelimiterCommaTitle()
+{
+    return NSLocalizedString(@"Comma (,)", "CSV/TSV table viewer delimiter menu item");
+}
+
+NSString *TableDelimiterTabTitle()
+{
+    return NSLocalizedString(@"Tab (\\t)", "CSV/TSV table viewer delimiter menu item");
+}
+
+NSString *TableDelimiterSemicolonTitle()
+{
+    return NSLocalizedString(@"Semicolon (;)", "CSV/TSV table viewer delimiter menu item");
+}
+
+NSString *TableDelimiterPipeTitle()
+{
+    return NSLocalizedString(@"Pipe (|)", "CSV/TSV table viewer delimiter menu item");
+}
+
+NSString *TableDelimiterTooltip()
+{
+    return NSLocalizedString(@"Column delimiter", "Tooltip for CSV/TSV table viewer delimiter selector");
+}
+
+NSString *TableEncodingTooltip()
+{
+    return NSLocalizedString(@"Text encoding", "Tooltip for CSV/TSV table viewer encoding selector");
+}
+
+NSString *TableHeaderToggleTitle()
+{
+    return NSLocalizedString(@"Header", "Checkbox title in CSV/TSV table viewer to treat first row as header");
+}
+
+NSString *TableFreezeFirstColumnTitle()
+{
+    return NSLocalizedString(@"Freeze Col 1", "Checkbox title in CSV/TSV table viewer to freeze first column");
+}
+
+NSString *TableFilterPlaceholder()
+{
+    return NSLocalizedString(@"Filter rows…", "Placeholder for row filter field in CSV/TSV table viewer");
+}
+
+NSString *TableStatusRowsColsFormat()
+{
+    return NSLocalizedString(@"%llu rows · %zu cols", "Status summary in CSV/TSV table viewer");
+}
+
+NSString *TableStatusFilteredFormat()
+{
+    return NSLocalizedString(@"%llu / %llu rows · %zu cols", "Filtered status summary in CSV/TSV table viewer");
+}
+
+NSString *TableStatusIndexingFormat()
+{
+    return NSLocalizedString(@"Indexing %llu rows (%d%%)…", "Background indexing progress in CSV/TSV table viewer");
+}
+
+NSString *TableStatusSorting()
+{
+    return NSLocalizedString(@"Sorting…", "Status text while sorting CSV/TSV table viewer");
+}
+
+NSString *TableStatusFiltering()
+{
+    return NSLocalizedString(@"Filtering…", "Status text while filtering CSV/TSV table viewer");
+}
+
+NSString *TableStatusEmptyTitle()
+{
+    return NSLocalizedString(@"Empty table", "Empty state message in CSV/TSV table viewer");
+}
+
+NSString *TableStatusErrorTitle()
+{
+    return NSLocalizedString(@"Unable to read table", "Error state message in CSV/TSV table viewer");
+}
+
+NSString *TableDetailCopyTitle()
+{
+    return NSLocalizedString(@"Copy", "Copy button title in CSV/TSV table cell detail bar");
+}
+
+NSString *TableFooterPositionFormat()
+{
+    return NSLocalizedString(@"Row %llu / %llu", "Footer row position indicator in CSV/TSV table viewer");
+}
+
+NSString *TableMenuCopyCell()
+{
+    return NSLocalizedString(@"Copy Cell", "CSV/TSV table viewer context menu item");
+}
+
+NSString *TableMenuCopySelectionTSV()
+{
+    return NSLocalizedString(@"Copy Selection as TSV", "CSV/TSV table viewer context menu item");
+}
+
+NSString *TableMenuCopySelectionCSV()
+{
+    return NSLocalizedString(@"Copy Selection as CSV", "CSV/TSV table viewer context menu item");
+}
+
+NSString *TableMenuCopyRow()
+{
+    return NSLocalizedString(@"Copy Row", "CSV/TSV table viewer context menu item");
+}
+
+NSString *TableMenuCopyColumnHeader()
+{
+    return NSLocalizedString(@"Copy Column Header", "CSV/TSV table viewer context menu item");
+}
+
+NSString *TableMenuAutoFitColumn()
+{
+    return NSLocalizedString(@"Auto-Fit Column Width", "CSV/TSV table viewer context menu item");
+}
+
+NSString *TableMenuViewAsText()
+{
+    return NSLocalizedString(@"View as Text", "CSV/TSV table viewer context menu item");
 }
 
 } // namespace nc::viewer::localizable

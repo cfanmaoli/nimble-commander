@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <magic_enum.hpp>
+#include <mutex>
 #include <optional>
 #include <spdlog/sinks/stdout_sinks.h>
 
@@ -44,6 +45,7 @@
 #include <RoutedIO/Log.h>
 
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/SandboxManager.h>
 #include <NimbleCommander/Core/Dock.h>
 #include <NimbleCommander/Core/ServicesHandler.h>
@@ -55,6 +57,7 @@
 #include <NimbleCommander/Core/Theming/SystemThemeDetector.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
+#include <NimbleCommander/Core/UserNotificationsCenter.h>
 #include <NimbleCommander/Core/VFSInstanceManagerImpl.h>
 #include <NimbleCommander/States/MainWindow.h>
 #include <NimbleCommander/States/MainWindowController.h>
@@ -233,6 +236,32 @@ static NSArray<NSString *> *ExtractFilePathsFromAppleEvent(NSAppleEventDescripto
     return paths;
 }
 
+static bool AskToQuitWithUnsavedFileCollector(bool _blocked)
+{
+    NCAlert *const alert = [[NCAlert alloc] init];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = NSLocalizedString(@"File Collector changes could not be saved.",
+                                          "Quit warning title when File Collector persistence fails");
+    if( _blocked ) {
+        alert.informativeText =
+            NSLocalizedString(@"The saved File Collector file could not be read, so your changes were kept in memory "
+                              @"to avoid overwriting it. Quit anyway and discard those temporary changes?",
+                              "Quit warning body when File Collector persistence is blocked due to unreadable file");
+    }
+    else {
+        alert.informativeText =
+            NSLocalizedString(@"Your latest File Collector changes could not be written to disk. Quit anyway and "
+                              @"discard unsaved changes?",
+                              "Quit warning body when File Collector persistence fails to write");
+    }
+    [alert addButtonWithTitle:NSLocalizedString(@"Keep Open", "Quit warning primary button to cancel quitting")];
+    NSButton *const quit_btn = [alert
+        addButtonWithTitle:NSLocalizedString(@"Quit Without Saving",
+                                             "Quit warning secondary button to quit without saving File Collector")];
+    quit_btn.hasDestructiveAction = YES;
+    return [alert runModal] == NSAlertSecondButtonReturn;
+}
+
 static NCAppDelegate *g_Me = nil;
 
 @interface NCAppDelegate ()
@@ -260,6 +289,9 @@ static NCAppDelegate *g_Me = nil;
     std::filesystem::path m_StateDirectory;
     upward_flag m_FinishedLaunching;
     std::shared_ptr<nc::panel::FavoriteLocationsStorageImpl> m_Favorites;
+    std::shared_ptr<nc::panel::FileCollectorStorage> m_FileCollectorStorage;
+    std::once_flag m_FileCollectorStorageOnce;
+    std::mutex m_FileCollectorStorageLock;
     NSMutableArray<NSString *> *m_FilesToOpen;
     NSMutableArray<NSString *> *m_FilesToReveal;
     NCViewerWindowDelegateBridge *m_ViewerWindowDelegateBridge;
@@ -306,12 +338,14 @@ static NCAppDelegate *g_Me = nil;
         // A settings import is staged by the previous run; it has to land on disk before the config
         // objects read their files, which happens in setupConfigs below.
         std::string upstream_import_error;
-        if( !nc::upstream::ApplyPendingImport(m_SupportDirectory, upstream_import_error) )
+        bool upstream_import_applied = false;
+        if( !nc::upstream::ApplyPendingImport(m_SupportDirectory, upstream_import_error, &upstream_import_applied) )
             std::cerr << "Failed to apply the staged upstream settings import: " << upstream_import_error << '\n';
         else {
             if( !upstream_import_error.empty() )
                 std::cerr << "Upstream settings import warning: " << upstream_import_error << '\n';
-            nc::lang::ReloadActiveLanguagePack();
+            if( upstream_import_applied )
+                nc::lang::ReloadActiveLanguagePack();
         }
         [self setupConfigs];
         nc::vfs::rar::SetHelperEnabled(GlobalConfig().GetBool(g_ConfigCompressionRarSupport));
@@ -334,14 +368,14 @@ static NCAppDelegate *g_Me = nil;
 
     RegisterAvailableVFS();
 
-    // Init themes manager
-    m_ThemesManager = std::make_unique<nc::ThemesManager>(GlobalConfig(), g_ConfigSelectedTheme, g_ConfigThemes);
+    // Init themes manager with current system appearance so Theme is constructed once at launch.
+    m_ThemesManager = std::make_unique<nc::ThemesManager>(
+        GlobalConfig(), g_ConfigSelectedTheme, g_ConfigThemes, true, m_SystemThemeDetector->SystemAppearance());
     // also hook up the appearance change notification with the global application appearance
     auto update_tm_appearance = [self] {
         m_ThemesManager->NotifyAboutSystemAppearanceChange(m_SystemThemeDetector->SystemAppearance());
     };
     auto update_app_appearance = [self] { [NSApp setAppearance:m_ThemesManager->SelectedTheme()->Appearance()]; };
-    update_tm_appearance();
     update_app_appearance();
     // observe forever
     [[clang::no_destroy]] static auto token =
@@ -351,6 +385,8 @@ static NCAppDelegate *g_Me = nil;
     [self themesManager];
     [self favoriteLocationsStorage];
     [self tagsStorage]; // might kickstart a background scanning of the finder tags
+    [self prewarmIconsAsync];
+    [self warmFileCollectorStorageAsync:nil];
 
     [self updateMainMenuFeaturesByVersionAndState];
 
@@ -466,19 +502,20 @@ static NCAppDelegate *g_Me = nil;
     NSApp.servicesProvider = self;
     [NSApp registerServicesMenuSendTypes:@[NSPasteboardTypeFileURL]
                              returnTypes:@[]]; // pasteboard types provided by PanelController
-    NSUpdateDynamicServices();
+    dispatch_to_main_queue_after(std::chrono::milliseconds{500}, [] { NSUpdateDynamicServices(); });
 
     [self temporaryFileStorage]; // implicitly runs the background temp storage purging
 
     // Non-MAS version extended logic below:
     if( !nc::base::AmISandboxed() ) {
-        // setup Sparkle updater stuff
+        // Wire Sparkle menu item to a lightweight lazy proxy and defer Sparkle startup post-launch.
         NSMenuItem *item = [[NSMenuItem alloc] init];
         item.title = NSLocalizedString(@"Check for Updates...",
                                        "Menu item title for check if any NC Fork updates are available");
-        item.target = NCBootstrapSharedSUUpdaterInstance();
+        item.target = NCBootstrapSUUpdaterMenuTarget();
         item.action = NCBootstrapSUUpdaterAction();
         [[NSApp.mainMenu itemAtIndex:0].submenu insertItem:item atIndex:1];
+        dispatch_to_main_queue_after(std::chrono::seconds{2}, [] { NCBootstrapStartSUUpdaterIfNeeded(); });
 
         if( GlobalConfig().GetBool(g_ConfigForceFn) )
             nc::utility::FunctionalKeysPass::Instance().Enable(); // accessibility - remapping functional keys FnXX
@@ -486,14 +523,18 @@ static NCAppDelegate *g_Me = nil;
 
     m_ConfigWiring = std::make_unique<ConfigWiring>(GlobalConfig(), m_PoolEnqueueFilter);
     m_ConfigWiring->Wire();
+    dispatch_to_main_queue_after(std::chrono::seconds{2},
+                                 [] { nc::core::UserNotificationsCenter::Instance().EnsureInitialized(); });
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowWillClose:)
                                                  name:NSWindowWillCloseNotification
                                                object:nil];
 
-    if( m_FilesToOpen.count > 0 || m_FilesToReveal.count > 0 )
-        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToOpen]; });
+    if( m_FilesToOpen.count > 0 )
+        dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToOpen]; });
+    if( m_FilesToReveal.count > 0 )
+        dispatch_to_main_queue_after(250ms, [] { [g_Me drainFilesToReveal]; });
 }
 
 - (void)setupConfigs
@@ -608,10 +649,17 @@ static NCAppDelegate *g_Me = nil;
             break;
         }
 
-    if( has_running_ops ) {
-        if( !AskToExitWithRunningOperations() )
-            return NSTerminateCancel;
+    if( has_running_ops && !AskToExitWithRunningOperations() )
+        return NSTerminateCancel;
 
+    const bool collector_flushed = [self flushFileCollectorStorageIfLoaded];
+    if( !collector_flushed ) {
+        const bool blocked = [self fileCollectorPersistenceIsBlockedIfLoaded];
+        if( !AskToQuitWithUnsavedFileCollector(blocked) )
+            return NSTerminateCancel;
+    }
+
+    if( has_running_ops ) {
         for( const auto &wincont : controllers ) {
             wincont.operationsPool.StopAndWaitForShutdown();
             [wincont.filePanelsState terminateTerminal];
@@ -621,8 +669,9 @@ static NCAppDelegate *g_Me = nil;
     // last cleanup before shutting down here:
     if( m_Favorites )
         m_Favorites->StoreData(StateConfig(), "filePanel.favorites");
-    [self fileCollectorStorage]->FlushPersistence();
     [self purgeQLVFSBridgeIfAllocated];
+    if( collector_flushed )
+        (void)[self flushFileCollectorStorageIfLoaded];
 
     return NSTerminateNow;
 }
@@ -647,18 +696,20 @@ static NCAppDelegate *g_Me = nil;
 
 - (void)drainFilesToOpen
 {
-    if( !m_FinishedLaunching )
+    if( !m_FinishedLaunching || m_FilesToOpen.count == 0 )
         return;
-    if( m_FilesToOpen.count > 0 ) {
-        NSArray<NSString *> *const to_open = [m_FilesToOpen copy];
-        [m_FilesToOpen removeAllObjects];
-        self.servicesHandler.OpenFiles(to_open);
-    }
-    if( m_FilesToReveal.count > 0 ) {
-        NSArray<NSString *> *const to_reveal = [m_FilesToReveal copy];
-        [m_FilesToReveal removeAllObjects];
-        self.servicesHandler.RevealFiles(to_reveal);
-    }
+    NSArray<NSString *> *const to_open = [m_FilesToOpen copy];
+    [m_FilesToOpen removeAllObjects];
+    self.servicesHandler.OpenFiles(to_open);
+}
+
+- (void)drainFilesToReveal
+{
+    if( !m_FinishedLaunching || m_FilesToReveal.count == 0 )
+        return;
+    NSArray<NSString *> *const to_reveal = [m_FilesToReveal copy];
+    [m_FilesToReveal removeAllObjects];
+    self.servicesHandler.RevealFiles(to_reveal);
 }
 
 - (void)handleRevealAppleEvent:(NSAppleEventDescriptor *)_event
@@ -669,7 +720,7 @@ static NCAppDelegate *g_Me = nil;
         return;
     [m_FilesToReveal addObjectsFromArray:paths];
     if( m_FinishedLaunching )
-        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToOpen]; });
+        dispatch_to_main_queue_after(50ms, [] { [g_Me drainFilesToReveal]; });
 }
 
 - (BOOL)application:(NSApplication *) [[maybe_unused]] _sender openFile:(NSString *)filename
@@ -928,19 +979,59 @@ static NCAppDelegate *g_Me = nil;
 
 - (const std::shared_ptr<nc::panel::FileCollectorStorage> &)fileCollectorStorage
 {
-    [[clang::no_destroy]] static const std::shared_ptr<nc::panel::FileCollectorStorage> storage = [&] {
+    std::call_once(m_FileCollectorStorageOnce, [&] {
         const std::filesystem::path path = self.supportDirectory / "file_collector.json";
         NSString *const default_title = NSLocalizedString(@"Default", "Default File Collector tab title");
-        auto s = std::make_shared<nc::panel::FileCollectorStorage>(path, default_title.UTF8String ?: "Default");
-        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
-                                                        object:nil
-                                                         queue:nil
-                                                    usingBlock:^([[maybe_unused]] NSNotification *note) {
-                                                      s->FlushPersistence();
-                                                    }];
-        return s;
-    }();
-    return storage;
+        auto storage = std::make_shared<nc::panel::FileCollectorStorage>(path, default_title.UTF8String ?: "Default");
+        std::lock_guard lock{m_FileCollectorStorageLock};
+        m_FileCollectorStorage = std::move(storage);
+    });
+    return m_FileCollectorStorage;
+}
+
+- (std::shared_ptr<nc::panel::FileCollectorStorage>)fileCollectorStorageIfLoaded
+{
+    std::lock_guard lock{m_FileCollectorStorageLock};
+    return m_FileCollectorStorage;
+}
+
+- (void)warmFileCollectorStorageAsync:(void (^)(std::shared_ptr<nc::panel::FileCollectorStorage>))_completion
+{
+    if( auto loaded = [self fileCollectorStorageIfLoaded] ) {
+        if( _completion != nil )
+            _completion(std::move(loaded));
+        return;
+    }
+    void (^const completion)(std::shared_ptr<nc::panel::FileCollectorStorage>) = [_completion copy];
+    dispatch_to_default([self, completion] {
+        auto storage = self.fileCollectorStorage;
+        if( completion != nil ) {
+            dispatch_to_main_queue(
+                [completion, storage = std::move(storage)]() mutable { completion(std::move(storage)); });
+        }
+    });
+}
+
+- (bool)flushFileCollectorStorageIfLoaded
+{
+    std::shared_ptr<nc::panel::FileCollectorStorage> storage;
+    {
+        std::lock_guard lock{m_FileCollectorStorageLock};
+        storage = m_FileCollectorStorage;
+    }
+    if( !storage )
+        return true;
+    return storage->FlushPersistence();
+}
+
+- (bool)fileCollectorPersistenceIsBlockedIfLoaded
+{
+    std::shared_ptr<nc::panel::FileCollectorStorage> storage;
+    {
+        std::lock_guard lock{m_FileCollectorStorageLock};
+        storage = m_FileCollectorStorage;
+    }
+    return storage && storage->PersistenceIsBlocked();
 }
 
 - (nc::core::ServicesHandler &)servicesHandler

@@ -293,8 +293,10 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
 {
     if( _data == nullptr )
         return;
-    const auto &sorted_idices = _data->SortedDirectoryEntries();
     const auto &listing = _data->Listing();
+    if( !listing.HasAnyTags() )
+        return;
+    const auto &sorted_idices = _data->SortedDirectoryEntries();
     // _widths may cover only a prefix of the sorted entries - the rest wasn't measured on purpose
     assert(_widths.size() <= sorted_idices.size());
     const auto count = static_cast<int>(std::min(_widths.size(), sorted_idices.size()));
@@ -346,6 +348,8 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
 - (std::vector<unsigned short> &)collectionViewProvideIntrinsicItemsWidths:(NSCollectionView *)
                                                                                [[maybe_unused]] _collectionView
 {
+    if( m_Data && m_IntrinsicItemsWidths.size() != m_Data->SortedDirectoryEntries().size() )
+        [self calculateFilenamesWidths];
     return m_IntrinsicItemsWidths;
 }
 
@@ -404,6 +408,13 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
     m_ItemLayout = BuildItemsLayout(nc::CurrentTheme()->FilePanelsBriefFont(),
                                     m_ColumnsLayout,
                                     nc::CurrentTheme()->FilePanelsBriefRowVerticalPadding());
+    if( m_ColumnsLayout.mode == PanelBriefViewColumnsLayout::Mode::DynamicWidth ) {
+        if( m_Data )
+            [self calculateFilenamesWidths];
+    }
+    else {
+        m_IntrinsicItemsWidths.clear();
+    }
     [self updateItemsLayoutEngine];
 
     [self setupIconsPxSize];
@@ -436,7 +447,10 @@ static void PadWithSpaceForTags(std::span<unsigned short> _widths, const data::M
     Log::Trace("[PanelBriefView dataChanged]");
     dispatch_assert_main_queue();
     assert(m_Data);
-    [self calculateFilenamesWidths];
+    if( m_ColumnsLayout.mode == PanelBriefViewColumnsLayout::Mode::DynamicWidth )
+        [self calculateFilenamesWidths];
+    else
+        m_IntrinsicItemsWidths.clear();
     m_IconSlotToItemIndexMapping.clear();
     const auto items_count = m_Data->SortedEntriesCount();
     ++m_UpdatesSinceIconSweep;

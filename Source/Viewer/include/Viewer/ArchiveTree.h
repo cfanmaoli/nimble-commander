@@ -35,18 +35,27 @@ struct ArchiveTreeNode {
     std::vector<std::unique_ptr<ArchiveTreeNode>> children;
 };
 
+struct ArchiveTreeLimits {
+    size_t max_nodes = 25'000;
+    size_t max_depth = 64;
+    size_t max_path_bytes = 4'096;
+};
+
 struct ArchiveTree {
     std::unique_ptr<ArchiveTreeNode> root;
     size_t total_files = 0;
     size_t total_dirs = 0;
     uint64_t total_uncompressed_size = 0;
     bool has_encrypted_entries = false;
+    bool truncated = false;
 };
 
 // Builds a normalized, sorted directory tree from flat archive inspection entries.
 // Synthesizes missing parent directories, merges duplicate explicit directory entries,
-// aggregates subtree sizes/counts onto folder nodes, and sorts directories-first case-insensitively.
-[[nodiscard]] ArchiveTree BuildArchiveTree(std::span<const nc::vfs::ArchiveInspectionEntry> _entries);
+// aggregates subtree sizes/counts onto folder nodes, sorts directories-first case-insensitively,
+// and bounds path length, directory nesting depth, and total allocated nodes.
+[[nodiscard]] ArchiveTree BuildArchiveTree(std::span<const nc::vfs::ArchiveInspectionEntry> _entries,
+                                           const ArchiveTreeLimits &_limits = {});
 
 // Returns a list of directory nodes to auto-expand (following single-child directory chains up to _max_depth).
 [[nodiscard]] std::vector<const ArchiveTreeNode *> ComputeAutoExpandNodes(const ArchiveTree &_tree,

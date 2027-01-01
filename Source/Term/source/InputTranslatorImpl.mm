@@ -740,19 +740,25 @@ void InputTranslatorImpl::Impl::ProcessKeyEvent(NSEvent *_event,
     }
 
     std::string encoded;
-    if( _terminal )
-        encoded = TerminalBackendAccess::EncodeKeyEvent(*_terminal, key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
-    else
+    // Fail closed if an attached terminal cannot report its Kitty keyboard flags; standalone
+    // translation (no attached terminal) operates in legacy mode.
+    bool kitty_disabled = true;
+    if( _terminal ) {
+        auto result =
+            TerminalBackendAccess::EncodeKeyEventWithFlags(*_terminal, key_event, GHOSTTY_OPTION_AS_ALT_FALSE);
+        encoded = std::move(result.bytes);
+        kitty_disabled = result.kitty_flags.has_value() && *result.kitty_flags == GHOSTTY_KITTY_KEY_DISABLED;
+    }
+    else {
         encoded = EncodeStandaloneKey(key_encoder, key_event);
+    }
 
     ghostty_key_event_free(key_event);
 
     // libghostty-vt emits fixterms CSI-u sequences for Ctrl+[, Ctrl+I, Ctrl+M, and Ctrl+@ even when
     // Kitty keyboard protocol is disabled. Map those back to traditional C0 control bytes in legacy
     // mode so bash/zsh/vim/ssh work as expected while modern Kitty-protocol apps still receive CSI-u.
-    const bool kitty_active =
-        _terminal && TerminalBackendAccess::KittyKeyboardFlags(*_terminal) != GHOSTTY_KITTY_KEY_DISABLED;
-    if( !kitty_active && _action != GHOSTTY_KEY_ACTION_RELEASE ) {
+    if( kitty_disabled && (_action == GHOSTTY_KEY_ACTION_PRESS || _action == GHOSTTY_KEY_ACTION_REPEAT) ) {
         if( encoded == "\x1B[91;5u" )
             encoded = "\x1B";
         else if( encoded == "\x1B[105;5u" )
@@ -761,6 +767,21 @@ void InputTranslatorImpl::Impl::ProcessKeyEvent(NSEvent *_event,
             encoded = "\x0D";
         else if( encoded == "\x1B[64;5u" )
             encoded.assign(1, '\0');
+
+        // Default zsh binds ESC b / ESC f (not ESC[1;3D / ESC[1;3C) to word movement. Match macOS
+        // Terminal.app when Option is the sole modifier on Left/Right arrow press or repeat outside
+        // Kitty keyboard protocol.
+        constexpr NSEventModifierFlags kWordMoveMask = NSEventModifierFlagOption | NSEventModifierFlagControl |
+                                                       NSEventModifierFlagCommand | NSEventModifierFlagShift;
+        const bool option_only = (flags & kWordMoveMask) == NSEventModifierFlagOption;
+        if( option_only ) {
+            if( (_event.keyCode == kVK_LeftArrow || key == GHOSTTY_KEY_ARROW_LEFT) &&
+                (encoded == "\x1B[1;3D" || encoded == "\x1B[D" || encoded == "\x1BOD") )
+                encoded = "\033b";
+            else if( (_event.keyCode == kVK_RightArrow || key == GHOSTTY_KEY_ARROW_RIGHT) &&
+                     (encoded == "\x1B[1;3C" || encoded == "\x1B[C" || encoded == "\x1BOC") )
+                encoded = "\033f";
+        }
     }
 
     _emit(encoded);

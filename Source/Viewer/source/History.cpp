@@ -56,7 +56,7 @@ static std::optional<History::Entry> JSONObjectToHistoryEntry(const nc::config::
 
     if( has_number("mode") ) {
         const int raw_mode = _object["mode"].GetInt();
-        if( raw_mode >= static_cast<int>(ViewMode::Text) && raw_mode <= static_cast<int>(ViewMode::Archive) )
+        if( raw_mode >= static_cast<int>(ViewMode::Text) && raw_mode <= static_cast<int>(ViewMode::Table) )
             e.view_mode = static_cast<ViewMode>(raw_mode);
         else
             e.view_mode = ViewMode::Text;

@@ -88,7 +88,7 @@ constexpr auto g_ConfigJSON = R"({
 struct SplitViewFixture {
     nc::config::ConfigImpl config{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
     nc::core::ActionsShortcutsManager shortcuts{{}, {}, config};
-    nc::ThemesManager themes{config, "current", "themes"};
+    nc::ThemesManager themes{config, "current", "themes", true};
     std::vector<__weak FilePanelMainSplitView *> created;
 
     ~SplitViewFixture()

@@ -6,8 +6,11 @@
 #include "DeletionJobCallbacks.h"
 #include <VFS/VFS.h>
 #include <Base/chained_strings.h>
+#include <atomic>
+#include <span>
 #include <stack>
 #include <string_view>
+#include <vector>
 
 namespace nc::ops {
 
@@ -21,9 +24,10 @@ public:
 
 private:
     struct SourceItem {
-        int listing_item_index;
-        DeletionType type;
-        const base::chained_strings::node *filename;
+        int listing_item_index = 0;
+        DeletionType type = DeletionType::Permanent;
+        const base::chained_strings::node *filename = nullptr;
+        const base::chained_strings::node *parent = nullptr;
     };
 
     void Perform() override;
@@ -31,9 +35,13 @@ private:
     void DoDelete();
     void DoRmDir(const std::string &_path, VFSHost &_vfs);
     void DoUnlink(const std::string &_path, VFSHost &_vfs);
+    void DoUnlinkBatch(std::span<const SourceItem> _batch, const std::string &_parent_dir, VFSHost &_vfs);
     void DoTrash(const std::string &_path, VFSHost &_vfs, SourceItem _src);
     bool DoUnlock(const std::string &_path, VFSHost &_vfs);
-    void ScanDirectory(const std::string &_path, int _listing_item_index, const base::chained_strings::node *_prefix);
+    void ScanDirectory(const std::string &_path,
+                       int _listing_item_index,
+                       const base::chained_strings::node *_prefix,
+                       std::vector<char> &_bulk_scratch);
     static bool IsNativeLockedItem(const nc::Error &_err, const std::string &_path, VFSHost &_vfs);
     static std::expected<void, Error> UnlockItem(std::string_view _path, VFSHost &_vfs);
     static bool
@@ -43,6 +51,7 @@ private:
     DeletionType m_Type;
     base::chained_strings m_Paths;
     std::stack<SourceItem> m_Script;
+    std::atomic<size_t> m_PendingBatchItems{0};
 };
 
 } // namespace nc::ops

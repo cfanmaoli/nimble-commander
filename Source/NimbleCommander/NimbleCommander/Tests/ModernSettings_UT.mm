@@ -7,7 +7,9 @@
 #include <NimbleCommander/Bootstrap/Actions.h>
 #include <NimbleCommander/Bootstrap/MainMenuBuilder.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
+#include <NimbleCommander/Core/ExternalTerminal.h>
 #include <NimbleCommander/Preferences/PreferencesWindowHotkeysTab.h>
+#include <NimbleCommander/Preferences/PreferencesWindowTerminalTab.h>
 #include <NimbleCommander/Preferences/PreferencesWindowExternalEditorsTabNewEditorSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowPanelsTabColoringFilterSheet.h>
 #include <NimbleCommander/Preferences/PreferencesWindowPanelsTabOperationsConcurrencySheet.h>
@@ -1137,4 +1139,77 @@ TEST_CASE(PREFIX "PreferencesWindow follows ActionsShortcutsManager bindings wit
         CHECK(
             [wc.window performKeyEquivalent:KeyEvent(@"f", 3, NSEventModifierFlagOption | NSEventModifierFlagCommand)]);
     }
+}
+
+namespace {
+
+NSPopUpButton *FindExternalTerminalPopUp(NSView *_root)
+{
+    for( NSView *sub in _root.subviews ) {
+        if( [sub isKindOfClass:NSPopUpButton.class] ) {
+            auto *const popup = static_cast<NSPopUpButton *>(sub);
+            for( NSMenuItem *item in popup.itemArray ) {
+                if( item.tag == 1001 )
+                    return popup;
+            }
+        }
+        if( NSPopUpButton *const found = FindExternalTerminalPopUp(sub) )
+            return found;
+    }
+    return nil;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "PreferencesWindowTerminalTab binds external terminal popup to config")
+{
+    EnsureNSApp();
+
+    auto cfg = MakeTestConfig(R"({
+        "terminal": {
+            "useDefaultLoginShell": true,
+            "customShellPath": "/bin/zsh",
+            "cursorMode": 0,
+            "hideVerticalScrollbar": false,
+            "oppositePanelFollowsFolder": true,
+            "externalTerminalPath": ""
+        }
+    })");
+
+    __weak PreferencesWindowTerminalTab *weak_tab = nil;
+    @autoreleasepool {
+        PreferencesWindowTerminalTab *const tab = [[PreferencesWindowTerminalTab alloc] initWithConfig:*cfg];
+        weak_tab = tab;
+        REQUIRE(tab.view != nil);
+
+        NSPopUpButton *const popup = FindExternalTerminalPopUp(tab.view);
+        REQUIRE(popup != nil);
+        REQUIRE(popup.selectedItem != nil);
+        CHECK([popup.selectedItem.representedObject isEqual:@""]);
+
+        // External config change to a long missing custom path adds a "(Missing)" entry and stays width-bounded.
+        const std::string long_missing =
+            "/Applications/VeryLongCustomExternalTerminalApplicationBundleNameThatMustTruncate.app";
+        cfg->Set(nc::core::g_ConfigExternalTerminalPath, long_missing);
+        DrainMainQueue();
+        REQUIRE(popup.selectedItem != nil);
+        CHECK([popup.selectedItem.representedObject isEqual:[NSString stringWithUTF8String:long_missing.c_str()]]);
+        CHECK([popup.selectedItem.title containsString:@"VeryLongCustomExternalTerminal"]);
+        [tab.view layoutSubtreeIfNeeded];
+        CHECK(NSWidth(popup.frame) <= 260.5);
+
+        // Settings Search indexes the External Terminal row.
+        NCSettingsSearchIndex *const search_index = [[NCSettingsSearchIndex alloc] init];
+        [search_index indexPaneWithIdentifier:@"Terminal" title:@"Terminal" rootView:tab.view];
+        NSArray<NCSettingsSearchMatch *> *const matches = [search_index matchesForQuery:@"External Terminal"];
+        CHECK(matches.count > 0);
+
+        // Selecting the default item writes "" back to config.
+        [popup selectItemAtIndex:0];
+        [popup sendAction:popup.action to:popup.target];
+        CHECK(cfg->GetString(nc::core::g_ConfigExternalTerminalPath).empty());
+        DrainMainQueue();
+    }
+    DrainMainQueue();
+    CHECK(weak_tab == nil);
 }

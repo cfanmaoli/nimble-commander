@@ -13,6 +13,7 @@
 #include <Utility/SystemInformation.h>
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <fcntl.h>
 #include <fmt/format.h>
 #include <fmt/std.h>
@@ -1539,11 +1540,109 @@ TEST_CASE(PREFIX "SingleTask::Terminate drains reader while child awaits input")
         [&](const void *_data, size_t _size) { term.Feed({static_cast<const std::byte *>(_data), _size}); });
     task.SetOnChildDied([&] { child_died.store(true, std::memory_order_release); });
 
-    task.Launch("/bin/sh", script_path.c_str(), 80, 24);
+    REQUIRE(task.Launch("/bin/sh", script_path.c_str(), 80, 24));
     REQUIRE(WaitFor([&] { return term.DumpActiveScreenAsASCII().contains("READY"); }, 5s));
 
     task.Terminate();
     CHECK_FALSE(child_died.load(std::memory_order_acquire));
+}
+
+TEST_CASE(PREFIX "SingleTask::Launch rejects empty binary path and supports ENOEXEC /bin/sh fallback")
+{
+    SingleTask invalid_task;
+    CHECK_FALSE(invalid_task.Launch(nullptr, "", 80, 24));
+    CHECK_FALSE(invalid_task.Launch("", "", 80, 24));
+
+    // Executable script without a `#!` shebang triggers ENOEXEC from execve(), exercising /bin/sh fallback.
+    const TempTestDir dir;
+    const auto script_path = dir.directory / "no_shebang.sh";
+    {
+        std::ofstream out(script_path);
+        out << "printf 'ENOEXEC_OK:%s\\n' \"$1\"\n";
+    }
+    REQUIRE(chmod(script_path.c_str(), 0755) == 0);
+
+    SingleTask task;
+    Terminal term(80, 24);
+    std::atomic_bool died{false};
+    task.SetOnChildOutput(
+        [&](const void *_data, size_t _size) { term.Feed({static_cast<const std::byte *>(_data), _size}); });
+    task.SetOnChildDied([&] { died.store(true, std::memory_order_release); });
+
+    REQUIRE(task.Launch(script_path.c_str(), "arg42", 80, 24));
+    REQUIRE(WaitFor([&] { return term.DumpActiveScreenAsASCII().contains("ENOEXEC_OK:arg42"); }, 5s));
+    REQUIRE(WaitFor([&] { return died.load(std::memory_order_acquire); }, 5s));
+}
+
+TEST_CASE(PREFIX "Terminate kills a shell that ignores SIGTERM")
+{
+    const TempTestDir dir;
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.AddCustomShellArgument("bash");
+    shell.AddCustomShellArgument("--norc");
+
+    std::atomic_int prompts = 0;
+    shell.SetOnPwdPrompt([&](std::string_view, bool) { ++prompts; });
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitFor([&] { return prompts >= 1; }, 5s));
+
+    const int pid = shell.ShellPID();
+    REQUIRE(pid > 0);
+
+    const int before_trap = prompts.load();
+    shell.WriteChildInput("trap '' TERM\n");
+    REQUIRE(WaitFor([&] { return prompts > before_trap; }, 5s));
+
+    // Terminate() must fall back to SIGKILL when SIGTERM is ignored and reap the process.
+    shell.Terminate();
+    CHECK(WaitUntilProcessDies(pid, 5s, 10ms));
+}
+
+TEST_CASE(PREFIX "ChDir returns true when accepted and false on no-op or invalid path")
+{
+    const TempTestDir dir;
+    const auto sub = std::filesystem::canonical(dir.directory) / "sub";
+    std::filesystem::create_directory(sub);
+
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.AddCustomShellArgument("bash");
+    shell.AddCustomShellArgument("--norc");
+
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+
+    // Same directory is a no-op -> returns false.
+    CHECK_FALSE(shell.ChDir(dir.directory));
+    // Non-existent directory -> returns false.
+    CHECK_FALSE(shell.ChDir(dir.directory / "does_not_exist_12345"));
+    // Unsafe control characters -> returns false.
+    CHECK_FALSE(shell.ChDir(dir.directory / "bad\nname"));
+
+    // Valid new directory -> returns true and marks task busy until prompt returns.
+    // Pause the shell briefly so the in-flight second ChDir check is deterministic rather than racing a fast shell.
+    const int pid = shell.ShellPID();
+    REQUIRE(pid > 0);
+    REQUIRE(kill(pid, SIGSTOP) == 0);
+    {
+        const auto resume = at_scope_end([pid] { kill(pid, SIGCONT); });
+        REQUIRE(WaitFor(
+            [pid] {
+                proc_bsdinfo info{};
+                constexpr int size = static_cast<int>(sizeof(info));
+                return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status == SSTOP;
+            },
+            5s));
+        CHECK(shell.ChDir(sub));
+        // A second ChDir while the first is in flight must be rejected.
+        CHECK_FALSE(shell.ChDir(dir.directory));
+    }
+    REQUIRE(WaitFor([&] { return shell.IsCurrentWD(sub.native()); }, 5s));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+    shell.Terminate();
 }
 
 TEST_CASE(PREFIX "drains remaining PTY output before reporting shell death")
@@ -1689,4 +1788,164 @@ TEST_CASE(PREFIX "drains remaining PTY output before reporting shell death")
     shell.SetOnChildOutput({});
     shell.SetOnStateChange({});
     shell.SetOnPwdPrompt({});
+}
+
+TEST_CASE(PREFIX "SetOnStateChange callback is invoked unlocked and ChDir waits for target cwd before Shell state")
+{
+    const TempTestDir dir;
+    const auto sub = std::filesystem::canonical(dir.directory) / "sub";
+    std::filesystem::create_directory(sub);
+
+    ShellTask shell;
+    IsolateShell(shell, dir);
+    shell.SetShellPath("/bin/bash");
+    shell.AddCustomShellArgument("bash");
+    shell.AddCustomShellArgument("--norc");
+
+    std::atomic_bool chdir_started{false};
+    std::atomic_bool saw_shell_after_chdir{false};
+    std::atomic_bool saw_target_cwd_on_shell_state{false};
+    std::atomic_bool saw_inactive_reentrant_ok{false};
+    shell.SetOnStateChange([&](TaskState _state) {
+        // Re-entering lock-acquiring ShellTask methods from on_state_changed must never deadlock.
+        const std::string cwd = shell.CWD();
+        [[maybe_unused]] const bool idle = shell.IsAtIdlePrompt();
+        if( _state == TaskState::Shell && chdir_started.load(std::memory_order_acquire) ) {
+            saw_target_cwd_on_shell_state.store(shell.IsCurrentWD(sub.native()) && !cwd.empty(),
+                                                std::memory_order_release);
+            saw_shell_after_chdir.store(true, std::memory_order_release);
+        }
+        if( _state == TaskState::Inactive ) {
+            shell.ResizeWindow(100, 30);
+            saw_inactive_reentrant_ok.store(true, std::memory_order_release);
+        }
+    });
+
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(WaitIdlePromptToSettle(shell));
+
+    chdir_started.store(true, std::memory_order_release);
+    REQUIRE(shell.ChDir(sub));
+    REQUIRE(WaitFor([&] { return saw_shell_after_chdir.load(std::memory_order_acquire); }, 5s));
+    CHECK(saw_target_cwd_on_shell_state.load(std::memory_order_acquire));
+
+    shell.Terminate();
+    CHECK(saw_inactive_reentrant_ok.load(std::memory_order_acquire));
+}
+
+TEST_CASE(PREFIX "SetOnStateChange serializes ordered notifications and Launch returns false on sync Terminate")
+{
+    const TempTestDir dir;
+
+    SECTION("Synchronous Terminate inside on_state_changed(Shell) delivers Shell then Inactive and fails Launch")
+    {
+        std::mutex observed_mutex;
+        std::vector<TaskState> observed;
+        std::atomic_int active_callbacks{0};
+        std::atomic_bool overlap_detected{false};
+
+        ShellTask shell;
+        IsolateShell(shell, dir);
+        shell.SetShellPath("/bin/bash");
+        shell.AddCustomShellArgument("bash");
+        shell.AddCustomShellArgument("--norc");
+
+        shell.SetOnStateChange([&](TaskState _state) {
+            if( active_callbacks.fetch_add(1, std::memory_order_acq_rel) != 0 )
+                overlap_detected.store(true, std::memory_order_release);
+            const auto leave_cb = at_scope_end([&] { active_callbacks.fetch_sub(1, std::memory_order_acq_rel); });
+
+            {
+                const std::lock_guard lock{observed_mutex};
+                observed.push_back(_state);
+            }
+            if( _state == TaskState::Shell )
+                shell.Terminate();
+        });
+
+        CHECK_FALSE(shell.Launch(dir.directory));
+        CHECK_FALSE(overlap_detected.load(std::memory_order_acquire));
+        CHECK(shell.State() == TaskState::Inactive);
+        const std::lock_guard lock{observed_mutex};
+        CHECK(observed == std::vector<TaskState>{TaskState::Shell, TaskState::Inactive});
+    }
+
+    SECTION("Rapid commands deliver state transitions in strict order without concurrent callback execution")
+    {
+        std::mutex observed_mutex;
+        std::condition_variable observed_cv;
+        std::vector<TaskState> observed;
+        size_t prompts_seen = 0;
+        std::atomic_int active_callbacks{0};
+        std::atomic_bool overlap_detected{false};
+
+        ShellTask shell;
+        IsolateShell(shell, dir);
+        shell.SetShellPath("/bin/bash");
+        shell.AddCustomShellArgument("bash");
+        shell.AddCustomShellArgument("--norc");
+
+        shell.SetOnPwdPrompt([&](std::string_view, bool) {
+            {
+                const std::lock_guard lock{observed_mutex};
+                ++prompts_seen;
+            }
+            observed_cv.notify_all();
+        });
+        shell.SetOnStateChange([&](TaskState _state) {
+            if( active_callbacks.fetch_add(1, std::memory_order_acq_rel) != 0 )
+                overlap_detected.store(true, std::memory_order_release);
+            const auto leave_cb = at_scope_end([&] { active_callbacks.fetch_sub(1, std::memory_order_acq_rel); });
+
+            // Yield while delivering busy transitions to widen the window where io_queue finishes the command.
+            if( _state == TaskState::ProgramInternal || _state == TaskState::ProgramExternal )
+                std::this_thread::yield();
+
+            {
+                const std::lock_guard lock{observed_mutex};
+                observed.push_back(_state);
+            }
+            observed_cv.notify_all();
+        });
+
+        REQUIRE(shell.Launch(dir.directory));
+        REQUIRE(WaitIdlePromptToSettle(shell));
+
+        constexpr size_t iterations = 20;
+        std::vector<TaskState> expected;
+        expected.reserve(1 + (iterations * 2) + 1);
+        expected.push_back(TaskState::Shell);
+
+        for( size_t i = 0; i < iterations; ++i ) {
+            const bool use_external = (i % 2) == 1;
+            const size_t target_count = expected.size() + 2;
+            size_t target_prompts = 0;
+            {
+                const std::lock_guard lock{observed_mutex};
+                target_prompts = prompts_seen + 1;
+            }
+            if( use_external ) {
+                expected.push_back(TaskState::ProgramExternal);
+                expected.push_back(TaskState::Shell);
+                REQUIRE(shell.WriteCommandAtIdlePrompt(":\n") == ShellTask::CommandResult::Sent);
+            }
+            else {
+                expected.push_back(TaskState::ProgramInternal);
+                expected.push_back(TaskState::Shell);
+                shell.WriteChildInput(":\r");
+            }
+            std::unique_lock lock{observed_mutex};
+            REQUIRE(observed_cv.wait_for(
+                lock, 5s, [&] { return observed.size() >= target_count && prompts_seen >= target_prompts; }));
+        }
+
+        shell.Terminate();
+        expected.push_back(TaskState::Inactive);
+        {
+            std::unique_lock lock{observed_mutex};
+            REQUIRE(observed_cv.wait_for(lock, 5s, [&] { return observed.size() >= expected.size(); }));
+            CHECK(observed == expected);
+        }
+        CHECK_FALSE(overlap_detected.load(std::memory_order_acquire));
+    }
 }

@@ -16,6 +16,7 @@
 @property(nonatomic, readonly) bool hasSupportedShell;
 - (void)focusTerminal;
 - (void)changeWorkingDirectory:(const std::string &)_new_dir;
+- (void)forceChangeWorkingDirectory:(const std::string &)_directory;
 - (void)feedShellWithInput:(const std::string &)_input;
 - (void)runPasteMenu:(const std::vector<std::string> &)_strings;
 - (void)execute:(const char *)_binary_name at:(const char *)_binary_dir parameters:(const char *)_params;
@@ -32,10 +33,16 @@
 
 /**
  * Tries to understand if the shell has something entered awaiting Enter.
- * Returns false if state is not Shell.
+ * Returns false if state is not Shell. Does not gate on first-prompt arrival; use hasSeenFirstPrompt for that.
  */
 @property(nonatomic, readonly) bool isShellVirgin;
+/**
+ * True once the launched shell has reported at least one prompt and can accept programmatic chdir commands.
+ */
+@property(nonatomic, readonly) bool hasSeenFirstPrompt;
 @property(nonatomic, readonly) bool isChDirInProgress;
+// Called on the main thread once the launched shell reports its first prompt without prior user input.
+@property(nonatomic) std::function<void()> onShellFirstPrompt;
 // Called on the main thread once the shell has exited, e.g. after the "exit" command.
 @property(nonatomic) std::function<void()> onShellDied;
 @property(nonatomic, readonly) std::string cwd;

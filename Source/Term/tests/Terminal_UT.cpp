@@ -228,6 +228,48 @@ TEST_CASE(PREFIX "input encoding: keys, mouse, paste, focus")
     CHECK(TerminalBackendAccess::EncodeKeyEvent(term, key) == "\x1bOA");
     ghostty_key_event_free(key);
 
+    // Kitty keyboard flags + atomic EncodeKeyEventWithFlags snapshot consistency
+    const auto initial_flags = TerminalBackendAccess::KittyKeyboardFlags(term);
+    REQUIRE(initial_flags.has_value());
+    CHECK(*initial_flags == GHOSTTY_KITTY_KEY_DISABLED);
+
+    GhosttyKeyEvent esc = nullptr;
+    REQUIRE(ghostty_key_event_new(nullptr, &esc) == GHOSTTY_SUCCESS);
+    ghostty_key_event_set_action(esc, GHOSTTY_KEY_ACTION_PRESS);
+    ghostty_key_event_set_key(esc, GHOSTTY_KEY_ESCAPE);
+
+    const auto legacy_esc = TerminalBackendAccess::EncodeKeyEventWithFlags(term, esc);
+    REQUIRE(legacy_esc.kitty_flags.has_value());
+    CHECK(*legacy_esc.kitty_flags == GHOSTTY_KITTY_KEY_DISABLED);
+    CHECK(legacy_esc.bytes == "\x1b");
+
+    term.Feed("\x1b[>1u");
+    const auto kitty_esc = TerminalBackendAccess::EncodeKeyEventWithFlags(term, esc);
+    REQUIRE(kitty_esc.kitty_flags.has_value());
+    CHECK((*kitty_esc.kitty_flags & GHOSTTY_KITTY_KEY_DISAMBIGUATE) != 0);
+    CHECK(kitty_esc.bytes == "\x1b[27u");
+
+    // Concurrent Kitty mode toggling must never yield a mismatched (bytes, kitty_flags) pair.
+    std::atomic<bool> stop_toggle{false};
+    std::thread toggler([&] {
+        for( int i = 0; i < 200; ++i ) {
+            term.Feed("\x1b[<u");
+            term.Feed("\x1b[>1u");
+        }
+        term.Feed("\x1b[<u");
+        stop_toggle.store(true, std::memory_order_release);
+    });
+    while( !stop_toggle.load(std::memory_order_acquire) ) {
+        const auto snap = TerminalBackendAccess::EncodeKeyEventWithFlags(term, esc);
+        REQUIRE(snap.kitty_flags.has_value());
+        if( (*snap.kitty_flags & GHOSTTY_KITTY_KEY_DISAMBIGUATE) != 0 )
+            CHECK(snap.bytes == "\x1b[27u");
+        else
+            CHECK(snap.bytes == "\x1b");
+    }
+    toggler.join();
+    ghostty_key_event_free(esc);
+
     // Paste: unbracketed vs bracketed
     CHECK(term.EncodePaste("abc") == "abc");
     term.Feed("\x1b[?2004h");
@@ -328,6 +370,67 @@ TEST_CASE(PREFIX "default alternate scroll and resize pull-scrollback")
     REQUIRE(sb_no_pull_before > 0);
     no_pull.Resize(20, 8);
     CHECK(no_pull.ScrollbackRows() == sb_no_pull_before);
+}
+
+TEST_CASE(PREFIX "PrepareRenderFrame batches reverse video, scroll sync, and partial dirty tracking")
+{
+    Terminal term(20, 4);
+    for( int i = 0; i < 8; ++i )
+        term.Feed("Row " + std::to_string(i) + "\r\n");
+
+    GhosttyRenderState rs = nullptr;
+    GhosttyRenderStateRowIterator it = nullptr;
+    REQUIRE(ghostty_render_state_new(nullptr, &rs) == GHOSTTY_SUCCESS);
+    REQUIRE(ghostty_render_state_row_iterator_new(nullptr, &it) == GHOSTTY_SUCCESS);
+
+    const auto cleanup = [&] {
+        ghostty_render_state_row_iterator_free(it);
+        ghostty_render_state_free(rs);
+    };
+
+    // Initial frame at bottom (desired_top_row >= scrollback)
+    const int64_t sb_rows = static_cast<int64_t>(term.ScrollbackRows());
+    REQUIRE(sb_rows > 0);
+    const auto f1 = TerminalBackendAccess::PrepareRenderFrame(term, rs, sb_rows);
+    CHECK(f1.ok);
+    CHECK_FALSE(f1.reverse_video);
+    CHECK(f1.viewport_offset == sb_rows);
+
+    GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
+    REQUIRE(ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty) == GHOSTTY_SUCCESS);
+    CHECK(dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+    REQUIRE(ghostty_render_state_clean(rs) == GHOSTTY_SUCCESS);
+
+    // Subsequent frame with no output must report DIRTY_FALSE.
+    const auto f2 = TerminalBackendAccess::PrepareRenderFrame(term, rs, sb_rows);
+    CHECK(f2.ok);
+    REQUIRE(ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty) == GHOSTTY_SUCCESS);
+    CHECK(dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE);
+
+    // Single-line update produces partial dirty tracking (not all rows dirty) and captures reverse video mode.
+    term.Feed("\x1b[1;1HHi");
+    const auto f3 = TerminalBackendAccess::PrepareRenderFrame(term, rs, sb_rows);
+    CHECK(f3.ok);
+    REQUIRE(ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty) == GHOSTTY_SUCCESS);
+    CHECK(dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL);
+    REQUIRE(ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, static_cast<void *>(&it)) ==
+            GHOSTTY_SUCCESS);
+    int dirty_rows = 0;
+    uint16_t raw_y = 0;
+    while( ghostty_render_state_row_iterator_next_dirty(it, &raw_y) )
+        ++dirty_rows;
+    CHECK(dirty_rows >= 1);
+    CHECK(dirty_rows < 4);
+    REQUIRE(ghostty_render_state_clean(rs) == GHOSTTY_SUCCESS);
+
+    // Reverse video DECSCNM (\x1b[?5h) + scroll to top row 0 via desired_top_row.
+    term.Feed("\x1b[?5h");
+    const auto f4 = TerminalBackendAccess::PrepareRenderFrame(term, rs, 0);
+    CHECK(f4.ok);
+    CHECK(f4.reverse_video);
+    CHECK(f4.viewport_offset == 0);
+
+    cleanup();
 }
 
 } // namespace

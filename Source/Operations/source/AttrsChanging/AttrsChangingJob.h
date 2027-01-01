@@ -59,11 +59,16 @@ public:
 private:
     void Perform() override;
     void DoScan();
-    void ScanItem(unsigned _origin_item);
+    void ScanItem(unsigned _origin_item, std::vector<char> &_bulk_scratch);
     void ScanItem(const std::string &_full_path,
                   const std::string &_filename,
                   unsigned _origin_item,
-                  const base::chained_strings::node *_prefix);
+                  const base::chained_strings::node *_prefix,
+                  std::vector<char> &_bulk_scratch);
+    void ScanDirectoryContents(const std::string &_dir_path,
+                               unsigned _origin_item,
+                               const base::chained_strings::node *_prefix,
+                               std::vector<char> &_bulk_scratch);
     void DoChange();
     bool AlterSingleItem(const std::string &_path, VFSHost &_vfs, const VFSStat &_stat);
     bool ChmodSingleItem(const std::string &_path, VFSHost &_vfs, const VFSStat &_stat);

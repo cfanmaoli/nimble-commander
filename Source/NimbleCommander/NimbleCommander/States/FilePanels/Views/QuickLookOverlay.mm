@@ -35,6 +35,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
 @interface NCPanelQLOverlayWrapper : QLPreviewView
 
+@property(nonatomic, copy, nullable) void (^onAllUnmountClear)();
+
 - (void)previewItem:(const std::filesystem::path &)_path
                  at:(const VFSHostPtr &)_host
           unixFlags:(uint32_t)_unix_flags
@@ -49,7 +51,10 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 @implementation NCPanelQLOverlayWrapper {
     NCQuickLookPreviewCoordinator *m_Coordinator;
     bool m_Closed;
+    void (^m_OnAllUnmountClear)();
 }
+
+@synthesize onAllUnmountClear = m_OnAllUnmountClear;
 
 - (id)initWithFrame:(NSRect)frameRect
              bridge:(nc::panel::QuickLookVFSBridge &)_vfs_bridge
@@ -63,9 +68,12 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         m_Coordinator = [[NCQuickLookPreviewCoordinator alloc] initWithBridge:_vfs_bridge
                                                       hazardousExtensionsList:hazard_list];
         __weak NCPanelQLOverlayWrapper *const weak_self = self;
-        m_Coordinator.onUnmountClear = ^{
-          if( NCPanelQLOverlayWrapper *const main_me = weak_self; main_me != nil && !main_me->m_Closed )
+        m_Coordinator.onUnmountClear = ^(NCQuickLookMountRelease _release) {
+          if( NCPanelQLOverlayWrapper *const main_me = weak_self; main_me != nil && !main_me->m_Closed ) {
               main_me.previewItem = nil;
+              if( _release == NCQuickLookMountRelease::All && main_me->m_OnAllUnmountClear )
+                  main_me->m_OnAllUnmountClear();
+          }
         };
     }
     return self;
@@ -81,6 +89,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     if( m_Closed )
         return;
     m_Closed = true;
+    m_OnAllUnmountClear = nil;
     self.previewItem = nil;
     [m_Coordinator close];
     [super close];
@@ -97,15 +106,17 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 - (void)releaseIfUnderMount:(std::string_view)_mount_path
 {
     dispatch_assert_main_queue();
-    // The item still on screen can differ from the latest (debounced, still pending) request.
-    if( NSURL *const shown = nc::objc_cast<NSURL>(self.previewItem); shown != nil && shown.isFileURL ) {
-        if( const char *const shown_path = shown.fileSystemRepresentation;
-            shown_path != nullptr && nc::panel::QuickLookVFSBridge::IsPathUnderMount(shown_path, _mount_path) ) {
-            self.previewItem = nil;
-            [m_Coordinator consumeHazardousResetNeeded];
+    const auto release = [m_Coordinator releaseIfUnderMount:_mount_path];
+    if( release == NCQuickLookMountRelease::None ) {
+        // Fallback check in case self.previewItem still holds a URL under _mount_path without coordinator tracking.
+        if( NSURL *const shown = nc::objc_cast<NSURL>(self.previewItem); shown != nil && shown.isFileURL ) {
+            if( const char *const shown_path = shown.fileSystemRepresentation;
+                shown_path != nullptr && nc::panel::QuickLookVFSBridge::IsPathUnderMount(shown_path, _mount_path) ) {
+                self.previewItem = nil;
+                [m_Coordinator consumeHazardousResetNeeded];
+            }
         }
     }
-    [m_Coordinator releaseIfUnderMount:_mount_path];
 }
 
 - (void)viewDidMoveToSuperview
@@ -204,6 +215,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     uint64_t m_ViewerRequest;
     std::chrono::steady_clock::time_point m_LastPreviewActivityTime;
     std::shared_ptr<std::atomic_ullong> m_FolderTicket;
+    std::shared_ptr<std::atomic_ullong> m_NativeProbeTicket;
     std::shared_ptr<std::atomic_bool> m_Closed;
     void (^m_OnCloseRequested)();
     void (^m_OnReturnFocusRequested)();
@@ -229,6 +241,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         m_ViewerRequest = 0;
         m_LastPreviewActivityTime = {};
         m_FolderTicket = std::make_shared<std::atomic_ullong>(0);
+        m_NativeProbeTicket = std::make_shared<std::atomic_ullong>(0);
         m_Closed = std::make_shared<std::atomic_bool>(false);
 
         NSString *const unmount_notif =
@@ -253,6 +266,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 {
     m_Closed->store(true, std::memory_order_release);
     m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_NativeProbeTicket->fetch_add(1, std::memory_order_acq_rel);
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
@@ -288,6 +302,7 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 {
     m_Closed->store(true, std::memory_order_release);
     m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_NativeProbeTicket->fetch_add(1, std::memory_order_acq_rel);
     [self resetViewerState];
     if( PanelController *const panel = m_FolderPanel ) {
         [panel cancelPreviewSizeCalculation];
@@ -361,6 +376,11 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
 
     auto ql = [[NCPanelQLOverlayWrapper alloc] initWithFrame:self.bounds bridge:*m_Bridge config:*m_Config];
     ql.translatesAutoresizingMaskIntoConstraints = false;
+    __weak NCPanelQLOverlay *const weak_self = self;
+    ql.onAllUnmountClear = ^{
+      if( NCPanelQLOverlay *const overlay = weak_self )
+          [overlay setStatusMessage:nil];
+    };
     [self addSubview:ql positioned:NSWindowBelow relativeTo:m_StatusLabel];
 
     NSDictionary *views = NSDictionaryOfVariableBindings(ql);
@@ -424,7 +444,15 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     m_StatusLabel.hidden = false;
 }
 
-- (void)showFolderBriefInfoForItem:(const VFSListingItem &)_item
+- (void)showFolderBriefInfoForPath:(const std::string &)_path
+                              host:(const VFSHostPtr &)_host
+                              name:(const std::string &)_name
+                             mtime:(time_t)_mtime
+                             btime:(time_t)_btime
+                              mode:(mode_t)_mode
+                     symlinkTarget:(const std::string &)_symlink_target
+                    calculatedSize:(std::optional<uint64_t>)_calculated_size
+                   calculatingSize:(bool)_calculating_size
                              panel:(PanelController *)_panel
                    rapidNavigation:(bool)_rapid_navigation
 {
@@ -436,45 +464,34 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         m_QL.hidden = true;
     }
     m_FolderView.hidden = false;
+    if( PanelController *const prev_panel = m_FolderPanel; prev_panel != nil && prev_panel != _panel )
+        [prev_panel cancelPreviewSizeCalculation];
     m_FolderPanel = _panel;
 
-    const std::string path = _item.Path();
-    const VFSHostPtr &host = _item.Host();
-    const unsigned long data_generation = _panel.dataGeneration;
-    const bool show_hidden = _panel.data.HardFiltering().show_hidden;
+    const unsigned long data_generation = _panel != nil ? _panel.dataGeneration : 0;
+    const bool show_hidden = _panel != nil ? _panel.data.HardFiltering().show_hidden : true;
     const bool should_debounce = _rapid_navigation || !m_FolderPath.empty();
     const bool is_new_folder =
-        (path != m_FolderPath || host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
-
-    std::optional<uint64_t> calculated_size;
-    if( &_panel.data.Listing() == _item.Listing().get() ) {
-        const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
-        if( vd.is_size_calculated() )
-            calculated_size = vd.size;
-    }
-
-    if( is_new_folder )
-        [_panel calculateSizeForPreviewedItem:_item debounce:should_debounce force:false];
+        (_path != m_FolderPath || _host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
 
     nc::panel::FolderBriefInfo info;
-    info.name = _item.Filename();
-    info.path = path;
-    if( _item.HasSymlink() )
-        info.symlink_target = _item.Symlink();
-    info.is_native = host->IsNativeFS();
-    info.mtime = _item.MTime();
-    info.btime = _item.BTime();
-    info.mode = _item.UnixMode();
-    info.calculated_size = calculated_size;
-    info.calculating_size = [_panel isCalculatingSizeForItem:_item];
+    info.name = _name;
+    info.path = _path;
+    info.symlink_target = _symlink_target;
+    info.is_native = _host->IsNativeFS();
+    info.mtime = _mtime;
+    info.btime = _btime;
+    info.mode = _mode;
+    info.calculated_size = _calculated_size;
+    info.calculating_size = _calculating_size;
 
     [m_FolderView updateWithInfo:info];
 
     if( !is_new_folder && show_hidden == m_FolderShowHidden )
         return;
 
-    m_FolderPath = path;
-    m_FolderHost = host;
+    m_FolderPath = _path;
+    m_FolderHost = _host;
     m_FolderDataGeneration = data_generation;
     m_FolderShowHidden = show_hidden;
     const uint64_t ticket = m_FolderTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -483,11 +500,17 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     __weak NCPanelQLOverlay *weak_self = self;
     const auto closed = m_Closed;
     const auto ticket_ref = m_FolderTicket;
-    auto load_contents = [weak_self, closed, ticket_ref, host, path, show_hidden, ticket] {
+    const std::string path = _path;
+    const VFSHostWeakPtr host_weak = _host;
+    auto load_contents = [weak_self, closed, ticket_ref, host_weak, path, show_hidden, ticket] {
         const auto is_cancelled = [&] {
             return closed->load(std::memory_order_acquire) || ticket != ticket_ref->load(std::memory_order_acquire);
         };
         if( is_cancelled() )
+            return;
+
+        const auto host = host_weak.lock();
+        if( !host )
             return;
 
         auto contents = nc::panel::CollectFolderDirectContents(*host, path, show_hidden, 15, is_cancelled);
@@ -508,6 +531,42 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         dispatch_after(g_FolderContentsDebounceDelay, q, std::move(load_contents));
     else
         dispatch_async(q, std::move(load_contents));
+}
+
+- (void)showFolderBriefInfoForItem:(const VFSListingItem &)_item
+                             panel:(PanelController *)_panel
+                   rapidNavigation:(bool)_rapid_navigation
+{
+    const std::string path = _item.Path();
+    const VFSHostPtr &host = _item.Host();
+    const unsigned long data_generation = _panel != nil ? _panel.dataGeneration : 0;
+    const bool should_debounce = _rapid_navigation || !m_FolderPath.empty();
+    const bool is_new_folder =
+        (path != m_FolderPath || host != m_FolderHost.lock() || data_generation != m_FolderDataGeneration);
+
+    std::optional<uint64_t> calculated_size;
+    if( _panel != nil && &_panel.data.Listing() == _item.Listing().get() ) {
+        const auto &vd = _panel.data.VolatileDataAtRawPosition(_item.Index());
+        if( vd.is_size_calculated() )
+            calculated_size = vd.size;
+    }
+
+    if( _panel != nil && is_new_folder )
+        [_panel calculateSizeForPreviewedItem:_item debounce:should_debounce force:false];
+
+    const bool calculating_size = _panel != nil && [_panel isCalculatingSizeForItem:_item];
+    const std::string symlink_target = _item.HasSymlink() ? std::string{_item.Symlink()} : std::string{};
+    [self showFolderBriefInfoForPath:path
+                                host:host
+                                name:std::string{_item.Filename()}
+                               mtime:_item.MTime()
+                               btime:_item.BTime()
+                                mode:_item.UnixMode()
+                       symlinkTarget:symlink_target
+                      calculatedSize:calculated_size
+                     calculatingSize:calculating_size
+                               panel:_panel
+                     rapidNavigation:_rapid_navigation];
 }
 
 - (void)revealViewerLoadingLabelLater:(uint64_t)_request
@@ -706,12 +765,74 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     [self scheduleViewerOpenAfter:delay];
 }
 
+- (void)showStatusMessage:(nullable NSString *)_message
+{
+    dispatch_assert_main_queue();
+    if( m_Closed->load(std::memory_order_acquire) )
+        return;
+    m_NativeProbeTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_FolderPath.clear();
+    m_FolderHost.reset();
+    if( PanelController *const panel = m_FolderPanel ) {
+        [panel cancelPreviewSizeCalculation];
+        m_FolderPanel = nil;
+    }
+    [self resetViewerState];
+    if( m_QL != nil ) {
+        [m_QL clearPreview];
+        m_QL.hidden = true;
+    }
+    if( m_FolderView != nil )
+        m_FolderView.hidden = true;
+    [self setStatusMessage:_message];
+}
+
+- (void)presentResolvedPath:(const std::string &)_path
+                       host:(const VFSHostPtr &)_host
+                  unixFlags:(uint32_t)_unix_flags
+                   hasFlags:(bool)_has_flags
+              useQLDirectly:(bool)_use_ql_directly
+           rapidNativeScrub:(bool)_rapid_native_scrub
+{
+    dispatch_assert_main_queue();
+    if( !_use_ql_directly ) {
+        [self showViewerForPath:_path
+                           host:_host
+                      unixFlags:_unix_flags
+                       hasFlags:_has_flags
+                       debounce:_rapid_native_scrub];
+        return;
+    }
+
+    [self resetViewerState];
+    m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
+    m_FolderPath.clear();
+    m_FolderHost.reset();
+    if( m_FolderView )
+        m_FolderView.hidden = true;
+    [self ensureQLView];
+    m_QL.hidden = false;
+    __weak NCPanelQLOverlay *const weak_overlay = self;
+    [m_QL previewItem:_path
+                    at:_host
+             unixFlags:_unix_flags
+              hasFlags:_has_flags
+              debounce:_rapid_native_scrub
+        statusCallback:^(NSString *_status) {
+          if( NCPanelQLOverlay *const overlay = weak_overlay )
+              [overlay setStatusMessage:_status];
+        }];
+}
+
 - (void)previewVFSItem:(const nc::vfs::VFSPath &)_path forPanel:(PanelController *)_panel
 {
     dispatch_assert_main_queue();
 
     if( m_Closed->load(std::memory_order_acquire) )
         return;
+
+    const uint64_t probe_ticket = m_NativeProbeTicket->fetch_add(1, std::memory_order_acq_rel) + 1;
 
     if( !_path ) {
         m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
@@ -720,6 +841,10 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         [self resetViewerState];
         if( m_QL != nil )
             [m_QL clearPreview];
+        if( PanelController *const prev_panel = m_FolderPanel ) {
+            [prev_panel cancelPreviewSizeCalculation];
+            m_FolderPanel = nil;
+        }
         if( _panel != nil )
             [_panel cancelPreviewSizeCalculation];
         if( m_FolderView )
@@ -760,34 +885,137 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         }
         [_panel cancelPreviewSizeCalculation];
     }
+    else if( _path.Host() && _path.Host()->IsNativeFS() ) {
+        if( PanelController *const prev_panel = m_FolderPanel ) {
+            [prev_panel cancelPreviewSizeCalculation];
+            m_FolderPanel = nil;
+        }
+        __weak NCPanelQLOverlay *const weak_self = self;
+        const auto closed = m_Closed;
+        const auto ticket_ref = m_NativeProbeTicket;
+        const VFSHostWeakPtr host_weak = _path.Host();
+        const std::string path = _path.Path();
+        dispatch_async(
+            dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+            [weak_self, closed, ticket_ref, probe_ticket, host_weak, path, rapid_navigation, rapid_native_scrub] {
+                const auto is_cancelled = [&] {
+                    return closed->load(std::memory_order_acquire) ||
+                           probe_ticket != ticket_ref->load(std::memory_order_acquire);
+                };
+                if( is_cancelled() )
+                    return;
 
-    if( !use_ql_directly ) {
-        [self showViewerForPath:_path.Path()
-                           host:_path.Host()
-                      unixFlags:unix_flags
-                       hasFlags:has_flags
-                       debounce:rapid_native_scrub];
+                struct NativeProbeResult {
+                    uint32_t unix_flags = 0;
+                    bool has_flags = false;
+                    bool use_ql_directly = false;
+                    bool show_folder_brief = false;
+                    std::string folder_path;
+                    std::string folder_name;
+                    time_t folder_mtime = 0;
+                    time_t folder_btime = 0;
+                    mode_t folder_mode = 0;
+                    std::string folder_symlink_target;
+                };
+
+                NativeProbeResult result;
+                {
+                    const auto host = host_weak.lock();
+                    if( !host )
+                        return;
+
+                    auto listing = host->FetchSingleItemListing(path, 0, is_cancelled);
+                    if( is_cancelled() )
+                        return;
+
+                    if( listing ) {
+                        const auto item = (*listing)->Item(0);
+                        result.unix_flags = item.UnixFlags();
+                        result.has_flags = true;
+                        if( item.IsDir() ) {
+                            const bool is_package = nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item);
+                            if( nc::panel::ShouldShowFolderBriefInfo(item, is_package) ) {
+                                result.show_folder_brief = true;
+                                result.folder_path = item.Path();
+                                result.folder_name = item.Filename();
+                                result.folder_mtime = item.MTime();
+                                result.folder_btime = item.BTime();
+                                result.folder_mode = item.UnixMode();
+                                if( item.HasSymlink() )
+                                    result.folder_symlink_target = std::string{item.Symlink()};
+                            }
+                            else {
+                                result.use_ql_directly = true;
+                            }
+                        }
+                    }
+                    else if( path == "/" ) {
+                        struct stat root_st{};
+                        if( ::stat("/", &root_st) == 0 && S_ISDIR(root_st.st_mode) ) {
+                            result.show_folder_brief = true;
+                            result.folder_path = "/";
+                            result.folder_name = "/";
+                            result.folder_mtime = root_st.st_mtimespec.tv_sec;
+                            result.folder_btime = root_st.st_birthtimespec.tv_sec;
+                            result.folder_mode = root_st.st_mode;
+                        }
+                    }
+                }
+
+                if( is_cancelled() )
+                    return;
+
+                dispatch_to_main_queue([weak_self,
+                                        closed,
+                                        ticket_ref,
+                                        probe_ticket,
+                                        host_weak,
+                                        path,
+                                        result = std::move(result),
+                                        rapid_navigation,
+                                        rapid_native_scrub] {
+                    if( closed->load(std::memory_order_acquire) ||
+                        probe_ticket != ticket_ref->load(std::memory_order_acquire) )
+                        return;
+                    NCPanelQLOverlay *const overlay = weak_self;
+                    if( overlay == nil )
+                        return;
+                    const auto host = host_weak.lock();
+                    if( !host )
+                        return;
+
+                    if( result.show_folder_brief ) {
+                        [overlay showFolderBriefInfoForPath:result.folder_path
+                                                       host:host
+                                                       name:result.folder_name
+                                                      mtime:result.folder_mtime
+                                                      btime:result.folder_btime
+                                                       mode:result.folder_mode
+                                              symlinkTarget:result.folder_symlink_target
+                                             calculatedSize:std::nullopt
+                                            calculatingSize:false
+                                                      panel:nil
+                                            rapidNavigation:rapid_navigation];
+                        return;
+                    }
+
+                    [overlay presentResolvedPath:path
+                                            host:host
+                                       unixFlags:result.unix_flags
+                                        hasFlags:result.has_flags
+                                   useQLDirectly:result.use_ql_directly
+                                rapidNativeScrub:rapid_native_scrub];
+                });
+            });
         return;
     }
 
-    [self resetViewerState];
-    m_FolderTicket->fetch_add(1, std::memory_order_acq_rel);
-    m_FolderPath.clear();
-    m_FolderHost.reset();
-    if( m_FolderView )
-        m_FolderView.hidden = true;
-    [self ensureQLView];
-    m_QL.hidden = false;
-    __weak NCPanelQLOverlay *const weak_overlay = self;
-    [m_QL previewItem:_path.Path()
-                    at:_path.Host()
-             unixFlags:unix_flags
-              hasFlags:has_flags
-              debounce:rapid_native_scrub
-        statusCallback:^(NSString *_status) {
-          if( NCPanelQLOverlay *const overlay = weak_overlay )
-              [overlay setStatusMessage:_status];
-        }];
+    [self presentResolvedPath:_path.Path()
+                         host:_path.Host()
+                    unixFlags:unix_flags
+                     hasFlags:has_flags
+                useQLDirectly:use_ql_directly
+             rapidNativeScrub:rapid_native_scrub];
 }
 
 - (BOOL)acceptsFirstResponder

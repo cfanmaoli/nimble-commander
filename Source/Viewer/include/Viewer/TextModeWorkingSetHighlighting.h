@@ -80,7 +80,7 @@ private:
     std::vector<hl::Style> m_PendingStyles;
     std::function<void(std::shared_ptr<const TextModeWorkingSetHighlighting> me)> m_Callback;
     std::atomic<enum Status> m_Status{Status::Inactive};
-    std::atomic_bool m_Cancelled{false};
+    std::shared_ptr<std::atomic_bool> m_Cancelled{std::make_shared<std::atomic_bool>(false)};
     bool m_Completed = false;
     std::condition_variable m_StatusCV;
     std::mutex m_StatusMut;

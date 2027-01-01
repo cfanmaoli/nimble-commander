@@ -243,3 +243,26 @@ TEST_CASE(PREFIX "Path hover metrics load under a decimal-comma locale")
     CHECK(t.FilePanelsHeaderPathSeparatorVerticalNudgeCoefficient() == 0.25);
     CHECK(t.FilePanelsHeaderPathHoverPadY() == 0.0); // "nan" is rejected
 }
+
+TEST_CASE(PREFIX "Falls back to backup theme when primary keys are missing or invalid")
+{
+    const auto primary = "{\
+        'themeName': 'custom',\
+        'themeAppearance': 'dark',\
+        'filePanelsHeaderTextColor': '#112233',\
+        'filePanelsHeaderPathHoverPadX': 'not-a-number'\
+    }";
+    const auto backup = "{\
+        'themeName': 'Dark',\
+        'filePanelsHeaderTextColor': '#445566',\
+        'filePanelsHeaderActiveTextColor': '#778899',\
+        'filePanelsHeaderPathHoverPadX': '5.5',\
+        'filePanelsHeaderPathHoverCornerRadius': '6'\
+    }";
+    const Theme t{JSONToObj(primary), JSONToObj(backup)};
+    CHECK(t.AppearanceType() == nc::ThemeAppearance::Dark);
+    CHECK(t.FilePanelsHeaderTextColor().toHexStdString == "#112233");
+    CHECK(t.FilePanelsHeaderActiveTextColor().toHexStdString == "#778899");
+    CHECK(t.FilePanelsHeaderPathHoverPadX() == 5.5);
+    CHECK(t.FilePanelsHeaderPathHoverCornerRadius() == 6);
+}

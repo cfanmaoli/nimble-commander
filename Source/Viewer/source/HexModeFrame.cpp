@@ -131,17 +131,26 @@ HexModeFrame::HexModeFrame(const Source &_source)
     lazy_source->number_of_columns = m_NumberOfColumns;
     lazy_source->digits_in_address = m_DigitsInAddress;
     lazy_source->replace_non_printable_in_snippet = _source.replace_non_printable_in_snippet;
+    m_LazySource = std::move(lazy_source);
 
+    const Row::LazySource *const raw_lazy_source = m_LazySource.get();
     m_Rows.reserve(rows.size());
     for( const auto &split : rows ) {
-        m_Rows.emplace_back(std::make_pair(split.chars_start, split.chars_num),
-                            std::make_pair(split.string_bytes_start, split.string_bytes_num),
-                            std::make_pair(split.row_bytes_start, split.row_bytes_num),
-                            lazy_source);
+        m_Rows.push_back(Row(std::make_pair(split.chars_start, split.chars_num),
+                             std::make_pair(split.string_bytes_start, split.string_bytes_num),
+                             std::make_pair(split.row_bytes_start, split.row_bytes_num),
+                             raw_lazy_source));
     }
 }
 
 HexModeFrame::~HexModeFrame() = default;
+
+std::span<const std::byte> HexModeFrame::RawBytes() const noexcept
+{
+    if( !m_LazySource || !m_LazySource->raw_bytes )
+        return {};
+    return {m_LazySource->raw_bytes->data(), m_LazySource->raw_bytes->size()};
+}
 
 int HexModeFrame::FindFloorClosest(const Row *_first, const Row *_last, int _bytes_offset) noexcept
 {
@@ -210,47 +219,78 @@ int HexModeFrame::FindClosest(const Row *_first, const Row *_last, int _bytes_of
     }
 }
 
+struct HexModeFrame::Row::Materialized {
+    /**
+     * [0] is a row address
+     * [1] is a string representation of this row (snippet)
+     * [2...] are hexadecimal columns
+     */
+    std::vector<base::CFPtr<CFStringRef>> strings;
+    std::vector<base::CFPtr<CTLineRef>> lines;
+    std::shared_ptr<const RowPalette> palette;
+    std::vector<uint8_t> byte_categories;
+    std::vector<uint8_t> snippet_dim_flags;
+};
+
+void HexModeFrame::Row::InitColumnCount(const LazySource *_source) noexcept
+{
+    if( _source != nullptr && _source->raw_bytes && _source->bytes_per_column > 0 && m_RowBytesStart >= 0 &&
+        m_RowBytesNum > 0 && static_cast<size_t>(m_RowBytesStart) <= _source->raw_bytes->size() &&
+        static_cast<size_t>(m_RowBytesNum) <= _source->raw_bytes->size() - static_cast<size_t>(m_RowBytesStart) ) {
+        m_BytesPerColumn = _source->bytes_per_column;
+        const int needed = (m_RowBytesNum + _source->bytes_per_column - 1) / _source->bytes_per_column;
+        m_ColumnsCount = std::min(_source->number_of_columns, needed);
+    }
+}
+
 HexModeFrame::Row::Row(std::pair<int, int> _chars_indices,
                        [[maybe_unused]] std::pair<int, int> _string_bytes,
                        std::pair<int, int> _row_bytes,
                        std::shared_ptr<const LazySource> _lazy_source)
-    : m_CharsStart(_chars_indices.first), m_CharsNum(_chars_indices.second), m_RowBytesStart(_row_bytes.first),
-      m_RowBytesNum(_row_bytes.second), m_LazySource(std::move(_lazy_source))
+    : m_LazySourcePtr(_lazy_source.get()), m_OwnedLazySource(std::move(_lazy_source)),
+      m_CharsStart(_chars_indices.first), m_CharsNum(_chars_indices.second), m_RowBytesStart(_row_bytes.first),
+      m_RowBytesNum(_row_bytes.second)
 {
-    if( m_LazySource && m_LazySource->raw_bytes && m_LazySource->bytes_per_column > 0 && m_RowBytesStart >= 0 &&
-        m_RowBytesNum > 0 && static_cast<size_t>(m_RowBytesStart) <= m_LazySource->raw_bytes->size() &&
-        static_cast<size_t>(m_RowBytesNum) <= m_LazySource->raw_bytes->size() - static_cast<size_t>(m_RowBytesStart) ) {
-        const int needed = (m_RowBytesNum + m_LazySource->bytes_per_column - 1) / m_LazySource->bytes_per_column;
-        m_ColumnsCount = std::min(m_LazySource->number_of_columns, needed);
-    }
+    InitColumnCount(m_LazySourcePtr);
+}
+
+HexModeFrame::Row::Row(std::pair<int, int> _chars_indices,
+                       [[maybe_unused]] std::pair<int, int> _string_bytes,
+                       std::pair<int, int> _row_bytes,
+                       const LazySource *_borrowed_lazy_source) noexcept
+    : m_LazySourcePtr(_borrowed_lazy_source), m_CharsStart(_chars_indices.first), m_CharsNum(_chars_indices.second),
+      m_RowBytesStart(_row_bytes.first), m_RowBytesNum(_row_bytes.second)
+{
+    InitColumnCount(m_LazySourcePtr);
 }
 
 void HexModeFrame::Row::EnsureStrings() const
 {
-    if( !m_Strings.empty() || !m_LazySource )
+    if( m_Materialized || m_LazySourcePtr == nullptr )
         return;
 
-    const LazySource &src = *m_LazySource;
+    const LazySource &src = *m_LazySourcePtr;
     const auto &ws = *src.working_set;
     const std::byte *const raw_begin = src.raw_bytes ? src.raw_bytes->data() : nullptr;
     const int raw_bytes_num = src.raw_bytes ? static_cast<int>(src.raw_bytes->size()) : 0;
 
-    std::vector<base::CFPtr<CFStringRef>> strings;
-    strings.reserve(2 + static_cast<size_t>(src.number_of_columns));
+    auto mat = std::make_unique<Materialized>();
+    mat->strings.reserve(2 + static_cast<size_t>(src.number_of_columns));
 
     auto address_str = HexModeSplitter::MakeAddressString(
         m_RowBytesStart, ws.GlobalOffset(), src.bytes_per_column * src.number_of_columns, src.digits_in_address);
-    strings.emplace_back(std::move(address_str));
+    mat->strings.emplace_back(std::move(address_str));
 
     assert(m_CharsStart >= 0 && m_CharsNum >= 0 && m_CharsStart + m_CharsNum <= ws.Length());
-    std::vector<uint8_t> snippet_dim_flags(static_cast<size_t>(m_CharsNum), 0);
+    mat->snippet_dim_flags.assign(static_cast<size_t>(m_CharsNum), 0);
     std::vector<UniChar> snippet_buf(static_cast<size_t>(m_CharsNum));
     const char16_t *const ws_chars = ws.Characters();
+    const int *const ws_byte_offsets = ws.CharactersByteOffsets();
     for( int i = 0; i < m_CharsNum; ++i ) {
         const int ws_idx = m_CharsStart + i;
         const char16_t ch = ws_chars[ws_idx];
-        const int b_start = ws.ToLocalByteOffset(ws_idx);
-        const int b_end = ws.ToLocalByteOffset(ws_idx + 1);
+        const int b_start = ws_byte_offsets[ws_idx];
+        const int b_end = ws_byte_offsets[ws_idx + 1];
         bool non_printable = false;
         if( b_end - b_start == 1 && b_start >= 0 && b_start < raw_bytes_num && raw_begin != nullptr ) {
             const auto raw_b = std::to_integer<uint8_t>(raw_begin[b_start]);
@@ -262,38 +302,35 @@ void HexModeFrame::Row::EnsureStrings() const
 
         if( non_printable && src.replace_non_printable_in_snippet ) {
             snippet_buf[i] = static_cast<UniChar>(0x00B7);
-            snippet_dim_flags[i] = 1;
+            mat->snippet_dim_flags[i] = 1;
         }
         else {
             snippet_buf[i] = static_cast<UniChar>(ch);
         }
     }
-    strings.emplace_back(base::CFPtr<CFStringRef>::adopt(
+    mat->strings.emplace_back(base::CFPtr<CFStringRef>::adopt(
         CFStringCreateWithCharacters(nullptr, snippet_buf.data(), static_cast<CFIndex>(snippet_buf.size()))));
 
-    std::vector<uint8_t> byte_categories;
     if( raw_begin != nullptr && m_RowBytesStart >= 0 && m_RowBytesNum > 0 &&
         m_RowBytesStart + m_RowBytesNum <= raw_bytes_num ) {
-        byte_categories.reserve(static_cast<size_t>(m_RowBytesNum));
+        mat->byte_categories.reserve(static_cast<size_t>(m_RowBytesNum));
         for( int i = 0; i < m_RowBytesNum; ++i ) {
-            byte_categories.emplace_back(static_cast<uint8_t>(ClassifyHexByte(raw_begin[m_RowBytesStart + i])));
+            mat->byte_categories.emplace_back(static_cast<uint8_t>(ClassifyHexByte(raw_begin[m_RowBytesStart + i])));
         }
         auto bytes_ptr = raw_begin + m_RowBytesStart;
         const auto bytes_end = bytes_ptr + m_RowBytesNum;
         for( int column = 0; column < src.number_of_columns && bytes_ptr < bytes_end; ++column ) {
             const auto to_consume = std::min(src.bytes_per_column, int(bytes_end - bytes_ptr));
-            strings.emplace_back(HexModeSplitter::MakeBytesHexString(bytes_ptr, bytes_ptr + to_consume));
+            mat->strings.emplace_back(HexModeSplitter::MakeBytesHexString(bytes_ptr, bytes_ptr + to_consume));
             bytes_ptr += to_consume;
         }
     }
 
-    m_Lines.resize(strings.size());
-    m_Strings = std::move(strings);
-    m_Palette = src.palette;
-    m_ByteCategories = std::move(byte_categories);
-    m_SnippetDimFlags = std::move(snippet_dim_flags);
-    m_BytesPerColumn = src.bytes_per_column;
-    m_LazySource.reset();
+    mat->lines.resize(mat->strings.size());
+    mat->palette = src.palette;
+    m_Materialized = std::move(mat);
+    m_LazySourcePtr = nullptr;
+    m_OwnedLazySource.reset();
 }
 
 HexModeFrame::Row::Row(Row &&) noexcept = default;
@@ -301,6 +338,26 @@ HexModeFrame::Row::Row(Row &&) noexcept = default;
 HexModeFrame::Row::~Row() = default;
 
 HexModeFrame::Row &HexModeFrame::Row::operator=(Row &&) noexcept = default;
+
+CFStringRef HexModeFrame::Row::AddressString() const noexcept
+{
+    EnsureStrings();
+    return m_Materialized ? m_Materialized->strings[AddressIndex].get() : nullptr;
+}
+
+CFStringRef HexModeFrame::Row::SnippetString() const noexcept
+{
+    EnsureStrings();
+    return m_Materialized ? m_Materialized->strings[SnippetIndex].get() : nullptr;
+}
+
+CFStringRef HexModeFrame::Row::ColumnString(int _column) const
+{
+    EnsureStrings();
+    if( !m_Materialized )
+        throw std::out_of_range("HexModeFrame::Row::ColumnString: uninitialized row");
+    return m_Materialized->strings.at(ColumnsBaseIndex + _column).get();
+}
 
 // This lazy computations below are not thread-safe atm, though I don't think that can be
 // much of a problem:
@@ -319,9 +376,11 @@ base::CFPtr<CTLineRef> HexModeFrame::ToCTLine(CFStringRef _string, CFDictionaryR
 CTLineRef HexModeFrame::Row::AddressLine() const noexcept
 {
     EnsureStrings();
-    auto &line = m_Lines[AddressIndex];
-    if( !line && m_Palette ) {
-        line = ToCTLine(m_Strings[AddressIndex].get(), m_Palette->address_attrs.get());
+    if( !m_Materialized )
+        return nullptr;
+    auto &line = m_Materialized->lines[AddressIndex];
+    if( !line && m_Materialized->palette ) {
+        line = ToCTLine(m_Materialized->strings[AddressIndex].get(), m_Materialized->palette->address_attrs.get());
     }
     return line.get();
 }
@@ -329,44 +388,48 @@ CTLineRef HexModeFrame::Row::AddressLine() const noexcept
 CTLineRef HexModeFrame::Row::SnippetLine() const noexcept
 {
     EnsureStrings();
-    auto &line = m_Lines[SnippetIndex];
-    if( !line && m_Palette ) {
-        CFStringRef str = m_Strings[SnippetIndex].get();
+    if( !m_Materialized )
+        return nullptr;
+    auto &line = m_Materialized->lines[SnippetIndex];
+    if( !line && m_Materialized->palette ) {
+        CFStringRef str = m_Materialized->strings[SnippetIndex].get();
         const CFIndex len = CFStringGetLength(str);
-        if( !m_Palette->has_distinct_non_printable_color || m_SnippetDimFlags.empty() || len <= 0 ) {
-            line = ToCTLine(str, m_Palette->default_attrs.get());
+        const auto &palette = m_Materialized->palette;
+        const auto &dim_flags = m_Materialized->snippet_dim_flags;
+        if( !palette->has_distinct_non_printable_color || dim_flags.empty() || len <= 0 ) {
+            line = ToCTLine(str, palette->default_attrs.get());
         }
         else {
-            const auto count = std::min(static_cast<size_t>(len), m_SnippetDimFlags.size());
+            const auto count = std::min(static_cast<size_t>(len), dim_flags.size());
             size_t dim_count = 0;
             for( size_t i = 0; i < count; ++i )
-                dim_count += (m_SnippetDimFlags[i] != 0) ? 1 : 0;
+                dim_count += (dim_flags[i] != 0) ? 1 : 0;
 
             if( dim_count == 0 ) {
-                line = ToCTLine(str, m_Palette->default_attrs.get());
+                line = ToCTLine(str, palette->default_attrs.get());
             }
             else if( dim_count == static_cast<size_t>(len) ) {
-                line = ToCTLine(str, m_Palette->non_printable_attrs.get());
+                line = ToCTLine(str, palette->non_printable_attrs.get());
             }
             else {
                 const auto base_attr = base::CFPtr<CFAttributedStringRef>::adopt(
-                    CFAttributedStringCreate(nullptr, str, m_Palette->default_attrs.get()));
+                    CFAttributedStringCreate(nullptr, str, palette->default_attrs.get()));
                 const auto mut_attr = base::CFPtr<CFMutableAttributedStringRef>::adopt(
                     CFAttributedStringCreateMutableCopy(nullptr, len, base_attr.get()));
                 size_t i = 0;
                 while( i < count ) {
-                    if( m_SnippetDimFlags[i] == 0 ) {
+                    if( dim_flags[i] == 0 ) {
                         ++i;
                         continue;
                     }
                     const size_t run_start = i;
-                    while( i < count && m_SnippetDimFlags[i] != 0 )
+                    while( i < count && dim_flags[i] != 0 )
                         ++i;
                     CFAttributedStringSetAttribute(
                         mut_attr.get(),
                         CFRangeMake(static_cast<CFIndex>(run_start), static_cast<CFIndex>(i - run_start)),
                         kCTForegroundColorAttributeName,
-                        m_Palette->non_printable_color.get());
+                        palette->non_printable_color.get());
                 }
                 line = base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(mut_attr.get()));
             }
@@ -378,38 +441,42 @@ CTLineRef HexModeFrame::Row::SnippetLine() const noexcept
 CTLineRef HexModeFrame::Row::ColumnLine(int _column) const
 {
     EnsureStrings();
-    auto &line = m_Lines.at(ColumnsBaseIndex + _column);
-    if( !line && m_Palette ) {
-        CFStringRef str = m_Strings[ColumnsBaseIndex + _column].get();
+    if( !m_Materialized )
+        throw std::out_of_range("HexModeFrame::Row::ColumnLine: uninitialized row");
+    auto &line = m_Materialized->lines.at(ColumnsBaseIndex + _column);
+    if( !line && m_Materialized->palette ) {
+        CFStringRef str = m_Materialized->strings[ColumnsBaseIndex + _column].get();
         const int col_start = _column * m_BytesPerColumn;
         const int col_bytes = BytesInColum(_column);
-        if( !m_Palette->has_distinct_byte_colors || m_BytesPerColumn <= 0 || col_bytes <= 0 ||
-            col_start + col_bytes > static_cast<int>(m_ByteCategories.size()) ) {
-            line = ToCTLine(str, m_Palette->default_attrs.get());
+        const auto &palette = m_Materialized->palette;
+        const auto &byte_categories = m_Materialized->byte_categories;
+        if( !palette->has_distinct_byte_colors || m_BytesPerColumn <= 0 || col_bytes <= 0 ||
+            col_start + col_bytes > static_cast<int>(byte_categories.size()) ) {
+            line = ToCTLine(str, palette->default_attrs.get());
         }
         else {
-            const uint8_t first_cat = m_ByteCategories[col_start];
+            const uint8_t first_cat = byte_categories[col_start];
             bool uniform = true;
             for( int i = 1; i < col_bytes; ++i ) {
-                if( m_ByteCategories[col_start + i] != first_cat ) {
+                if( byte_categories[col_start + i] != first_cat ) {
                     uniform = false;
                     break;
                 }
             }
             if( uniform ) {
-                line = ToCTLine(str, m_Palette->AttrsForCategory(static_cast<HexByteCategory>(first_cat)));
+                line = ToCTLine(str, palette->AttrsForCategory(static_cast<HexByteCategory>(first_cat)));
             }
             else {
                 const CFIndex str_len = CFStringGetLength(str);
                 const auto base_attr = base::CFPtr<CFAttributedStringRef>::adopt(
-                    CFAttributedStringCreate(nullptr, str, m_Palette->default_attrs.get()));
+                    CFAttributedStringCreate(nullptr, str, palette->default_attrs.get()));
                 const auto mut_attr = base::CFPtr<CFMutableAttributedStringRef>::adopt(
                     CFAttributedStringCreateMutableCopy(nullptr, str_len, base_attr.get()));
                 int i = 0;
                 while( i < col_bytes ) {
-                    const uint8_t cat = m_ByteCategories[col_start + i];
+                    const uint8_t cat = byte_categories[col_start + i];
                     const int run_start = i;
-                    while( i < col_bytes && m_ByteCategories[col_start + i] == cat )
+                    while( i < col_bytes && byte_categories[col_start + i] == cat )
                         ++i;
                     const auto category = static_cast<HexByteCategory>(cat);
                     if( category == HexByteCategory::PrintableASCII )
@@ -421,7 +488,7 @@ CTLineRef HexModeFrame::Row::ColumnLine(int _column) const
                         CFAttributedStringSetAttribute(mut_attr.get(),
                                                        CFRangeMake(char_start, char_len),
                                                        kCTForegroundColorAttributeName,
-                                                       m_Palette->ColorForCategory(category));
+                                                       palette->ColorForCategory(category));
                     }
                 }
                 line = base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(mut_attr.get()));

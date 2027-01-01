@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 #define PREFIX "nc::panel::PasteboardSupport "
@@ -193,4 +194,33 @@ TEST_CASE(PREFIX "CoordinateReading does not skip sibling subfolders after symli
         CHECK(std::filesystem::file_size(path) == contents.length);
     }
     CHECK(std::filesystem::file_size(outside_placeholder) == 0);
+}
+
+TEST_CASE(PREFIX "CoordinateReading skips unreadable nested folders and vanished entries while hydrating siblings")
+{
+    const TempTestDir dir;
+    const auto folder = dir.directory / "folder";
+    const auto unreadable = folder / "a_unreadable";
+    const auto sibling = folder / "b_sibling";
+    std::filesystem::create_directories(unreadable);
+    std::filesystem::create_directories(sibling);
+
+    NSData *const contents = [@"Hello, World!" dataUsingEncoding:NSUTF8StringEncoding];
+    const auto sibling_placeholder = sibling / "p.txt";
+    NCPasteboardSupportUTPlaceholder *const presenter = MakePlaceholder(sibling_placeholder, contents);
+
+    REQUIRE(::chmod(unreadable.c_str(), 0000) == 0);
+    struct RestorePermissions {
+        std::filesystem::path path;
+        ~RestorePermissions() { ::chmod(path.c_str(), 0755); }
+    } restore_guard{unreadable};
+
+    const auto missing = dir.directory / "does_not_exist.txt";
+    NSURL *const missing_url = [NSURL fileURLWithPath:@(missing.c_str()) isDirectory:NO];
+
+    const bool done = PasteboardSupport::CoordinateReading(@[missing_url, URLFor(folder)], [] { return false; });
+    [NSFileCoordinator removeFilePresenter:presenter];
+
+    CHECK(done);
+    CHECK(std::filesystem::file_size(sibling_placeholder) == contents.length);
 }

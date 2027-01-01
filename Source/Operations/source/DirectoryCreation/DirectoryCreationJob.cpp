@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2025 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "DirectoryCreationJob.h"
+#include <sys/stat.h>
 
 namespace nc::ops {
 
@@ -44,7 +45,7 @@ bool DirectoryCreationJob::MakeDir(const std::string &_path)
         const std::expected<VFSStat, Error> st = m_VFS->Stat(_path, 0);
         if( !st )
             break;
-        if( st->mode_bits.dir ) {
+        if( S_ISDIR(st->mode) ) {
             return true;
         }
         else {

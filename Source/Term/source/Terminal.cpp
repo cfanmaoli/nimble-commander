@@ -61,6 +61,16 @@ constexpr GhosttyColorRgb ToGhosttyRGB(RGB8 _color) noexcept
     return {.r = _color.r, .g = _color.g, .b = _color.b};
 }
 
+std::optional<GhosttyKittyKeyFlags> QueryKittyKeyboardFlags(GhosttyTerminal _terminal) noexcept
+{
+    if( !_terminal )
+        return std::nullopt;
+    GhosttyKittyKeyFlags flags = GHOSTTY_KITTY_KEY_DISABLED;
+    if( ghostty_terminal_get(_terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags) != GHOSTTY_SUCCESS )
+        return std::nullopt;
+    return flags;
+}
+
 } // namespace
 
 struct Terminal::Impl {
@@ -341,6 +351,65 @@ bool TerminalBackendAccess::UpdateRenderState(const Terminal &_term, GhosttyRend
     return ghostty_render_state_end_update(_render_state) == GHOSTTY_SUCCESS;
 }
 
+PreparedRenderFrame
+TerminalBackendAccess::PrepareRenderFrame(Terminal &_term, GhosttyRenderState _render_state, int64_t _desired_top_row)
+{
+    PreparedRenderFrame out;
+    if( !_render_state )
+        return out;
+
+    GhosttyResult begin_rc = GHOSTTY_INVALID_VALUE;
+    {
+        const std::lock_guard lock{_term.m_Lock};
+        GhosttyTerminal terminal = _term.m_Impl->terminal;
+
+        GhosttyTerminalModeConfig rev_cfg{.mode = GHOSTTY_MODE_REVERSE_COLORS, .value = false};
+        if( ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &rev_cfg) == GHOSTTY_SUCCESS )
+            out.reverse_video = rev_cfg.value;
+
+        GhosttyTerminalScrollbar sb{};
+        bool active = true;
+        ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+        ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active);
+
+        const uint64_t bsl = sb.total > sb.len ? (sb.total - sb.len) : 0;
+        const int64_t clamped_row = std::clamp<int64_t>(_desired_top_row, 0, static_cast<int64_t>(bsl));
+        bool scrolled = false;
+        if( static_cast<uint64_t>(clamped_row) >= bsl ) {
+            if( !active ) {
+                GhosttyTerminalScrollViewport behavior{};
+                behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+                ghostty_terminal_scroll_viewport(terminal, behavior);
+                scrolled = true;
+            }
+        }
+        else if( static_cast<uint64_t>(clamped_row) != sb.offset ) {
+            GhosttyTerminalScrollViewport behavior{};
+            behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
+            behavior.value.row = static_cast<size_t>(clamped_row);
+            ghostty_terminal_scroll_viewport(terminal, behavior);
+            scrolled = true;
+        }
+        if( scrolled ) {
+            ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &sb);
+            ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, &active);
+        }
+
+        out.viewport_offset = static_cast<int64_t>(sb.offset);
+        out.total_rows = sb.total;
+        out.viewport_rows = sb.len;
+        out.viewport_active = active;
+
+        begin_rc = ghostty_render_state_begin_update(_render_state, terminal);
+    }
+
+    if( begin_rc != GHOSTTY_SUCCESS )
+        return out;
+
+    out.ok = (ghostty_render_state_end_update(_render_state) == GHOSTTY_SUCCESS);
+    return out;
+}
+
 int Terminal::Width() const noexcept
 {
     const std::lock_guard lock{m_Lock};
@@ -459,12 +528,12 @@ bool Terminal::AlternateScrollEnabled() const noexcept
     return TerminalBackendAccess::GetMode(*this, GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL);
 }
 
-GhosttyKittyKeyFlags TerminalBackendAccess::KittyKeyboardFlags(const Terminal &_term) noexcept
+std::optional<GhosttyKittyKeyFlags> TerminalBackendAccess::KittyKeyboardFlags(const Terminal &_term) noexcept
 {
     const std::lock_guard lock{_term.m_Lock};
-    uint8_t flags = 0;
-    ghostty_terminal_get(_term.m_Impl->terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
-    return flags;
+    if( !_term.m_Impl )
+        return std::nullopt;
+    return QueryKittyKeyboardFlags(_term.m_Impl->terminal);
 }
 
 std::string Terminal::Title() const
@@ -769,13 +838,19 @@ std::string Terminal::CopySelectionText() const
     return out;
 }
 
-std::string
-TerminalBackendAccess::EncodeKeyEvent(const Terminal &_term, GhosttyKeyEvent _event, GhosttyOptionAsAlt _option_as_alt)
+EncodedKeyResult TerminalBackendAccess::EncodeKeyEventWithFlags(const Terminal &_term,
+                                                                GhosttyKeyEvent _event,
+                                                                GhosttyOptionAsAlt _option_as_alt)
 {
+    EncodedKeyResult result;
     if( !_event )
-        return {};
+        return result;
 
     const std::lock_guard lock{_term.m_Lock};
+    if( !_term.m_Impl || !_term.m_Impl->terminal || !_term.m_Impl->key_encoder )
+        return result;
+
+    result.kitty_flags = QueryKittyKeyboardFlags(_term.m_Impl->terminal);
     ghostty_key_encoder_set_from_terminal(_term.m_Impl->key_encoder, _term.m_Impl->terminal);
     ghostty_key_encoder_set(_term.m_Impl->key_encoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &_option_as_alt);
 
@@ -783,18 +858,25 @@ TerminalBackendAccess::EncodeKeyEvent(const Terminal &_term, GhosttyKeyEvent _ev
     size_t written = 0;
     const auto rc =
         ghostty_key_encoder_encode(_term.m_Impl->key_encoder, _event, stack_buf.data(), stack_buf.size(), &written);
-    if( rc == GHOSTTY_SUCCESS )
-        return {reinterpret_cast<const char *>(stack_buf.data()), written};
-    if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
+    if( rc == GHOSTTY_SUCCESS ) {
+        result.bytes.assign(reinterpret_cast<const char *>(stack_buf.data()), written);
+    }
+    else if( rc == GHOSTTY_OUT_OF_SPACE && written > 0 ) {
         std::string out(written, '\0');
         if( ghostty_key_encoder_encode(
                 _term.m_Impl->key_encoder, _event, reinterpret_cast<uint8_t *>(out.data()), out.size(), &written) ==
             GHOSTTY_SUCCESS ) {
             out.resize(written);
-            return out;
+            result.bytes = std::move(out);
         }
     }
-    return {};
+    return result;
+}
+
+std::string
+TerminalBackendAccess::EncodeKeyEvent(const Terminal &_term, GhosttyKeyEvent _event, GhosttyOptionAsAlt _option_as_alt)
+{
+    return EncodeKeyEventWithFlags(_term, _event, _option_as_alt).bytes;
 }
 
 std::string TerminalBackendAccess::EncodeMouseEvent(const Terminal &_term,
@@ -1034,6 +1116,9 @@ bool TerminalBackendAccess::GetMode(const Terminal &_term, GhosttyMode _mode) no
 
 void Terminal::FlushEffects(PendingEffects &_effects)
 {
+    if( _effects.IsEmpty() )
+        return;
+
     OutputCallback on_output;
     BellCallback on_bell;
     TitleChangedCallback on_title;

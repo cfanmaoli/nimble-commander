@@ -23,9 +23,14 @@ CopyingJob::StepResult CopyingJob::ProcessSymlinkItem(VFSHost &_source_host,
                                              _new_dst_callback);
         }
         else {
+            const dev_t src_dev = (m_CurrentlyProcessingSourceItemIndex >= 0 &&
+                                   m_CurrentlyProcessingSourceItemIndex < m_SourceItems.ItemsAmount())
+                                      ? m_SourceItems.ItemDev(m_CurrentlyProcessingSourceItemIndex)
+                                      : 0;
             const auto item_fs_info =
-                m_NativeFSManager->VolumeFromPath(std::filesystem::path{_source_path}.parent_path().native());
-            const auto is_same_native_volume = item_fs_info == m_DestinationNativeFSInfo;
+                VolumeInfoForDevPath(src_dev, std::filesystem::path{_source_path}.parent_path().native());
+            const auto is_same_native_volume =
+                utility::NativeFSManager::SameVolume(item_fs_info, m_DestinationNativeFSInfo);
             if( is_same_native_volume ) {
                 return RenameNativeFile(
                     dynamic_cast<vfs::NativeHost &>(_source_host), _source_path, _destination_path, _new_dst_callback);

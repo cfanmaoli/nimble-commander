@@ -22,6 +22,7 @@ using nc::utility::AdaptiveDateFormatting;
     CTLineRef m_Line;
 
     AdaptiveDateFormatting::Style m_Style;
+    bool m_HasTime;
     __weak PanelListViewRowView *m_RowView;
 }
 
@@ -33,6 +34,7 @@ using nc::utility::AdaptiveDateFormatting;
         m_Line = nullptr;
         m_String = @"";
         m_Style = AdaptiveDateFormatting::Style::Orthodox;
+        m_HasTime = false;
         m_Font = nc::CurrentTheme()->FilePanelsListFont();
     }
     return self;
@@ -77,18 +79,29 @@ using nc::utility::AdaptiveDateFormatting;
 {
     [super prepareForReuse];
     m_Time = 0;
+    m_HasTime = false;
     if( m_Line ) {
         CFRelease(m_Line);
         m_Line = nullptr;
     }
     m_String = @"";
-    m_Style = AdaptiveDateFormatting::Style::Orthodox;
     m_Font = nc::CurrentTheme()->FilePanelsListFont();
+}
+
+- (void)setTime:(time_t)_time style:(AdaptiveDateFormatting::Style)_style
+{
+    if( !m_HasTime || m_Time != _time || m_Style != _style ) {
+        m_HasTime = true;
+        m_Time = _time;
+        m_Style = _style;
+        [self buildString];
+    }
 }
 
 - (void)setTime:(time_t)time
 {
-    if( m_Time != time ) {
+    if( !m_HasTime || m_Time != time ) {
+        m_HasTime = true;
         m_Time = time;
         [self buildString];
     }
@@ -103,7 +116,8 @@ using nc::utility::AdaptiveDateFormatting;
 {
     if( m_Style != style ) {
         m_Style = style;
-        [self buildString];
+        if( m_HasTime )
+            [self buildString];
     }
 }
 
@@ -116,12 +130,16 @@ using nc::utility::AdaptiveDateFormatting;
 {
     if( font != m_Font ) {
         m_Font = font;
-        [self buildLine];
+        if( m_HasTime )
+            [self buildLine];
     }
 }
 
 - (void)buildString
 {
+    if( !m_HasTime )
+        return;
+
     const auto new_string = [&] {
         if( m_Time >= 0 ) {
             const auto dts = AdaptiveDateFormatting::Format(m_Style, m_Time);
@@ -131,7 +149,7 @@ using nc::utility::AdaptiveDateFormatting;
             return @"--";
     }();
 
-    if( ![new_string isEqualToString:m_String] ) {
+    if( ![new_string isEqualToString:m_String] || (!m_Line && new_string.length > 0) ) {
         m_String = new_string;
         [self buildLine];
         [self setNeedsDisplay:true];

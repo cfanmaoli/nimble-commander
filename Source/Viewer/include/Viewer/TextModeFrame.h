@@ -7,6 +7,7 @@
 #include "TextModeIndexedTextLine.h"
 #include <Base/CFPtr.h>
 #include <Utility/FontExtras.h>
+#include <cstdint>
 #include <list>
 #include <mutex>
 #include <unordered_map>
@@ -91,16 +92,34 @@ public:
      */
     [[nodiscard]] const nc::utility::FontGeometryInfo &FontGeometryInfo() const noexcept;
 
+    [[nodiscard]] CTFontRef Font() const noexcept;
+    [[nodiscard]] int TabSpaces() const noexcept;
+    [[nodiscard]] base::CFPtr<CGColorRef> ForegroundColor(hl::Style _style) const;
+    [[nodiscard]] std::shared_ptr<const TextModeWorkingSetHighlighting> Highlighting() const;
+
     /**
      * Updates syntax highlighting for the existing working set and clears cached CTLines
      * without re-splitting lines or re-measuring layout bounds.
      */
     void UpdateHighlighting(std::shared_ptr<const TextModeWorkingSetHighlighting> _highlighting);
 
+    /**
+     * Updates foreground colors (e.g. after appearance changes) and clears cached CTLines
+     * without re-splitting lines or re-measuring layout bounds.
+     */
+    void UpdateForegroundColors(const std::array<CGColorRef, hl::kStyleCount> &_colors);
+
 private:
     static constexpr size_t kMaxCachedCTLines = 512;
 
-    [[nodiscard]] base::CFPtr<CTLineRef> BuildCTLineForIndex(int _index) const;
+    struct StyleSnapshot {
+        uint64_t generation = 0;
+        std::array<base::CFPtr<CGColorRef>, hl::kStyleCount> foreground_colors;
+        std::shared_ptr<const TextModeWorkingSetHighlighting> highlighting;
+        bool has_styles = false;
+    };
+
+    [[nodiscard]] base::CFPtr<CTLineRef> BuildCTLineForIndex(int _index, const StyleSnapshot &_snapshot) const;
 
     std::shared_ptr<const TextModeWorkingSet> m_WorkingSet;
     std::shared_ptr<const TextModeWorkingSetHighlighting> m_Highlighting;
@@ -109,7 +128,9 @@ private:
     base::CFPtr<CTParagraphStyleRef> m_ParagraphStyle;
     std::array<base::CFPtr<CGColorRef>, hl::kStyleCount> m_ForegroundColors;
     bool m_HasStyles = false;
+    int m_TabSpaces = 4;
     mutable std::mutex m_CacheMutex;
+    uint64_t m_CacheGeneration = 0;
     mutable std::list<std::pair<int, base::CFPtr<CTLineRef>>> m_CTLineLRU;
     mutable std::unordered_map<int, std::list<std::pair<int, base::CFPtr<CTLineRef>>>::iterator> m_CTLineMap;
     nc::utility::FontGeometryInfo m_FontInfo;

@@ -4,6 +4,7 @@
 #include <Panel/Log.h>
 #include <Utility/StringExtras.h>
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
@@ -175,19 +176,81 @@ static bool WaitForCoordinatedReading(NSArray<NSURL *> *_urls, const VFSCancelCh
     return true;
 }
 
+static bool HasRequiredMetadata(NSDictionary<NSURLResourceKey, id> *_values)
+{
+    if( _values == nil )
+        return false;
+    if( _values[NSURLIsRegularFileKey] == nil || _values[NSURLIsDirectoryKey] == nil ||
+        _values[NSURLIsSymbolicLinkKey] == nil )
+        return false;
+    if( [_values[NSURLIsRegularFileKey] boolValue] && _values[NSURLFileSizeKey] == nil )
+        return false;
+    if( [_values[NSURLIsDirectoryKey] boolValue] && ![_values[NSURLIsSymbolicLinkKey] boolValue] &&
+        _values[NSURLVolumeIsLocalKey] == nil )
+        return false;
+    return true;
+}
+
+static bool IsSkippableEnumerationError(NSError *_error)
+{
+    NSError *err = _error;
+    for( int depth = 0; err != nil && depth < 8; ++depth ) {
+        if( [err.domain isEqualToString:NSCocoaErrorDomain] &&
+            (err.code == NSFileReadNoPermissionError || err.code == NSFileReadNoSuchFileError) )
+            return true;
+        if( [err.domain isEqualToString:NSPOSIXErrorDomain] &&
+            (err.code == EACCES || err.code == EPERM || err.code == ENOENT) )
+            return true;
+        const id underlying = err.userInfo[NSUnderlyingErrorKey];
+        err = [underlying isKindOfClass:NSError.class] ? static_cast<NSError *>(underlying) : nil;
+    }
+    return false;
+}
+
 static bool FindEmptyFiles(NSURL *_directory, NSMutableArray<NSURL *> *_found, const VFSCancelChecker &_cancel_checker)
 {
     static NSArray<NSURLResourceKey> *const keys =
         @[NSURLIsRegularFileKey, NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey, NSURLVolumeIsLocalKey];
-    NSDirectoryEnumerator<NSURL *> *const enumerator = [NSFileManager.defaultManager enumeratorAtURL:_directory
-                                                                          includingPropertiesForKeys:keys
-                                                                                             options:0
-                                                                                        errorHandler:nil];
+    __block bool enumeration_failed = false;
+    NSDirectoryEnumerator<NSURL *> *const enumerator =
+        [NSFileManager.defaultManager enumeratorAtURL:_directory
+                           includingPropertiesForKeys:keys
+                                              options:0
+                                         errorHandler:^BOOL(NSURL *_url, NSError *_error) {
+                                           if( IsSkippableEnumerationError(_error) ) {
+                                               Log::Warn("Skipping unreadable or vanished entry during coordinated "
+                                                         "reading scan ({}): {}",
+                                                         _url.path.UTF8String ?: "",
+                                                         _error.description.UTF8String ?: "");
+                                               return YES;
+                                           }
+                                           Log::Warn("Could not enumerate entry during coordinated reading scan ({}): "
+                                                     "{}",
+                                                     _url.path.UTF8String ?: "",
+                                                     _error.description.UTF8String ?: "");
+                                           enumeration_failed = true;
+                                           return NO;
+                                         }];
     for( NSURL *const url in enumerator ) {
         @autoreleasepool {
             if( _cancel_checker != nullptr && _cancel_checker() )
                 return false;
-            NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:nil];
+            NSError *err = nil;
+            NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:&err];
+            if( !HasRequiredMetadata(values) ) {
+                if( err == nil )
+                    [url checkResourceIsReachableAndReturnError:&err];
+                if( IsSkippableEnumerationError(err) ) {
+                    Log::Warn("Skipping entry with unavailable metadata during coordinated reading scan ({}): {}",
+                              url.path.UTF8String ?: "",
+                              err.description.UTF8String ?: "");
+                    continue;
+                }
+                Log::Warn("Could not inspect nested entry for coordinated reading ({}): {}",
+                          url.path.UTF8String ?: "",
+                          err ? err.description.UTF8String : "incomplete metadata");
+                return false;
+            }
             if( [values[NSURLIsSymbolicLinkKey] boolValue] )
                 continue;
             if( [values[NSURLIsDirectoryKey] boolValue] && ![values[NSURLVolumeIsLocalKey] boolValue] ) {
@@ -198,7 +261,7 @@ static bool FindEmptyFiles(NSURL *_directory, NSMutableArray<NSURL *> *_found, c
                 [_found addObject:url];
         }
     }
-    return true;
+    return !enumeration_failed;
 }
 
 bool PasteboardSupport::CoordinateReading(NSArray<NSURL *> *_urls, const VFSCancelChecker &_cancel_checker)
@@ -214,7 +277,22 @@ bool PasteboardSupport::CoordinateReading(NSArray<NSURL *> *_urls, const VFSCanc
             return false;
         if( !url.isFileURL )
             continue;
-        NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:nil];
+        NSError *err = nil;
+        NSDictionary<NSURLResourceKey, id> *const values = [url resourceValuesForKeys:keys error:&err];
+        if( !HasRequiredMetadata(values) ) {
+            if( err == nil )
+                [url checkResourceIsReachableAndReturnError:&err];
+            if( IsSkippableEnumerationError(err) ) {
+                Log::Warn("Skipping entry with unavailable metadata during coordinated reading ({}): {}",
+                          url.path.UTF8String ?: "",
+                          err.description.UTF8String ?: "");
+                continue;
+            }
+            Log::Warn("Could not inspect entry for coordinated reading ({}): {}",
+                      url.path.UTF8String ?: "",
+                      err ? err.description.UTF8String : "incomplete metadata");
+            return false;
+        }
         if( [values[NSURLIsRegularFileKey] boolValue] ) {
             if( [values[NSURLFileSizeKey] unsignedLongLongValue] == 0 )
                 [placeholders addObject:url];

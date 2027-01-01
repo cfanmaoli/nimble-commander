@@ -40,6 +40,7 @@ constexpr uint16_t kMaxU16 = 0xFFFFu;
 constexpr uint32_t kMaxU32 = 0xFFFFFFFFu;
 
 constexpr size_t kChunkSize = 65536;
+constexpr size_t kIOBufferSize = size_t{256} * 1024;
 constexpr uint64_t kInMemoryDeflateThreshold = 256ULL * 1024ULL;
 
 uint16_t ReadU16(const uint8_t *_p) noexcept
@@ -97,7 +98,7 @@ void TimeToDos(const time_t _t, uint16_t &_dos_time, uint16_t &_dos_date) noexce
     _dos_time = static_cast<uint16_t>((hour << 11) | (min << 5) | sec);
 }
 
-std::expected<void, Error> ReadExactAt(VFSFile &_file, const uint64_t _offset, void *_dst, const size_t _len)
+std::expected<void, Error> ZipRewriterReadExactAt(VFSFile &_file, const uint64_t _offset, void *_dst, const size_t _len)
 {
     auto *ptr = static_cast<uint8_t *>(_dst);
     size_t done = 0;
@@ -112,35 +113,130 @@ std::expected<void, Error> ReadExactAt(VFSFile &_file, const uint64_t _offset, v
     return {};
 }
 
+class BufferedRandomReader
+{
+public:
+    BufferedRandomReader(VFSFile &_file, const uint64_t _file_size)
+        : m_File(_file), m_FileSize(_file_size), m_Buf(kIOBufferSize)
+    {
+    }
+
+    [[nodiscard]] std::expected<void, Error> ReadExactAt(const uint64_t _offset, void *_dst, const size_t _len)
+    {
+        if( _len == 0 )
+            return {};
+        if( _offset > m_FileSize || _len > m_FileSize - _offset )
+            return std::unexpected(Error{Error::POSIX, EIO});
+
+        if( _offset >= m_BufStart && _offset + _len <= m_BufStart + m_BufLen ) {
+            std::memcpy(_dst, m_Buf.data() + static_cast<size_t>(_offset - m_BufStart), _len);
+            return {};
+        }
+
+        if( _len >= m_Buf.size() )
+            return ZipRewriterReadExactAt(m_File, _offset, _dst, _len);
+
+        const size_t to_fill = static_cast<size_t>(std::min<uint64_t>(m_Buf.size(), m_FileSize - _offset));
+        size_t filled = 0;
+        while( filled < to_fill ) {
+            const auto r = m_File.ReadAt(static_cast<off_t>(_offset + filled), m_Buf.data() + filled, to_fill - filled);
+            if( !r )
+                return std::unexpected(r.error());
+            if( *r == 0 ) {
+                if( filled < _len )
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                break;
+            }
+            filled += *r;
+        }
+        m_BufStart = _offset;
+        m_BufLen = filled;
+        std::memcpy(_dst, m_Buf.data(), _len);
+        return {};
+    }
+
+private:
+    VFSFile &m_File;
+    uint64_t m_FileSize = 0;
+    std::vector<uint8_t> m_Buf;
+    uint64_t m_BufStart = 0;
+    size_t m_BufLen = 0;
+};
+
 class OutputStream
 {
 public:
-    OutputStream(VFSFile &_file, const VFSCancelChecker &_cancel) : m_File(_file), m_Cancel(_cancel) {}
+    OutputStream(VFSFile &_file, const VFSCancelChecker &_cancel)
+        : m_File(_file), m_Cancel(_cancel), m_Buf(kIOBufferSize)
+    {
+    }
 
     [[nodiscard]] std::expected<void, Error> Write(const void *_data, const size_t _len)
     {
         if( m_Cancel && m_Cancel() )
             return std::unexpected(Error{Error::POSIX, ECANCELED});
+        if( _len == 0 )
+            return {};
+
         const auto *ptr = static_cast<const uint8_t *>(_data);
-        size_t remaining = _len;
-        while( remaining > 0 ) {
-            const auto w = m_File.Write(ptr, remaining);
-            if( !w )
-                return std::unexpected(w.error());
-            if( *w == 0 )
-                return std::unexpected(Error{Error::POSIX, EIO});
-            ptr += *w;
-            remaining -= *w;
-            m_Written += *w;
+        if( m_BufUsed + _len <= m_Buf.size() ) {
+            std::memcpy(m_Buf.data() + m_BufUsed, ptr, _len);
+            m_BufUsed += _len;
+            m_Written += _len;
+            return {};
         }
+
+        if( m_BufUsed > 0 ) {
+            if( const auto rc = Flush(); !rc )
+                return rc;
+        }
+
+        if( _len < m_Buf.size() ) {
+            std::memcpy(m_Buf.data(), ptr, _len);
+            m_BufUsed = _len;
+            m_Written += _len;
+            return {};
+        }
+
+        if( const auto rc = WriteDirect(ptr, _len); !rc )
+            return rc;
+        m_Written += _len;
+        return {};
+    }
+
+    [[nodiscard]] std::expected<void, Error> Flush()
+    {
+        if( m_BufUsed == 0 )
+            return {};
+        if( const auto rc = WriteDirect(m_Buf.data(), m_BufUsed); !rc )
+            return rc;
+        m_BufUsed = 0;
         return {};
     }
 
     [[nodiscard]] uint64_t Tell() const noexcept { return m_Written; }
 
 private:
+    [[nodiscard]] std::expected<void, Error> WriteDirect(const uint8_t *_ptr, size_t _remaining)
+    {
+        while( _remaining > 0 ) {
+            if( m_Cancel && m_Cancel() )
+                return std::unexpected(Error{Error::POSIX, ECANCELED});
+            const auto w = m_File.Write(_ptr, _remaining);
+            if( !w )
+                return std::unexpected(w.error());
+            if( *w == 0 )
+                return std::unexpected(Error{Error::POSIX, EIO});
+            _ptr += *w;
+            _remaining -= *w;
+        }
+        return {};
+    }
+
     VFSFile &m_File;
     const VFSCancelChecker &m_Cancel;
+    std::vector<uint8_t> m_Buf;
+    size_t m_BufUsed = 0;
     uint64_t m_Written = 0;
 };
 
@@ -170,10 +266,10 @@ struct ParsedZip {
 };
 
 // Strips extra sub-blocks with the given header IDs (e.g. ZIP64 0x0001 and optionally ExtTime 0x5455).
-std::vector<uint8_t> FilterExtraFields(const std::vector<uint8_t> &_extra, const bool _strip_ext_time)
+void FilterExtraFields(const std::vector<uint8_t> &_extra, const bool _strip_ext_time, std::vector<uint8_t> &_out)
 {
-    std::vector<uint8_t> out;
-    out.reserve(_extra.size());
+    _out.clear();
+    _out.reserve(_extra.size() + 16);
     size_t pos = 0;
     while( pos + 4 <= _extra.size() ) {
         const uint16_t tag = ReadU16(_extra.data() + pos);
@@ -182,12 +278,11 @@ std::vector<uint8_t> FilterExtraFields(const std::vector<uint8_t> &_extra, const
             break;
         const bool drop = (tag == kExtraZip64) || (_strip_ext_time && tag == kExtraExtTime);
         if( !drop )
-            out.insert(out.end(),
-                       _extra.begin() + static_cast<ptrdiff_t>(pos),
-                       _extra.begin() + static_cast<ptrdiff_t>(pos + 4 + sz));
+            _out.insert(_out.end(),
+                        _extra.begin() + static_cast<ptrdiff_t>(pos),
+                        _extra.begin() + static_cast<ptrdiff_t>(pos + 4 + sz));
         pos += 4 + sz;
     }
-    return out;
 }
 
 void AppendExtTimeExtra(std::vector<uint8_t> &_extra, const time_t _mtime, const bool _for_local_header)
@@ -199,20 +294,15 @@ void AppendExtTimeExtra(std::vector<uint8_t> &_extra, const time_t _mtime, const
     (void)_for_local_header;
 }
 
-std::optional<ParsedZip> ParseSourceZip(VFSFile &_src_file)
+std::optional<ParsedZip> ParseSourceZip(BufferedRandomReader &_reader, const uint64_t _file_size)
 {
-    if( _src_file.GetReadParadigm() < VFSFile::ReadParadigm::Random )
+    if( _file_size < 22 )
         return std::nullopt;
 
-    const auto size_exp = _src_file.Size();
-    if( !size_exp || *size_exp < 22 )
-        return std::nullopt;
-    const uint64_t file_size = *size_exp;
-
-    const size_t tail_len = static_cast<size_t>(std::min<uint64_t>(file_size, 65536ULL + 22ULL));
-    const uint64_t tail_start = file_size - tail_len;
+    const size_t tail_len = static_cast<size_t>(std::min<uint64_t>(_file_size, 65536ULL + 22ULL));
+    const uint64_t tail_start = _file_size - tail_len;
     std::vector<uint8_t> tail(tail_len);
-    if( !ReadExactAt(_src_file, tail_start, tail.data(), tail_len) )
+    if( !_reader.ReadExactAt(tail_start, tail.data(), tail_len) )
         return std::nullopt;
 
     // Locate EOCD scanning backwards so comments containing signature bytes cannot fool us.
@@ -252,7 +342,7 @@ std::optional<ParsedZip> ParseSourceZip(VFSFile &_src_file)
         if( eocd_abs < 20 )
             return std::nullopt;
         uint8_t loc[20];
-        if( !ReadExactAt(_src_file, eocd_abs - 20, loc, sizeof(loc)) )
+        if( !_reader.ReadExactAt(eocd_abs - 20, loc, sizeof(loc)) )
             return std::nullopt;
         if( ReadU32(loc) != kSigZip64Locator )
             return std::nullopt;
@@ -263,7 +353,7 @@ std::optional<ParsedZip> ParseSourceZip(VFSFile &_src_file)
             return std::nullopt;
 
         uint8_t z64[56];
-        if( !ReadExactAt(_src_file, z64_offset, z64, sizeof(z64)) )
+        if( !_reader.ReadExactAt(z64_offset, z64, sizeof(z64)) )
             return std::nullopt;
         if( ReadU32(z64) != kSigZip64EOCD )
             return std::nullopt;
@@ -278,7 +368,7 @@ std::optional<ParsedZip> ParseSourceZip(VFSFile &_src_file)
         return std::nullopt;
 
     std::vector<uint8_t> cd_buf(static_cast<size_t>(cd_size));
-    if( cd_size > 0 && !ReadExactAt(_src_file, cd_offset, cd_buf.data(), cd_buf.size()) )
+    if( cd_size > 0 && !_reader.ReadExactAt(cd_offset, cd_buf.data(), cd_buf.size()) )
         return std::nullopt;
 
     parsed.entries.reserve(static_cast<size_t>(std::min<uint64_t>(cd_entries, 1000000ULL)));
@@ -359,11 +449,11 @@ std::optional<ParsedZip> ParseSourceZip(VFSFile &_src_file)
                 return std::nullopt;
         }
 
-        // Validate Local File Header and compute raw compressed payload offset.
+        // Validate Local File Header and compute raw compressed payload offset BEFORE writing any output bytes.
         if( e.local_header_offset + 30 > cd_offset )
             return std::nullopt;
         uint8_t lfh[30];
-        if( !ReadExactAt(_src_file, e.local_header_offset, lfh, sizeof(lfh)) )
+        if( !_reader.ReadExactAt(e.local_header_offset, lfh, sizeof(lfh)) )
             return std::nullopt;
         if( ReadU32(lfh) != kSigLFH )
             return std::nullopt;
@@ -375,8 +465,7 @@ std::optional<ParsedZip> ParseSourceZip(VFSFile &_src_file)
 
         if( lfh_extra_len > 0 ) {
             e.lfh_extra.resize(lfh_extra_len);
-            if( !ReadExactAt(
-                    _src_file, e.local_header_offset + 30ULL + lfh_name_len, e.lfh_extra.data(), lfh_extra_len) )
+            if( !_reader.ReadExactAt(e.local_header_offset + 30ULL + lfh_name_len, e.lfh_extra.data(), lfh_extra_len) )
                 return std::nullopt;
         }
 
@@ -426,50 +515,54 @@ std::expected<void, Error> WriteLocalFileHeader(OutputStream &_out,
                                                 const uint64_t _comp_size,
                                                 const uint64_t _uncomp_size,
                                                 const std::string_view _filename,
-                                                const std::vector<uint8_t> &_base_extra)
+                                                const std::vector<uint8_t> &_base_extra,
+                                                std::vector<uint8_t> &_extra_scratch,
+                                                std::vector<uint8_t> &_hdr_scratch)
 {
     const bool use_dd = (_gp_flags & kFlagDataDesc) != 0;
     const bool need_zip64 = !use_dd && (_comp_size >= kMaxU32 || _uncomp_size >= kMaxU32);
     const uint16_t eff_version = need_zip64 ? std::max<uint16_t>(_version_needed, 45) : _version_needed;
 
-    std::vector<uint8_t> extra = _base_extra;
+    _extra_scratch.assign(_base_extra.begin(), _base_extra.end());
     if( need_zip64 ) {
-        AppendU16(extra, kExtraZip64);
-        AppendU16(extra, 16);
-        AppendU64(extra, _uncomp_size);
-        AppendU64(extra, _comp_size);
+        AppendU16(_extra_scratch, kExtraZip64);
+        AppendU16(_extra_scratch, 16);
+        AppendU64(_extra_scratch, _uncomp_size);
+        AppendU64(_extra_scratch, _comp_size);
     }
 
-    std::vector<uint8_t> hdr;
-    hdr.reserve(30 + _filename.size() + extra.size());
-    AppendU32(hdr, kSigLFH);
-    AppendU16(hdr, eff_version);
-    AppendU16(hdr, _gp_flags);
-    AppendU16(hdr, _method);
-    AppendU16(hdr, _dos_time);
-    AppendU16(hdr, _dos_date);
+    _hdr_scratch.clear();
+    _hdr_scratch.reserve(30 + _filename.size() + _extra_scratch.size());
+    AppendU32(_hdr_scratch, kSigLFH);
+    AppendU16(_hdr_scratch, eff_version);
+    AppendU16(_hdr_scratch, _gp_flags);
+    AppendU16(_hdr_scratch, _method);
+    AppendU16(_hdr_scratch, _dos_time);
+    AppendU16(_hdr_scratch, _dos_date);
     uint32_t lfh_comp = 0;
     uint32_t lfh_uncomp = 0;
     if( !use_dd ) {
         lfh_comp = need_zip64 ? kMaxU32 : static_cast<uint32_t>(_comp_size);
         lfh_uncomp = need_zip64 ? kMaxU32 : static_cast<uint32_t>(_uncomp_size);
     }
-    AppendU32(hdr, use_dd ? 0u : _crc32);
-    AppendU32(hdr, lfh_comp);
-    AppendU32(hdr, lfh_uncomp);
-    if( _filename.size() > kMaxU16 || extra.size() > kMaxU16 )
+    AppendU32(_hdr_scratch, use_dd ? 0u : _crc32);
+    AppendU32(_hdr_scratch, lfh_comp);
+    AppendU32(_hdr_scratch, lfh_uncomp);
+    if( _filename.size() > kMaxU16 || _extra_scratch.size() > kMaxU16 )
         return std::unexpected(Error{Error::POSIX, EOVERFLOW});
-    AppendU16(hdr, static_cast<uint16_t>(_filename.size()));
-    AppendU16(hdr, static_cast<uint16_t>(extra.size()));
-    hdr.insert(hdr.end(), _filename.begin(), _filename.end());
-    hdr.insert(hdr.end(), extra.begin(), extra.end());
-    return _out.Write(hdr.data(), hdr.size());
+    AppendU16(_hdr_scratch, static_cast<uint16_t>(_filename.size()));
+    AppendU16(_hdr_scratch, static_cast<uint16_t>(_extra_scratch.size()));
+    _hdr_scratch.insert(_hdr_scratch.end(), _filename.begin(), _filename.end());
+    _hdr_scratch.insert(_hdr_scratch.end(), _extra_scratch.begin(), _extra_scratch.end());
+    return _out.Write(_hdr_scratch.data(), _hdr_scratch.size());
 }
 
 std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
                                                              const std::string &_rel_path,
                                                              const StagedEntry &_staged,
-                                                             const VFSCancelChecker &_cancel)
+                                                             const VFSCancelChecker &_cancel,
+                                                             std::vector<uint8_t> &_extra_scratch,
+                                                             std::vector<uint8_t> &_hdr_scratch)
 {
     const int fd = ::open(_staged.temp_path.c_str(), O_RDONLY | O_CLOEXEC);
     if( fd < 0 )
@@ -528,8 +621,19 @@ std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
 
         const std::vector<uint8_t> &payload = (method == kMethodDeflate) ? deflated : raw;
         const uint16_t gp_flags = kFlagUTF8;
-        if( const auto rc = WriteLocalFileHeader(
-                _out, 20, gp_flags, method, dos_time, dos_date, crc, payload.size(), raw.size(), _rel_path, ext_time);
+        if( const auto rc = WriteLocalFileHeader(_out,
+                                                 20,
+                                                 gp_flags,
+                                                 method,
+                                                 dos_time,
+                                                 dos_date,
+                                                 crc,
+                                                 payload.size(),
+                                                 raw.size(),
+                                                 _rel_path,
+                                                 ext_time,
+                                                 _extra_scratch,
+                                                 _hdr_scratch);
             !rc ) {
             return std::unexpected(rc.error());
         }
@@ -564,8 +668,19 @@ std::expected<WrittenCDRecord, Error> WriteStagedRegularFile(OutputStream &_out,
     const uint16_t ver_needed = zip64_dd ? 45 : 20;
     const uint16_t gp_flags = static_cast<uint16_t>(kFlagUTF8 | kFlagDataDesc);
 
-    if( const auto rc = WriteLocalFileHeader(
-            _out, ver_needed, gp_flags, kMethodDeflate, dos_time, dos_date, 0, 0, 0, _rel_path, ext_time);
+    if( const auto rc = WriteLocalFileHeader(_out,
+                                             ver_needed,
+                                             gp_flags,
+                                             kMethodDeflate,
+                                             dos_time,
+                                             dos_date,
+                                             0,
+                                             0,
+                                             0,
+                                             _rel_path,
+                                             ext_time,
+                                             _extra_scratch,
+                                             _hdr_scratch);
         !rc ) {
         return std::unexpected(rc.error());
     }
@@ -667,7 +782,14 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
                                                             VFSFile &_out_file,
                                                             const VFSCancelChecker &_cancel_checker)
 {
-    auto parsed_opt = ParseSourceZip(_src_file);
+    if( _src_file.GetReadParadigm() < VFSFile::ReadParadigm::Random )
+        return std::nullopt;
+    const auto size_exp = _src_file.Size();
+    if( !size_exp || *size_exp < 22 )
+        return std::nullopt;
+
+    BufferedRandomReader reader(_src_file, *size_exp);
+    auto parsed_opt = ParseSourceZip(reader, *size_exp);
     if( !parsed_opt )
         return std::nullopt;
     const ParsedZip &parsed = *parsed_opt;
@@ -724,7 +846,10 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
     OutputStream out(_out_file, _cancel_checker);
     std::vector<WrittenCDRecord> written_cd;
     written_cd.reserve(_overlay.entries.size());
-    std::vector<uint8_t> copy_buf(kChunkSize);
+    std::vector<uint8_t> copy_buf(kIOBufferSize);
+    std::vector<uint8_t> lfh_extra_scratch;
+    std::vector<uint8_t> extra_scratch;
+    std::vector<uint8_t> hdr_scratch;
 
     // Pass 1: Raw-copy every surviving original entry in original archive order without recompression.
     for( uint32_t idx = 0; idx < parsed.entries.size(); ++idx ) {
@@ -748,14 +873,15 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
         uint16_t version_made_by = src.version_made_by;
         uint32_t external_attr = src.external_attr;
 
-        std::vector<uint8_t> lfh_extra = FilterExtraFields(src.lfh_extra, staged.meta_modified);
-        std::vector<uint8_t> cd_extra = FilterExtraFields(src.cd_extra, staged.meta_modified);
+        FilterExtraFields(src.lfh_extra, staged.meta_modified, lfh_extra_scratch);
+        std::vector<uint8_t> cd_extra;
+        FilterExtraFields(src.cd_extra, staged.meta_modified, cd_extra);
 
         if( staged.meta_modified ) {
             TimeToDos(staged.st.st_mtimespec.tv_sec, dos_time, dos_date);
             version_made_by = static_cast<uint16_t>((3u << 8u) | std::max<uint16_t>(src.version_needed, 20u));
             external_attr = (static_cast<uint32_t>(staged.st.st_mode) << 16u) | (external_attr & 0xFFFFu);
-            AppendExtTimeExtra(lfh_extra, staged.st.st_mtimespec.tv_sec, true);
+            AppendExtTimeExtra(lfh_extra_scratch, staged.st.st_mtimespec.tv_sec, true);
             AppendExtTimeExtra(cd_extra, staged.st.st_mtimespec.tv_sec, false);
         }
 
@@ -770,18 +896,20 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
                                                  src.comp_size,
                                                  src.uncomp_size,
                                                  rel_path,
-                                                 lfh_extra);
+                                                 lfh_extra_scratch,
+                                                 extra_scratch,
+                                                 hdr_scratch);
             !rc ) {
             return rc;
         }
 
-        // Stream raw compressed payload bytes verbatim!
+        // Stream raw compressed payload bytes verbatim via the 256 KiB read-ahead reader.
         uint64_t copied = 0;
         while( copied < src.comp_size ) {
             if( _cancel_checker && _cancel_checker() )
                 return std::unexpected(Error{Error::POSIX, ECANCELED});
             const size_t chunk = static_cast<size_t>(std::min<uint64_t>(copy_buf.size(), src.comp_size - copied));
-            if( const auto rc = ReadExactAt(_src_file, src.payload_offset + copied, copy_buf.data(), chunk); !rc )
+            if( const auto rc = reader.ReadExactAt(src.payload_offset + copied, copy_buf.data(), chunk); !rc )
                 return rc;
             if( const auto rc = out.Write(copy_buf.data(), chunk); !rc )
                 return rc;
@@ -829,8 +957,19 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
             std::vector<uint8_t> ext_time;
             AppendExtTimeExtra(ext_time, staged.st.st_mtimespec.tv_sec, true);
             const uint64_t lfh_offset = out.Tell();
-            if( const auto rc = WriteLocalFileHeader(
-                    out, 20, kFlagUTF8, kMethodStore, dos_time, dos_date, 0, 0, 0, rel_path, ext_time);
+            if( const auto rc = WriteLocalFileHeader(out,
+                                                     20,
+                                                     kFlagUTF8,
+                                                     kMethodStore,
+                                                     dos_time,
+                                                     dos_date,
+                                                     0,
+                                                     0,
+                                                     0,
+                                                     rel_path,
+                                                     ext_time,
+                                                     extra_scratch,
+                                                     hdr_scratch);
                 !rc ) {
                 return rc;
             }
@@ -874,7 +1013,9 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
                                                      staged.symlink_target.size(),
                                                      staged.symlink_target.size(),
                                                      rel_path,
-                                                     ext_time);
+                                                     ext_time,
+                                                     extra_scratch,
+                                                     hdr_scratch);
                 !rc ) {
                 return rc;
             }
@@ -901,14 +1042,14 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
             });
         }
         else if( staged.source == StagedEntry::Source::StagedFile ) {
-            auto rec = WriteStagedRegularFile(out, rel_path, staged, _cancel_checker);
+            auto rec = WriteStagedRegularFile(out, rel_path, staged, _cancel_checker, extra_scratch, hdr_scratch);
             if( !rec )
                 return std::unexpected(rec.error());
             written_cd.push_back(std::move(*rec));
         }
     }
 
-    // Pass 3: Write Central Directory.
+    // Pass 3: Write Central Directory (reusing scratch buffers across all records).
     const uint64_t cd_offset = out.Tell();
     for( const auto &rec : written_cd ) {
         const bool z64_uncomp = rec.uncomp_size >= kMaxU32;
@@ -916,46 +1057,46 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
         const bool z64_off = rec.local_header_offset >= kMaxU32;
         const bool need_z64 = z64_uncomp || z64_comp || z64_off;
 
-        std::vector<uint8_t> extra = rec.extra;
+        extra_scratch.assign(rec.extra.begin(), rec.extra.end());
         if( need_z64 ) {
             const uint16_t z64_sz =
                 static_cast<uint16_t>((z64_uncomp ? 8 : 0) + (z64_comp ? 8 : 0) + (z64_off ? 8 : 0));
-            AppendU16(extra, kExtraZip64);
-            AppendU16(extra, z64_sz);
+            AppendU16(extra_scratch, kExtraZip64);
+            AppendU16(extra_scratch, z64_sz);
             if( z64_uncomp )
-                AppendU64(extra, rec.uncomp_size);
+                AppendU64(extra_scratch, rec.uncomp_size);
             if( z64_comp )
-                AppendU64(extra, rec.comp_size);
+                AppendU64(extra_scratch, rec.comp_size);
             if( z64_off )
-                AppendU64(extra, rec.local_header_offset);
+                AppendU64(extra_scratch, rec.local_header_offset);
         }
 
         const uint16_t ver_needed = need_z64 ? std::max<uint16_t>(rec.version_needed, 45u) : rec.version_needed;
-        std::vector<uint8_t> cd;
-        cd.reserve(46 + rec.filename.size() + extra.size() + rec.comment.size());
-        AppendU32(cd, kSigCD);
-        AppendU16(cd, rec.version_made_by);
-        AppendU16(cd, ver_needed);
-        AppendU16(cd, rec.gp_flags);
-        AppendU16(cd, rec.method);
-        AppendU16(cd, rec.dos_time);
-        AppendU16(cd, rec.dos_date);
-        AppendU32(cd, rec.crc32);
-        AppendU32(cd, z64_comp ? kMaxU32 : static_cast<uint32_t>(rec.comp_size));
-        AppendU32(cd, z64_uncomp ? kMaxU32 : static_cast<uint32_t>(rec.uncomp_size));
-        if( rec.filename.size() > kMaxU16 || extra.size() > kMaxU16 || rec.comment.size() > kMaxU16 )
+        hdr_scratch.clear();
+        hdr_scratch.reserve(46 + rec.filename.size() + extra_scratch.size() + rec.comment.size());
+        AppendU32(hdr_scratch, kSigCD);
+        AppendU16(hdr_scratch, rec.version_made_by);
+        AppendU16(hdr_scratch, ver_needed);
+        AppendU16(hdr_scratch, rec.gp_flags);
+        AppendU16(hdr_scratch, rec.method);
+        AppendU16(hdr_scratch, rec.dos_time);
+        AppendU16(hdr_scratch, rec.dos_date);
+        AppendU32(hdr_scratch, rec.crc32);
+        AppendU32(hdr_scratch, z64_comp ? kMaxU32 : static_cast<uint32_t>(rec.comp_size));
+        AppendU32(hdr_scratch, z64_uncomp ? kMaxU32 : static_cast<uint32_t>(rec.uncomp_size));
+        if( rec.filename.size() > kMaxU16 || extra_scratch.size() > kMaxU16 || rec.comment.size() > kMaxU16 )
             return std::unexpected(Error{Error::POSIX, EOVERFLOW});
-        AppendU16(cd, static_cast<uint16_t>(rec.filename.size()));
-        AppendU16(cd, static_cast<uint16_t>(extra.size()));
-        AppendU16(cd, static_cast<uint16_t>(rec.comment.size()));
-        AppendU16(cd, 0); // disk number start
-        AppendU16(cd, rec.internal_attr);
-        AppendU32(cd, rec.external_attr);
-        AppendU32(cd, z64_off ? kMaxU32 : static_cast<uint32_t>(rec.local_header_offset));
-        cd.insert(cd.end(), rec.filename.begin(), rec.filename.end());
-        cd.insert(cd.end(), extra.begin(), extra.end());
-        cd.insert(cd.end(), rec.comment.begin(), rec.comment.end());
-        if( const auto rc = out.Write(cd.data(), cd.size()); !rc )
+        AppendU16(hdr_scratch, static_cast<uint16_t>(rec.filename.size()));
+        AppendU16(hdr_scratch, static_cast<uint16_t>(extra_scratch.size()));
+        AppendU16(hdr_scratch, static_cast<uint16_t>(rec.comment.size()));
+        AppendU16(hdr_scratch, 0); // disk number start
+        AppendU16(hdr_scratch, rec.internal_attr);
+        AppendU32(hdr_scratch, rec.external_attr);
+        AppendU32(hdr_scratch, z64_off ? kMaxU32 : static_cast<uint32_t>(rec.local_header_offset));
+        hdr_scratch.insert(hdr_scratch.end(), rec.filename.begin(), rec.filename.end());
+        hdr_scratch.insert(hdr_scratch.end(), extra_scratch.begin(), extra_scratch.end());
+        hdr_scratch.insert(hdr_scratch.end(), rec.comment.begin(), rec.comment.end());
+        if( const auto rc = out.Write(hdr_scratch.data(), hdr_scratch.size()); !rc )
             return rc;
     }
 
@@ -965,42 +1106,45 @@ std::optional<std::expected<void, Error>> TryRewriteZipFast(VFSFile &_src_file,
 
     if( need_z64_eocd ) {
         const uint64_t z64_eocd_offset = out.Tell();
-        std::vector<uint8_t> z64;
-        z64.reserve(56 + 20);
+        hdr_scratch.clear();
+        hdr_scratch.reserve(56 + 20);
         // ZIP64 EOCD Record
-        AppendU32(z64, kSigZip64EOCD);
-        AppendU64(z64, 44);
-        AppendU16(z64, static_cast<uint16_t>((3u << 8u) | 45u));
-        AppendU16(z64, 45);
-        AppendU32(z64, 0); // disk number
-        AppendU32(z64, 0); // cd start disk
-        AppendU64(z64, cd_count);
-        AppendU64(z64, cd_count);
-        AppendU64(z64, cd_size);
-        AppendU64(z64, cd_offset);
+        AppendU32(hdr_scratch, kSigZip64EOCD);
+        AppendU64(hdr_scratch, 44);
+        AppendU16(hdr_scratch, static_cast<uint16_t>((3u << 8u) | 45u));
+        AppendU16(hdr_scratch, 45);
+        AppendU32(hdr_scratch, 0); // disk number
+        AppendU32(hdr_scratch, 0); // cd start disk
+        AppendU64(hdr_scratch, cd_count);
+        AppendU64(hdr_scratch, cd_count);
+        AppendU64(hdr_scratch, cd_size);
+        AppendU64(hdr_scratch, cd_offset);
         // ZIP64 EOCD Locator
-        AppendU32(z64, kSigZip64Locator);
-        AppendU32(z64, 0); // disk with zip64 eocd
-        AppendU64(z64, z64_eocd_offset);
-        AppendU32(z64, 1); // total disks
-        if( const auto rc = out.Write(z64.data(), z64.size()); !rc )
+        AppendU32(hdr_scratch, kSigZip64Locator);
+        AppendU32(hdr_scratch, 0); // disk with zip64 eocd
+        AppendU64(hdr_scratch, z64_eocd_offset);
+        AppendU32(hdr_scratch, 1); // total disks
+        if( const auto rc = out.Write(hdr_scratch.data(), hdr_scratch.size()); !rc )
             return rc;
     }
 
-    std::vector<uint8_t> eocd;
-    eocd.reserve(22 + parsed.archive_comment.size());
-    AppendU32(eocd, kSigEOCD);
-    AppendU16(eocd, 0);
-    AppendU16(eocd, 0);
-    AppendU16(eocd, need_z64_eocd ? kMaxU16 : static_cast<uint16_t>(cd_count));
-    AppendU16(eocd, need_z64_eocd ? kMaxU16 : static_cast<uint16_t>(cd_count));
-    AppendU32(eocd, need_z64_eocd ? kMaxU32 : static_cast<uint32_t>(cd_size));
-    AppendU32(eocd, need_z64_eocd ? kMaxU32 : static_cast<uint32_t>(cd_offset));
+    hdr_scratch.clear();
+    hdr_scratch.reserve(22 + parsed.archive_comment.size());
+    AppendU32(hdr_scratch, kSigEOCD);
+    AppendU16(hdr_scratch, 0);
+    AppendU16(hdr_scratch, 0);
+    AppendU16(hdr_scratch, need_z64_eocd ? kMaxU16 : static_cast<uint16_t>(cd_count));
+    AppendU16(hdr_scratch, need_z64_eocd ? kMaxU16 : static_cast<uint16_t>(cd_count));
+    AppendU32(hdr_scratch, need_z64_eocd ? kMaxU32 : static_cast<uint32_t>(cd_size));
+    AppendU32(hdr_scratch, need_z64_eocd ? kMaxU32 : static_cast<uint32_t>(cd_offset));
     if( parsed.archive_comment.size() > kMaxU16 )
         return std::unexpected(Error{Error::POSIX, EOVERFLOW});
-    AppendU16(eocd, static_cast<uint16_t>(parsed.archive_comment.size()));
-    eocd.insert(eocd.end(), parsed.archive_comment.begin(), parsed.archive_comment.end());
-    if( const auto rc = out.Write(eocd.data(), eocd.size()); !rc )
+    AppendU16(hdr_scratch, static_cast<uint16_t>(parsed.archive_comment.size()));
+    hdr_scratch.insert(hdr_scratch.end(), parsed.archive_comment.begin(), parsed.archive_comment.end());
+    if( const auto rc = out.Write(hdr_scratch.data(), hdr_scratch.size()); !rc )
+        return rc;
+
+    if( const auto rc = out.Flush(); !rc )
         return rc;
 
     return std::expected<void, Error>{};

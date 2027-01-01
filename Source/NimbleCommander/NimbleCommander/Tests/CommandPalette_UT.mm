@@ -204,6 +204,7 @@ struct CommandPaletteFixture {
                                               targetsPanelFolder:_folder
                                                       fileOpener:opener
                                                 shortcutsManager:manager
+                                                          config:config
                                              requestApplications:request];
     }
 
@@ -383,6 +384,10 @@ TEST_CASE(PREFIX "Async application scan, target switching, and dismissal cancel
             CommandPaletteFixture::ResultItem(folder_palette, popover, @"", @"Open in Finder");
         REQUIRE(finder != nil);
         CHECK([finder.toolTip isEqualToString:@"/fixture"]);
+        NCCommandPopoverItem *const terminal =
+            CommandPaletteFixture::ResultItem(folder_palette, popover, @"", @"Open in Terminal");
+        REQUIRE(terminal != nil);
+        CHECK([terminal.toolTip isEqualToString:@"/fixture"]);
         CHECK(CommandPaletteFixture::ResultItem(folder_palette, popover, @"copy", @"Copy Path") != nil);
         CHECK(CommandPaletteFixture::ResultItem(folder_palette, popover, @"copy", @"Copy fixture") == nil);
         CHECK(f.requests == 1);

@@ -113,12 +113,29 @@ static std::vector<std::string> CommaSeparatedStrings(const nc::config::Config &
     return split;
 }
 
+- (const std::shared_ptr<nc::vfsicon::WorkspaceExtensionIconsCacheImpl> &)extensionIconsCache
+{
+    [[clang::no_destroy]] static const auto ext_cache =
+        std::make_shared<nc::vfsicon::WorkspaceExtensionIconsCacheImpl>(self.utiDB);
+    return ext_cache;
+}
+
+- (const std::shared_ptr<nc::vfsicon::WorkspaceIconsCacheImpl> &)workspaceIconsCache
+{
+    [[clang::no_destroy]] static const auto ws_cache = std::make_shared<nc::vfsicon::WorkspaceIconsCacheImpl>();
+    return ws_cache;
+}
+
+- (void)prewarmIconsAsync
+{
+    self.extensionIconsCache->PrewarmGenericIconsAsync();
+}
+
 - (std::unique_ptr<nc::vfsicon::IconRepository>)allocateIconRepository
 {
     [[clang::no_destroy]] static const auto ql_cache = std::make_shared<nc::vfsicon::QLThumbnailsCacheImpl>();
-    [[clang::no_destroy]] static const auto ws_cache = std::make_shared<nc::vfsicon::WorkspaceIconsCacheImpl>();
-    [[clang::no_destroy]] static const auto ext_cache =
-        std::make_shared<nc::vfsicon::WorkspaceExtensionIconsCacheImpl>(self.utiDB);
+    const auto &ws_cache = self.workspaceIconsCache;
+    const auto &ext_cache = self.extensionIconsCache;
     [[clang::no_destroy]] static const auto brief_storage = std::make_shared<nc::utility::BriefOnDiskStorageImpl>(
         nc::base::CommonPaths::AppTemporaryDirectory(), nc::utility::GetBundleID() + ".ico");
     [[clang::no_destroy]] static const auto vfs_cache =
@@ -169,7 +186,9 @@ static std::vector<std::string> CommaSeparatedStrings(const nc::config::Config &
         return [[NCPanelGalleryView alloc] initWithFrame:_rc
                                           iconRepository:_icon_repo
                                                    UTIDB:NCAppDelegate.me.utiDB
-                                             QLVFSBridge:NCAppDelegate.me.QLVFSBridge];
+                                             QLVFSBridge:NCAppDelegate.me.QLVFSBridge
+                                     extensionIconsCache:NCAppDelegate.me.extensionIconsCache
+                                     workspaceIconsCache:NCAppDelegate.me.workspaceIconsCache];
     };
 
     const auto pv_rect = NSMakeRect(0, 0, 100, 100);
@@ -284,7 +303,16 @@ static PanelController *PanelFactory()
 
     file_state.closedPanelsHistory = self.closedPanelsHistory;
     file_state.favoriteLocationsStorage = self.favoriteLocationsStorage;
-    file_state.fileCollectorStorage = self.fileCollectorStorage;
+    if( auto collector_storage = [self fileCollectorStorageIfLoaded] ) {
+        file_state.fileCollectorStorage = std::move(collector_storage);
+    }
+    else {
+        __weak MainWindowFilePanelState *const weak_file_state = file_state;
+        [self warmFileCollectorStorageAsync:^(std::shared_ptr<nc::panel::FileCollectorStorage> _storage) {
+          if( MainWindowFilePanelState *const strong_state = weak_file_state )
+              strong_state.fileCollectorStorage = std::move(_storage);
+        }];
+    }
 
     window_controller.filePanelsState = file_state;
 

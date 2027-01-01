@@ -19,10 +19,12 @@ struct ListingComparatorBase {
     int Compare(const char *_1st, const char *_2nd) const noexcept;
     static int NaturalCompare(CFStringRef _1st, CFStringRef _2nd) noexcept;
     static std::optional<int> TryNaturalCompareAscii(std::string_view _1st, std::string_view _2nd) noexcept;
+    static std::optional<uint64_t> TryBuildAsciiNaturalPrefixKey(std::string_view _s) noexcept;
 
     const VFSListing &l;
     const std::span<const ItemVolatileData> vd;
     const SortMode sort_mode;
+    const bool has_display_filenames;
 };
 
 class IndirectListingComparator : private ListingComparatorBase
@@ -56,5 +58,16 @@ public:
     ExternalListingComparator(const VFSListing &_items, std::span<const ItemVolatileData> _vd, SortMode sort_mode);
     bool operator()(unsigned _1, const ExternalEntryKey &_val2) const;
 };
+
+// Fast hoisted + Schwartzian-key sort over raw listing indices, guaranteed to match
+// IndirectListingComparator ordering for all SortMode / Collation / sep_dirs / extensionless_dirs combinations.
+void SortListingEntries(std::span<unsigned> _indices,
+                        const VFSListing &_items,
+                        std::span<const ItemVolatileData> _vd,
+                        SortMode _sort_mode,
+                        bool _parallel);
+
+// Fast Schwartzian-key sort over raw listing indices by raw byte filename (`Filename(a) < Filename(b)`).
+void SortListingEntriesByRawName(std::span<unsigned> _indices, const VFSListing &_items, bool _parallel);
 
 } // namespace nc::panel::data

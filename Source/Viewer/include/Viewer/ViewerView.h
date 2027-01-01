@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Utility/Encodings.h>
+#include <VFS/ArchiveInspection.h>
 #include <VFS/FileWindow.h>
 #include "Modes.h"
 #include "TextModeViewDelegate.h"
@@ -48,6 +49,8 @@ class SettingsStorage;
 // informs NCViewerView that a file window was changed completely, presumably reloaded afresh.
 // the view should try to preserve its current visual state while rebuilding its backend structures.
 - (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file;
+- (void)replaceFile:(std::shared_ptr<nc::vfs::FileWindow>)_file
+         targetMode:(std::optional<nc::viewer::ViewMode>)_target_mode;
 
 /**
  * Releases any QuickLook preview item pointing at an unmounting volume while preserving in-memory Text/Hex state.
@@ -80,7 +83,7 @@ class SettingsStorage;
 @property(nonatomic) bool wordWrap;
 
 /**
- * Visual presentation mode. Currently supports Text, Hex, Preview and Archive.
+ * Visual presentation mode. Currently supports Text, Hex, Preview, Archive and Table.
  * KVO-compatible.
  */
 @property(nonatomic) nc::viewer::ViewMode mode;
@@ -117,8 +120,39 @@ class SettingsStorage;
 // Applies a live substring filter when in Archive mode and returns the number of matching items.
 - (size_t)setArchiveFilterQuery:(NSString *)_query;
 
+// Archive mode inspection state and notification callbacks for keeping search status and mode switches synchronized.
+@property(nonatomic, copy) void (^onArchiveStateChanged)(void);
+@property(nonatomic, copy) void (^onRequestModeSwitch)(nc::viewer::ViewMode _mode);
+@property(nonatomic, copy) void (^onTableSearchResultsChanged)
+    (size_t current_index, size_t total_matches, bool capped, bool invalid_regex, NSString *error_message);
+@property(nonatomic, readonly) bool isArchiveLoading;
+@property(nonatomic, readonly) bool isArchiveFiltering;
+@property(nonatomic, readonly) bool isArchiveTruncated;
+@property(nonatomic, readonly) nc::vfs::ArchiveInspectionStatus archiveInspectionStatus;
+@property(nonatomic, readonly) size_t archiveFilteredMatchCount;
+
 // Returns the entry count when in Archive mode, or 0 otherwise.
 - (size_t)archiveEntryCount;
+
+// Scrolls to a 0-based display row when in Table mode.
+- (void)scrollTableToRow:(uint64_t)_display_row;
+
+// Runs a cell search when in Table mode.
+- (void)setTableSearchQuery:(NSString *)_query
+              caseSensitive:(bool)_case_sensitive
+                    isRegex:(bool)_is_regex
+                 completion:(void (^)(size_t current_index,
+                                      size_t total_matches,
+                                      bool capped,
+                                      bool invalid_regex,
+                                      NSString *error_message))_completion;
+
+// Navigates to next/previous cell search match when in Table mode.
+- (void)navigateTableSearchMatchForward:(bool)_forward
+                             completion:(void (^)(size_t current_index, size_t total_matches, bool capped))_completion;
+
+// Clears active cell search highlights when in Table mode.
+- (void)clearTableSearch;
 
 // Optional shared LRU cache for staging non-native VFS items to local temp files in Preview mode.
 // When unset, NCViewerView lazily creates a private cache backed by the TemporaryFileStorage passed at init.

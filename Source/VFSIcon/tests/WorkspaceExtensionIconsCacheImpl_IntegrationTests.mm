@@ -50,3 +50,27 @@ TEST_CASE("WorkspaceExtensionIconsCacheImpl handles non-UTF-8 extension without 
     WorkspaceExtensionIconsCacheImpl cache{utidb};
     CHECK(cache.IconForExtension("\xff\xfe") == nil);
 }
+
+TEST_CASE("WorkspaceExtensionIconsCacheImpl materializes exact-bucket bitmaps for extensions")
+{
+    const UTIDBImpl utidb;
+    WorkspaceExtensionIconsCacheImpl cache{utidb};
+    NSImage *const small = cache.IconForExtension("jpg", 32);
+    REQUIRE(small != nil);
+    NSRect r32 = NSMakeRect(0, 0, 32, 32);
+    const CGImageRef cg32 = [small CGImageForProposedRect:&r32
+                                                  context:nil
+                                                    hints:@{NSImageHintCTM: [NSAffineTransform transform]}];
+    REQUIRE(cg32 != nullptr);
+    CHECK(std::max(CGImageGetWidth(cg32), CGImageGetHeight(cg32)) == 32);
+
+    NSImage *const large = cache.IconForExtension("jpg", 256);
+    REQUIRE(large != nil);
+    CHECK(large != small);
+    NSRect r256 = NSMakeRect(0, 0, 256, 256);
+    const CGImageRef cg256 = [large CGImageForProposedRect:&r256
+                                                   context:nil
+                                                     hints:@{NSImageHintCTM: [NSAffineTransform transform]}];
+    REQUIRE(cg256 != nullptr);
+    CHECK(std::max(CGImageGetWidth(cg256), CGImageGetHeight(cg256)) == 256);
+}

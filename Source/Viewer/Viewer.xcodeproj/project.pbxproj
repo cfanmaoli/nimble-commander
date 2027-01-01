@@ -19,6 +19,7 @@
 		CF61F2FC263D610A009FF900 /* TextMoveView_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF61F2FB263D610A009FF900 /* TextMoveView_UT.mm */; };
 		DE7E00100000000000000005 /* HexModeView_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DE7E00100000000000000004 /* HexModeView_UT.mm */; };
 		AE2F00100000000000000007 /* ArchiveModeView_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = AE2F00100000000000000006 /* ArchiveModeView_UT.mm */; };
+		7AB1E0100000000000000007 /* TableModeView_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7AB1E0100000000000000006 /* TableModeView_UT.mm */; };
 		CFBF5D422EE33CF900DCBABB /* _Viewer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CFBF5D412EE33CF900DCBABB /* _Viewer.cpp */; };
 		CFBF5D442EE3484500DCBABB /* _Viewer.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFBF5D432EE3484500DCBABB /* _Viewer.mm */; };
 		CFBF5D472EE354D400DCBABB /* Localizable.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFBF5D462EE354D400DCBABB /* Localizable.mm */; };
@@ -134,6 +135,12 @@
 		AE2F00100000000000000004 /* ArchiveModeView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ArchiveModeView.mm; path = source/ArchiveModeView.mm; sourceTree = "<group>"; };
 		AE2F00100000000000000005 /* ArchiveTree_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = ArchiveTree_UT.cpp; path = tests/ArchiveTree_UT.cpp; sourceTree = "<group>"; };
 		AE2F00100000000000000006 /* ArchiveModeView_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ArchiveModeView_UT.mm; path = tests/ArchiveModeView_UT.mm; sourceTree = "<group>"; };
+		7AB1E0100000000000000001 /* TableDocument.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TableDocument.h; path = include/Viewer/TableDocument.h; sourceTree = "<group>"; };
+		7AB1E0100000000000000002 /* TableDocument.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = TableDocument.cpp; path = source/TableDocument.cpp; sourceTree = "<group>"; };
+		7AB1E0100000000000000003 /* TableModeView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TableModeView.h; path = include/Viewer/TableModeView.h; sourceTree = "<group>"; };
+		7AB1E0100000000000000004 /* TableModeView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = TableModeView.mm; path = source/TableModeView.mm; sourceTree = "<group>"; };
+		7AB1E0100000000000000005 /* TableDocument_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = TableDocument_UT.cpp; path = tests/TableDocument_UT.cpp; sourceTree = "<group>"; };
+		7AB1E0100000000000000006 /* TableModeView_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = TableModeView_UT.mm; path = tests/TableModeView_UT.mm; sourceTree = "<group>"; };
 		CF9BF90C226CF99000AD36D9 /* HexModeFrame_UT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = HexModeFrame_UT.cpp; path = tests/HexModeFrame_UT.cpp; sourceTree = "<group>"; };
 		CF9BF912226DD3C800AD36D9 /* HexModeView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = HexModeView.h; path = include/Viewer/HexModeView.h; sourceTree = "<group>"; };
 		CF9BF913226DD3D300AD36D9 /* HexModeView.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = HexModeView.mm; path = source/HexModeView.mm; sourceTree = "<group>"; };
@@ -309,6 +316,8 @@
 				DE7E00100000000000000001 /* HexModeInspector.h */,
 				AE2F00100000000000000001 /* ArchiveTree.h */,
 				AE2F00100000000000000003 /* ArchiveModeView.h */,
+				7AB1E0100000000000000001 /* TableDocument.h */,
+				7AB1E0100000000000000003 /* TableModeView.h */,
 				CF9BF91E2275FD9E00AD36D9 /* HexModeLayout.h */,
 				CF9BF8FF2269E4CD00AD36D9 /* HexModeProcessing.h */,
 				CF9BF912226DD3C800AD36D9 /* HexModeView.h */,
@@ -349,6 +358,8 @@
 				DE7E00100000000000000002 /* HexModeInspector.cpp */,
 				AE2F00100000000000000002 /* ArchiveTree.cpp */,
 				AE2F00100000000000000004 /* ArchiveModeView.mm */,
+				7AB1E0100000000000000002 /* TableDocument.cpp */,
+				7AB1E0100000000000000004 /* TableModeView.mm */,
 				CF9BF91C2275FD9500AD36D9 /* HexModeLayout.cpp */,
 				CF9BF9012269E4D800AD36D9 /* HexModeProcessing.cpp */,
 				CF9BF913226DD3D300AD36D9 /* HexModeView.mm */,
@@ -384,10 +395,12 @@
 				CF9BF90C226CF99000AD36D9 /* HexModeFrame_UT.cpp */,
 				DE7E00100000000000000003 /* HexModeInspector_UT.cpp */,
 				AE2F00100000000000000005 /* ArchiveTree_UT.cpp */,
+				7AB1E0100000000000000005 /* TableDocument_UT.cpp */,
 				CF24E1D1227F0B2400C166FA /* HexModeLayout_UT.cpp */,
 				CF9BF9052269FD7000AD36D9 /* HexModeProcessing_UT.cpp */,
 				DE7E00100000000000000004 /* HexModeView_UT.mm */,
 				AE2F00100000000000000006 /* ArchiveModeView_UT.mm */,
+				7AB1E0100000000000000006 /* TableModeView_UT.mm */,
 				CF5BF7C12BFFDD240057C92E /* hlClient_UT.cpp */,
 				CF26778D2C1E0A0E00EE8F06 /* hlFileSettingsStorage_UT.cpp */,
 				CF5BF7992BFBDF1F0057C92E /* hlHighlighter_UT.cpp */,
@@ -638,6 +651,7 @@
 				CF61F2FC263D610A009FF900 /* TextMoveView_UT.mm in Sources */,
 				DE7E00100000000000000005 /* HexModeView_UT.mm in Sources */,
 				AE2F00100000000000000007 /* ArchiveModeView_UT.mm in Sources */,
+				7AB1E0100000000000000007 /* TableModeView_UT.mm in Sources */,
 				CFBF5D4B2EE363E100DCBABB /* _ViewerUT.cpp in Sources */,
 				CFD79B5B22106E5F0043A26D /* Tests.cpp in Sources */,
 			);

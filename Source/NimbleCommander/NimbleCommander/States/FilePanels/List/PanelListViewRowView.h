@@ -28,6 +28,9 @@
 @property(nonatomic, readonly) PanelListViewNameView *nameView;
 @property(nonatomic, readonly) PanelListViewSizeView *sizeView;
 
+// Updates the cached icon slot without triggering color/layout/size-view refreshes.
+- (void)syncIconSlot:(uint16_t)_slot;
+
 // Called by the owner to notify theme change.
 // Row itself does not listed to these events.
 - (void)notifyThemeChanged;

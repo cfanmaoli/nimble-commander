@@ -30,7 +30,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
     std::shared_ptr<std::atomic_bool> m_Closed;
     std::shared_ptr<std::atomic_ullong> m_CurrentTicket;
     std::chrono::steady_clock::time_point m_LastPreviewSwitchTime;
-    void (^m_OnUnmountClear)();
+    void (^m_OnUnmountClear)(NCQuickLookMountRelease);
 }
 
 @synthesize onUnmountClear = m_OnUnmountClear;
@@ -128,6 +128,12 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
            (!_has_flags || _unix_flags == m_CurrentUnixFlags);
 }
 
+- (void)clearDisplayedNativePath
+{
+    dispatch_assert_main_queue();
+    m_DisplayedNativePath.clear();
+}
+
 - (void)unpinVFSURL
 {
     nc::panel::QuickLookVFSBridge::UpdatePinnedURL(m_Bridge, m_PinnedVFSPath, nil);
@@ -152,7 +158,7 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
     [self releaseIfUnderMount:mount_path];
 }
 
-- (void)releaseIfUnderMount:(std::string_view)_mount_path
+- (NCQuickLookMountRelease)releaseIfUnderMount:(std::string_view)_mount_path
 {
     dispatch_assert_main_queue();
     const auto host = m_CurrentHost.lock();
@@ -161,11 +167,28 @@ static constexpr auto g_RapidScrubWindow = std::chrono::milliseconds{200};
     const bool displayed_under_mount =
         !m_DisplayedNativePath.empty() &&
         nc::panel::QuickLookVFSBridge::IsPathUnderMount(m_DisplayedNativePath, _mount_path);
-    if( pending_under_mount || displayed_under_mount ) {
+    if( pending_under_mount ) {
+        m_CurrentTicket->fetch_add(1, std::memory_order_acq_rel);
+        m_CurrentPath.clear();
+        m_DisplayedNativePath.clear();
+        m_CurrentHost.reset();
+        m_CurrentUnixFlags = 0;
+        m_CurrentHasFlags = false;
+        m_CurrentPreviewIsHazardous = false;
         if( m_OnUnmountClear )
-            m_OnUnmountClear();
-        [self clear];
+            m_OnUnmountClear(NCQuickLookMountRelease::All);
+        [self unpinVFSURL];
+        return NCQuickLookMountRelease::All;
     }
+    if( displayed_under_mount ) {
+        m_DisplayedNativePath.clear();
+        m_CurrentPreviewIsHazardous = false;
+        if( m_OnUnmountClear )
+            m_OnUnmountClear(NCQuickLookMountRelease::DisplayedOnly);
+        [self unpinVFSURL];
+        return NCQuickLookMountRelease::DisplayedOnly;
+    }
+    return NCQuickLookMountRelease::None;
 }
 
 - (void)clear

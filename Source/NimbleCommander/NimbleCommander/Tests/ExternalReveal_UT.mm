@@ -173,3 +173,61 @@ TEST_CASE("nc::core::ServicesHandler RevealFiles reveals a folder with or withou
     CHECK(ctx.requests[1]->RequestedDirectory == "/");
     CHECK(ctx.requests[1]->RequestFocusedEntry.empty());
 }
+
+TEST_CASE("nc::core::ServicesHandler ignores non-file, empty, and remote-host pasteboard URLs without throwing")
+{
+    ServicesHandlerTestContext ctx;
+    const auto subdir = ctx.tmp.directory / "svc_dir";
+    std::filesystem::create_directory(subdir);
+    const auto file = ctx.tmp.directory / "svc_file.txt";
+    TouchFile(file);
+
+    NSPasteboard *const pb = [NSPasteboard pasteboardWithUniqueName];
+    REQUIRE(pb != nil);
+    struct ReleasePB {
+        NSPasteboard *pb;
+        ~ReleasePB() { [pb releaseGlobally]; }
+    } pb_guard{pb};
+
+    auto make_item = [](NSString *_url_str) {
+        NSPasteboardItem *const item = [[NSPasteboardItem alloc] init];
+        [item setString:_url_str forType:NSPasteboardTypeFileURL];
+        return item;
+    };
+
+    [pb clearContents];
+    REQUIRE([pb writeObjects:@[
+        make_item(@"http://example.com/not-a-file"),
+        make_item(@"file://"),
+        make_item(@"file://remotehost.example/tmp/foo"),
+    ]]);
+    CHECK_NOTHROW(ctx.handler.OpenFolder(pb, nil, nullptr));
+    CHECK_NOTHROW(ctx.handler.RevealItem(pb, nil, nullptr));
+    CHECK(ctx.requests.empty());
+
+    NSURL *const dir_url = [NSURL fileURLWithPath:@(subdir.c_str()) isDirectory:YES];
+    NSURLComponents *const dir_comps = [NSURLComponents componentsWithURL:dir_url resolvingAgainstBaseURL:NO];
+    REQUIRE(dir_comps != nil);
+    dir_comps.host = @"LOCALHOST";
+    NSString *const localhost_dir = dir_comps.URL.absoluteString;
+    REQUIRE(localhost_dir != nil);
+    [pb clearContents];
+    REQUIRE([pb writeObjects:@[
+        make_item(@"http://example.com/skip-me"),
+        make_item(localhost_dir),
+    ]]);
+    CHECK_NOTHROW(ctx.handler.OpenFolder(pb, nil, nullptr));
+    REQUIRE(ctx.requests.size() == 1);
+    CHECK(NormalizeForCheck(ctx.requests[0]->RequestedDirectory) == NormalizeForCheck(subdir.native()));
+
+    NSURL *const file_url = [NSURL fileURLWithPath:@(file.c_str()) isDirectory:NO];
+    [pb clearContents];
+    REQUIRE([pb writeObjects:@[
+        make_item(@"file://"),
+        make_item(file_url.absoluteString),
+    ]]);
+    CHECK_NOTHROW(ctx.handler.RevealItem(pb, nil, nullptr));
+    REQUIRE(ctx.requests.size() == 2);
+    CHECK(NormalizeForCheck(ctx.requests[1]->RequestedDirectory) == NormalizeForCheck(ctx.tmp.directory.native()));
+    CHECK(ctx.requests[1]->RequestFocusedEntry == "svc_file.txt");
+}

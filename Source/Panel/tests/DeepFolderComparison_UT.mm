@@ -4,6 +4,7 @@
 #include <Base/algo.h>
 #include <VFS/VFSListingInput.h>
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <map>
 #include <sys/stat.h>
@@ -758,6 +759,203 @@ TEST_CASE(PREFIX "MatchingKey ASCII fast path and BuildDisplayRows sorting parit
     CHECK(entries[rows[2].entry_index].path == "sub/alpha.txt");
     CHECK(entries[rows[3].entry_index].path == "sub/Beta.txt");
     CHECK(entries[rows[4].entry_index].path == "sub/Zebra.txt");
+}
+
+TEST_CASE(PREFIX "content comparison handles hardlinks, empty files, and adaptive 64KiB/2MiB/4MiB boundaries")
+{
+    const TempTestDir dir;
+    const auto left = dir.directory / "l";
+    const auto right = dir.directory / "r";
+    fs::create_directories(left);
+    fs::create_directories(right);
+
+    // 1. Empty regular files
+    Write(left / "empty.bin", "", t0);
+    Write(right / "empty.bin", "", t0);
+
+    // 2. Hardlinked same-inode pair (must short-circuit as Same)
+    Write(left / "hardlink.bin", "same-inode-content", t0);
+    fs::create_hard_link(left / "hardlink.bin", right / "hardlink.bin");
+
+    // 3. Large file (>= 4 MiB, exercises F_NOCACHE + overlapped 2 MiB reads): identical
+    const std::string five_mb(5uz * 1024 * 1024 + 123, 'A');
+    Write(left / "large_same.bin", five_mb, t0);
+    Write(right / "large_same.bin", five_mb, t0);
+
+    // 4. Large file differing within first 64 KiB probe
+    std::string early_diff = five_mb;
+    early_diff[42] = 'Z';
+    Write(left / "large_early_diff.bin", five_mb, t0);
+    Write(right / "large_early_diff.bin", early_diff, t0);
+
+    // 5. Large file differing past 2 MiB (in second large overlapped chunk)
+    std::string late_diff = five_mb;
+    late_diff[3uz * 1024 * 1024 + 7] = 'Q';
+    Write(left / "large_late_diff.bin", five_mb, t0);
+    Write(right / "large_late_diff.bin", late_diff, t0);
+
+    const auto result = Run(left, right, Options{.compare_contents = true});
+    CHECK(result.at("empty.bin") == Difference::Same);
+    CHECK(result.at("hardlink.bin") == Difference::Same);
+    CHECK(result.at("large_same.bin") == Difference::Same);
+    CHECK(result.at("large_early_diff.bin") == Difference::ContentDiffers);
+    CHECK(result.at("large_late_diff.bin") == Difference::ContentDiffers);
+}
+
+TEST_CASE(PREFIX "parallel native Compare matches sequential VFS fallback deterministically")
+{
+    // Wrap NativeHost as a non-native VFSHost to force the sequential FetchDirectoryListing + VFSFile path as oracle.
+    struct SequentialWrapperHost final : VFSHost {
+        VFSHostPtr backing = TestEnv().vfs_native;
+        SequentialWrapperHost() : VFSHost("/", nullptr, "seq-wrapper") {}
+        std::expected<VFSListingPtr, Error>
+        FetchDirectoryListing(std::string_view _path, unsigned long _flags, const VFSCancelChecker &_cancel) override
+        {
+            return backing->FetchDirectoryListing(_path, _flags, _cancel);
+        }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel) override
+        {
+            return backing->CreateFile(_path, _cancel);
+        }
+    };
+
+    const TempTestDir dir;
+    const auto left = dir.directory / "l";
+    const auto right = dir.directory / "r";
+    for( int b = 0; b < 12; ++b ) {
+        const std::string sub = "branch_" + std::to_string(b);
+        Write(left / sub / "same.dat", std::string(100uz * 1024, static_cast<char>('a' + b)), t0);
+        Write(right / sub / "same.dat", std::string(100uz * 1024, static_cast<char>('a' + b)), t0);
+
+        std::string diff_r(100uz * 1024, static_cast<char>('a' + b));
+        diff_r[80uz * 1024] = '!';
+        Write(left / sub / "diff.dat", std::string(100uz * 1024, static_cast<char>('a' + b)), t0);
+        Write(right / sub / "diff.dat", diff_r, t0);
+
+        Write(left / sub / "only_l.txt", "L", t0);
+        Write(right / sub / "only_r.txt", "R", t0);
+        fs::create_symlink("target_" + std::to_string(b), left / sub / "sym");
+        fs::create_symlink(b % 2 == 0 ? ("target_" + std::to_string(b)) : "other", right / sub / "sym");
+    }
+    Write(left / "single_left_tree" / "nested" / "x.txt", "x", t0);
+    fs::create_directories(right / "single_right_empty");
+
+    const Options opts{.compare_contents = true,
+                       .include_subfolders = true,
+                       .expand_single_side_folders = true,
+                       .include_empty_dirs = true,
+                       .report_common_folders = true};
+
+    auto &native_host = *TestEnv().vfs_native;
+    const auto parallel_res = Compare(native_host, left.native(), native_host, right.native(), opts);
+    REQUIRE(parallel_res);
+
+    const auto seq_left = std::make_shared<SequentialWrapperHost>();
+    const auto seq_right = std::make_shared<SequentialWrapperHost>();
+    const auto sequential_res = Compare(*seq_left, left.native(), *seq_right, right.native(), opts);
+    REQUIRE(sequential_res);
+
+    REQUIRE(parallel_res->size() == sequential_res->size());
+    for( size_t i = 0; i < parallel_res->size(); ++i ) {
+        const Entry &p = (*parallel_res)[i];
+        const Entry &s = (*sequential_res)[i];
+        CHECK(p.path == s.path);
+        CHECK(p.difference == s.difference);
+        CHECK(p.other_side_dir == s.other_side_dir);
+        CHECK(p.left.has_value() == s.left.has_value());
+        CHECK(p.right.has_value() == s.right.has_value());
+        if( p.left && s.left ) {
+            CHECK(p.left->path == s.left->path);
+            CHECK(p.left->kind == s.left->kind);
+            CHECK(p.left->size == s.left->size);
+            CHECK(p.left->mtime == s.left->mtime);
+            CHECK(p.left->symlink_target == s.left->symlink_target);
+        }
+        if( p.right && s.right ) {
+            CHECK(p.right->path == s.right->path);
+            CHECK(p.right->kind == s.right->kind);
+            CHECK(p.right->size == s.right->size);
+            CHECK(p.right->mtime == s.right->mtime);
+            CHECK(p.right->symlink_target == s.right->symlink_target);
+        }
+    }
+}
+
+TEST_CASE(PREFIX "parallel Compare stops cleanly when cancelled mid-walk")
+{
+    const TempTestDir dir;
+    const auto left = dir.directory / "l";
+    const auto right = dir.directory / "r";
+    for( int i = 0; i < 20; ++i ) {
+        const std::string sub = "d_" + std::to_string(i);
+        Write(left / sub / "f.bin", std::string(128uz * 1024, 'x'), t0);
+        Write(right / sub / "f.bin", std::string(128uz * 1024, 'x'), t0);
+    }
+
+    std::atomic_int progress_calls{0};
+    auto &host = *TestEnv().vfs_native;
+    const Options opts{
+        .compare_contents = true,
+        .cancel = [&] { return progress_calls.load(std::memory_order_acquire) >= 3; },
+        .progress = [&](const std::string &) { progress_calls.fetch_add(1, std::memory_order_release); },
+    };
+    const auto res = Compare(host, left.native(), host, right.native(), opts);
+    REQUIRE(!res);
+    CHECK(res.error() == nc::Error{nc::Error::POSIX, ECANCELED});
+}
+
+TEST_CASE(PREFIX "NativeHost subclass uses VFS fallback and root symlink works without following child symlinks")
+{
+    const TempTestDir dir;
+    const auto real_left = dir.directory / "real_left";
+    const auto real_right = dir.directory / "real_right";
+    const auto outside = dir.directory / "outside";
+    Write(real_left / "file.txt", "hello", t0);
+    Write(real_right / "file.txt", "hello", t0);
+    Write(outside / "secret.txt", "secret", t0);
+    fs::create_symlink(outside, real_left / "child_link");
+    fs::create_symlink(outside, real_right / "child_link");
+
+    // Root directory symlink must be followed cleanly (_is_root == true), while child symlinks
+    // inside the tree stay Kind::Symlink and are never traversed.
+    const auto link_left = dir.directory / "link_left";
+    const auto link_right = dir.directory / "link_right";
+    fs::create_symlink(real_left, link_left);
+    fs::create_symlink(real_right, link_right);
+
+    const auto root_link_res = Run(link_left, link_right, Options{.compare_contents = true});
+    CHECK(root_link_res.at("file.txt") == Difference::Same);
+    CHECK(root_link_res.at("child_link") == Difference::Same);
+    CHECK_FALSE(root_link_res.contains("child_link/secret.txt"));
+
+    // A NativeHost subclass (IsNativeFS() == true, typeid != NativeHost) must NOT bypass into
+    // raw POSIX fast paths; its FetchDirectoryListing() and CreateFile() overrides must be invoked.
+    struct SpyNativeHost final : nc::vfs::NativeHost {
+        using NativeHost::NativeHost;
+        std::atomic_int list_calls{0};
+        std::atomic_int file_calls{0};
+        std::expected<VFSListingPtr, nc::Error>
+        FetchDirectoryListing(std::string_view _path, unsigned long _flags, const VFSCancelChecker &_cancel) override
+        {
+            list_calls.fetch_add(1, std::memory_order_relaxed);
+            return NativeHost::FetchDirectoryListing(_path, _flags, _cancel);
+        }
+        std::expected<std::shared_ptr<VFSFile>, nc::Error> CreateFile(std::string_view _path,
+                                                                      const VFSCancelChecker &_cancel) override
+        {
+            file_calls.fetch_add(1, std::memory_order_relaxed);
+            return NativeHost::CreateFile(_path, _cancel);
+        }
+    };
+
+    const auto spy = std::make_shared<SpyNativeHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    REQUIRE(spy->IsNativeFS());
+    const auto spy_res =
+        Compare(*spy, real_left.native(), *spy, real_right.native(), Options{.compare_contents = true});
+    REQUIRE(spy_res);
+    CHECK(spy->list_calls.load(std::memory_order_relaxed) >= 2);
+    CHECK(spy->file_calls.load(std::memory_order_relaxed) >= 2);
 }
 
 #undef PREFIX

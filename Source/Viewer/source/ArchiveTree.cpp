@@ -237,31 +237,71 @@ FilterNodeSubtree(const ArchiveTreeNode &_root, std::string_view _query_lower, b
     return last_result;
 }
 
+size_t CountPathComponents(const std::string_view _path) noexcept
+{
+    size_t count = 0;
+    size_t pos = 0;
+    while( pos < _path.size() ) {
+        const size_t slash = _path.find('/', pos);
+        const size_t end = (slash == std::string_view::npos) ? _path.size() : slash;
+        if( end > pos )
+            ++count;
+        pos = (slash == std::string_view::npos) ? _path.size() : slash + 1;
+    }
+    return count;
+}
+
 } // namespace archive_tree_detail
 } // namespace
 
-ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEntry> _entries)
+ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEntry> _entries,
+                             const ArchiveTreeLimits &_limits)
 {
     ArchiveTree tree;
     tree.root = std::make_unique<ArchiveTreeNode>();
     tree.root->is_dir = true;
 
-    // Map full directory path -> pointer to its node (valid because nodes are heap-allocated via unique_ptr).
-    ankerl::unordered_dense::map<std::string, ArchiveTreeNode *, UnorderedStringHashEqual, UnorderedStringHashEqual>
-        dir_map;
-    dir_map.reserve((_entries.size() / 4) + 4);
-    dir_map.emplace(std::string{}, tree.root.get());
+    // Map full directory path -> pointer to its node. Keys are string_views into each node's
+    // immutable heap-allocated full_path, which outlives dir_map.
+    ankerl::unordered_dense::map<std::string_view, ArchiveTreeNode *> dir_map;
+    const size_t reserve_hint =
+        (_limits.max_nodes > 0) ? std::min((_entries.size() / 4) + 4, _limits.max_nodes) : ((_entries.size() / 4) + 4);
+    dir_map.reserve(reserve_hint);
+    dir_map.emplace(std::string_view{tree.root->full_path}, tree.root.get());
 
-    // Map full entry path -> non-dir node or existing dir node inside its parent for deduping.
-    auto ensure_dir = [&](std::string_view _dir_path) -> ArchiveTreeNode * {
+    size_t total_nodes = 0;
+    std::string scratch_path;
+
+    auto count_missing_dirs = [&](const std::string_view _dir_path) -> size_t {
+        if( _dir_path.empty() || dir_map.contains(_dir_path) )
+            return 0;
+        scratch_path.clear();
+        size_t missing = 0;
+        size_t pos = 0;
+        while( pos < _dir_path.size() ) {
+            const size_t slash = _dir_path.find('/', pos);
+            const size_t end = (slash == std::string_view::npos) ? _dir_path.size() : slash;
+            const std::string_view comp = _dir_path.substr(pos, end - pos);
+            pos = (slash == std::string_view::npos) ? _dir_path.size() : slash + 1;
+            if( comp.empty() )
+                continue;
+            if( !scratch_path.empty() )
+                scratch_path.push_back('/');
+            scratch_path.append(comp);
+            if( !dir_map.contains(std::string_view{scratch_path}) )
+                ++missing;
+        }
+        return missing;
+    };
+
+    auto ensure_dir = [&](const std::string_view _dir_path) -> ArchiveTreeNode * {
         if( _dir_path.empty() )
             return tree.root.get();
         if( const auto it = dir_map.find(_dir_path); it != dir_map.end() )
             return it->second;
 
         ArchiveTreeNode *parent = tree.root.get();
-        std::string current_path;
-        current_path.reserve(_dir_path.size());
+        scratch_path.clear();
 
         size_t pos = 0;
         while( pos < _dir_path.size() ) {
@@ -272,22 +312,23 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
             if( comp.empty() )
                 continue;
 
-            if( !current_path.empty() )
-                current_path.push_back('/');
-            current_path.append(comp);
+            if( !scratch_path.empty() )
+                scratch_path.push_back('/');
+            scratch_path.append(comp);
 
-            if( const auto it = dir_map.find(current_path); it != dir_map.end() ) {
+            if( const auto it = dir_map.find(std::string_view{scratch_path}); it != dir_map.end() ) {
                 parent = it->second;
                 continue;
             }
 
             auto node = std::make_unique<ArchiveTreeNode>();
             node->name = std::string{comp};
-            node->full_path = current_path;
+            node->full_path = scratch_path;
             node->is_dir = true;
             ArchiveTreeNode *raw = node.get();
             parent->children.push_back(std::move(node));
-            dir_map.emplace(current_path, raw);
+            dir_map.emplace(std::string_view{raw->full_path}, raw);
+            ++total_nodes;
             parent = raw;
         }
         return parent;
@@ -296,16 +337,32 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
     for( const nc::vfs::ArchiveInspectionEntry &entry : _entries ) {
         if( entry.path.empty() )
             continue;
-
-        if( entry.is_encrypted )
-            tree.has_encrypted_entries = true;
+        if( _limits.max_path_bytes > 0 && entry.path.size() > _limits.max_path_bytes ) {
+            tree.truncated = true;
+            continue;
+        }
+        const size_t component_count = archive_tree_detail::CountPathComponents(entry.path);
+        if( component_count == 0 )
+            continue;
+        if( _limits.max_depth > 0 && component_count > _limits.max_depth ) {
+            tree.truncated = true;
+            continue;
+        }
 
         if( entry.is_dir ) {
+            const size_t missing_dirs = count_missing_dirs(entry.path);
+            if( _limits.max_nodes > 0 && missing_dirs > 0 &&
+                (total_nodes >= _limits.max_nodes || missing_dirs > (_limits.max_nodes - total_nodes)) ) {
+                tree.truncated = true;
+                break;
+            }
             ArchiveTreeNode *dir_node = ensure_dir(entry.path);
             if( entry.mtime != 0 && dir_node->mtime == 0 )
                 dir_node->mtime = entry.mtime;
-            if( entry.is_encrypted )
+            if( entry.is_encrypted ) {
                 dir_node->is_encrypted = true;
+                tree.has_encrypted_entries = true;
+            }
             continue;
         }
 
@@ -318,6 +375,13 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
         if( name.empty() )
             continue;
 
+        const size_t needed_nodes = count_missing_dirs(parent_path) + 1;
+        if( _limits.max_nodes > 0 &&
+            (total_nodes >= _limits.max_nodes || needed_nodes > (_limits.max_nodes - total_nodes)) ) {
+            tree.truncated = true;
+            break;
+        }
+
         ArchiveTreeNode *parent = ensure_dir(parent_path);
         auto node = std::make_unique<ArchiveTreeNode>();
         node->name = std::string{name};
@@ -328,7 +392,10 @@ ArchiveTree BuildArchiveTree(const std::span<const nc::vfs::ArchiveInspectionEnt
         node->is_symlink = entry.is_symlink;
         node->is_encrypted = entry.is_encrypted;
         node->symlink_target = entry.symlink_target;
+        if( entry.is_encrypted )
+            tree.has_encrypted_entries = true;
         parent->children.push_back(std::move(node));
+        ++total_nodes;
     }
 
     archive_tree_detail::FinalizeTree(*tree.root, /*_sort_children=*/true);
@@ -376,6 +443,7 @@ ArchiveTree FilterArchiveTree(const ArchiveTree &_source, const std::string_view
         copy.total_dirs = _source.total_dirs;
         copy.total_uncompressed_size = _source.total_uncompressed_size;
         copy.has_encrypted_entries = _source.has_encrypted_entries;
+        copy.truncated = _source.truncated;
         return copy;
     }
 
@@ -393,6 +461,7 @@ ArchiveTree FilterArchiveTree(const ArchiveTree &_source, const std::string_view
     filtered.total_dirs = filtered.root->descendant_dirs;
     filtered.total_uncompressed_size = filtered.root->size;
     filtered.has_encrypted_entries = has_encrypted;
+    filtered.truncated = _source.truncated;
     return filtered;
 }
 

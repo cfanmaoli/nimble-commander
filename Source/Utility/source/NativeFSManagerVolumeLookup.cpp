@@ -1,4 +1,4 @@
-// Copyright (C) 2019-2020 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2019-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <Utility/NativeFSManagerVolumeLookup.h>
 #include <algorithm>
 #include <cassert>
@@ -17,8 +17,13 @@ void NativeFSManagerVolumeLookup::Insert(const std::shared_ptr<const NativeFileS
 
     const auto it = std::ranges::find(m_Targets, _at);
     if( it == m_Targets.end() ) {
-        m_Targets.emplace_back(_at);
-        m_Sources.push_back(_volume);
+        const auto pos = std::lower_bound(
+            m_Targets.begin(), m_Targets.end(), _at.size(), [](const std::string &_lhs, const size_t _len) noexcept {
+                return _lhs.size() > _len;
+            });
+        const auto dist = std::distance(m_Targets.begin(), pos);
+        m_Targets.emplace(pos, _at);
+        m_Sources.insert(std::next(m_Sources.begin(), dist), _volume);
     }
     else {
         const auto dist = static_cast<size_t>(std::distance(m_Targets.begin(), it));
@@ -48,32 +53,11 @@ NativeFSManagerVolumeLookup::FindVolumeForLocation(std::string_view _location) c
     const size_t size = m_Targets.size();
     assert(m_Sources.size() == size);
 
-    if( size == 0 )
-        return nullptr;
-
-    ssize_t best_fit_index = -1;
-    size_t best_fit_len = 0;
-
     for( size_t index = 0; index != size; ++index ) {
-        const std::string &target = m_Targets[index];
-        const size_t target_len = target.length();
-        if( target_len <= best_fit_len )
-            continue;
-        if( target_len > _location.size() )
-            continue;
-
-        if( _location.compare(0, target_len, target) == 0 ) {
-            best_fit_index = static_cast<ssize_t>(index);
-            best_fit_len = target_len;
-        }
+        if( _location.starts_with(m_Targets[index]) )
+            return m_Sources[index];
     }
-
-    if( best_fit_index >= 0 ) {
-        return m_Sources[best_fit_index];
-    }
-    else {
-        return nullptr;
-    }
+    return nullptr;
 }
 
 } // namespace nc::utility

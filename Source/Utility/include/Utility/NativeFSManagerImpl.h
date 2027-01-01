@@ -6,7 +6,6 @@
 #endif
 
 #include "NativeFSManager.h"
-#include "NativeFSManagerVolumeLookup.h"
 #include "DiskUtility.h"
 #include "FirmlinksMappingParser.h"
 
@@ -51,40 +50,54 @@ public:
     // Exposed for unit testing and programmatic pre-unmount release.
     void NotifyWillUnmount(const std::string &_on_path);
 
+    // Checks whether a resolved DiskArbitration disk matches the originally captured volume identity.
+    // When _expected_bsd has a value (local BSD disk), _actual_bsd must be non-empty and match.
+    // When _expected_bsd is std::nullopt (non-BSD/network mount), _actual_bsd must be empty.
+    // When _require_uuid is true, both expected and actual UUIDs must be non-empty and match.
+    [[nodiscard]] static bool MatchesDiskIdentity(std::optional<std::string_view> _expected_bsd,
+                                                  std::string_view _actual_bsd,
+                                                  std::optional<std::string_view> _expected_uuid,
+                                                  std::optional<std::string_view> _actual_uuid,
+                                                  bool _require_uuid = false) noexcept;
+
 private:
     struct UnmountObserver {
         uint64_t ticket = 0;
         UnmountCallback callback;
     };
-    struct VolumeState {
+    struct UnmountState {
         mutable std::mutex lock;
-        std::vector<std::shared_ptr<NativeFileSystemInfo>> volumes;
-        NativeFSManagerVolumeLookup volume_lookup;
+        std::vector<UnmountObserver> observers;
+        uint64_t next_ticket = 1;
+        std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> recent_will_unmounts;
         bool alive = true;
-
-        void InsertNewVolume_Unlocked(const std::shared_ptr<NativeFileSystemInfo> &_volume);
-        Info VolumeFromMountPoint_Unlocked(std::string_view _mount_point) const noexcept;
-        Info VolumeFromBSDName_Unlocked(std::string_view _bsd_name) const noexcept;
     };
+    struct VolumeState;
+    static void DispatchAsyncMount(const std::shared_ptr<VolumeState> &_state, std::string _on_path, uint64_t _seq);
+    static Info VolumeFromPathInState(const std::shared_ptr<VolumeState> &_state, std::string_view _path) noexcept;
+    static void NotifyWillUnmountImpl(const std::shared_ptr<UnmountState> &_unmount_state, const std::string &_on_path);
+    static void PerformUnmounting(const Info &_volume,
+                                  const std::shared_ptr<std::atomic_bool> &_alive,
+                                  const std::shared_ptr<UnmountState> &_unmount_state);
+    static void PerformGenericUnmounting(const Info &_volume, const std::shared_ptr<UnmountState> &_unmount_state);
+    static void PerformAPFSUnmounting(const Info &_volume,
+                                      const std::shared_ptr<std::atomic_bool> &_alive,
+                                      const std::shared_ptr<UnmountState> &_unmount_state);
     void OnDidMount(const std::string &_on_path);
     void OnWillUnmount(const std::string &_on_path);
     void OnDidUnmount(const std::string &_on_path);
     void OnDidRename(const std::string &_old_path, const std::string &_new_path);
-    void PerformUnmounting(const Info &_volume);
-    static void PerformGenericUnmounting(const Info &_volume);
-    void PerformAPFSUnmounting(const Info &_volume);
     void SubscribeToWorkspaceNotifications();
     void UnsubscribeFromWorkspaceNotifications();
     void InjectRootFirmlinks();
 
     std::shared_ptr<std::atomic_bool> m_Alive = std::make_shared<std::atomic_bool>(true);
-    std::shared_ptr<VolumeState> m_State = std::make_shared<VolumeState>();
+    std::shared_ptr<VolumeState> m_State;
+    std::shared_ptr<UnmountState> m_UnmountState = std::make_shared<UnmountState>();
     std::vector<FirmlinksMappingParser::Firmlink> m_RootFirmlinks;
     NCUtilityNativeFSManagerNotificationsReceiver *m_NotificationsReceiver;
-    mutable std::mutex m_UnmountObserversLock;
-    std::vector<UnmountObserver> m_UnmountObservers;
-    uint64_t m_NextUnmountObserverTicket = 1;
-    std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> m_RecentWillUnmounts;
+
+    friend struct NativeFSManagerTestPeer;
 };
 
 } // namespace nc::utility

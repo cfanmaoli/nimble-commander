@@ -19,6 +19,7 @@ public:
         NSImage *thumbnail = nil; // the best - thumbnail generated from file's content
         NSImage *filetype = nil;  // icon generated from file type or taken from a bundle
         NSImage *generic = nil;   // just folder or document icon
+        bool is_final = false;    // true when LookupExistingIcon already returned the exact final icon
     };
     /**
      * Thumbnail has priority over filetype, and filetype has priority over generic icon.

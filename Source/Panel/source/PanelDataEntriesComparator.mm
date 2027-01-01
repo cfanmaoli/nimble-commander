@@ -116,6 +116,11 @@ AsciiNaturalTable BuildAsciiNaturalTable() noexcept
     return t;
 }
 
+inline bool IsPrintableAsciiNatural(unsigned char _c) noexcept
+{
+    return static_cast<unsigned>(_c - 0x20U) <= (0x7EU - 0x20U);
+}
+
 } // namespace
 
 // See for details:
@@ -183,38 +188,40 @@ std::optional<int> ListingComparatorBase::TryNaturalCompareAscii(const std::stri
     static const AsciiNaturalTable table = BuildAsciiNaturalTable();
     if( !table.valid )
         return std::nullopt;
-    for( const char ch : _1st ) {
-        const auto c = static_cast<unsigned char>(ch);
-        if( c < 0x20 || c > 0x7E )
-            return std::nullopt;
-    }
-    for( const char ch : _2nd ) {
-        const auto c = static_cast<unsigned char>(ch);
-        if( c < 0x20 || c > 0x7E )
-            return std::nullopt;
-    }
+
+    const size_t n1 = _1st.size();
+    const size_t n2 = _2nd.size();
+    const char *const p1 = _1st.data();
+    const char *const p2 = _2nd.data();
+
+    const auto next_is_safe = [](const char *_p, size_t _idx, size_t _len) noexcept -> bool {
+        return _idx >= _len || IsPrintableAsciiNatural(static_cast<unsigned char>(_p[_idx]));
+    };
 
     size_t ia = 0;
     size_t ib = 0;
     int tertiary_diff = 0;
-    while( ia < _1st.size() && ib < _2nd.size() ) {
-        const auto ca = static_cast<uint8_t>(_1st[ia]);
-        const auto cb = static_cast<uint8_t>(_2nd[ib]);
-        const bool da = (ca >= '0' && ca <= '9');
-        const bool db = (cb >= '0' && cb <= '9');
+    while( ia < n1 && ib < n2 ) {
+        const auto ca = static_cast<unsigned char>(p1[ia]);
+        const auto cb = static_cast<unsigned char>(p2[ib]);
+        if( !IsPrintableAsciiNatural(ca) || !IsPrintableAsciiNatural(cb) )
+            return std::nullopt;
+
+        const bool da = static_cast<unsigned>(ca - '0') <= 9U;
+        const bool db = static_cast<unsigned>(cb - '0') <= 9U;
         if( da && db ) {
             const size_t sa = ia;
             const size_t sb = ib;
-            while( ia < _1st.size() && _1st[ia] == '0' )
+            while( ia < n1 && p1[ia] == '0' )
                 ++ia;
             const size_t nza = ia;
-            while( ia < _1st.size() && _1st[ia] >= '0' && _1st[ia] <= '9' )
+            while( ia < n1 && static_cast<unsigned>(static_cast<unsigned char>(p1[ia]) - '0') <= 9U )
                 ++ia;
 
-            while( ib < _2nd.size() && _2nd[ib] == '0' )
+            while( ib < n2 && p2[ib] == '0' )
                 ++ib;
             const size_t nzb = ib;
-            while( ib < _2nd.size() && _2nd[ib] >= '0' && _2nd[ib] <= '9' )
+            while( ib < n2 && static_cast<unsigned>(static_cast<unsigned char>(p2[ib]) - '0') <= 9U )
                 ++ib;
 
             const size_t tot_a = ia - sa;
@@ -222,28 +229,67 @@ std::optional<int> ListingComparatorBase::TryNaturalCompareAscii(const std::stri
             if( tot_a > 18 || tot_b > 18 )
                 return std::nullopt;
 
+            if( !next_is_safe(p1, ia, n1) || !next_is_safe(p2, ib, n2) )
+                return std::nullopt;
+
             const size_t lena = ia - nza;
             const size_t lenb = ib - nzb;
             if( lena != lenb )
                 return lena < lenb ? -1 : 1;
-            if( const int cmp = _1st.substr(nza, lena).compare(_2nd.substr(nzb, lenb)); cmp != 0 )
-                return cmp < 0 ? -1 : 1;
+            if( lena != 0 ) {
+                const int cmp = std::memcmp(p1 + nza, p2 + nzb, lena);
+                if( cmp != 0 )
+                    return cmp < 0 ? -1 : 1;
+            }
             if( tertiary_diff == 0 && tot_a != tot_b )
                 tertiary_diff = tot_a < tot_b ? table.shorter_zero_run_cmp : -table.shorter_zero_run_cmp;
             continue;
         }
         const uint8_t pa = table.primary[ca];
         const uint8_t pb = table.primary[cb];
-        if( pa != pb )
+        if( pa != pb ) {
+            if( !next_is_safe(p1, ia + 1, n1) || !next_is_safe(p2, ib + 1, n2) )
+                return std::nullopt;
             return pa < pb ? -1 : 1;
+        }
         if( tertiary_diff == 0 && table.tertiary[ca] != table.tertiary[cb] )
             tertiary_diff = table.tertiary[ca] < table.tertiary[cb] ? -1 : 1;
         ++ia;
         ++ib;
     }
-    if( ia != _1st.size() || ib != _2nd.size() )
-        return (_1st.size() - ia) < (_2nd.size() - ib) ? -1 : 1;
+    if( ia != n1 || ib != n2 ) {
+        if( !next_is_safe(p1, ia, n1) || !next_is_safe(p2, ib, n2) )
+            return std::nullopt;
+        return (n1 - ia) < (n2 - ib) ? -1 : 1;
+    }
     return tertiary_diff;
+}
+
+std::optional<uint64_t> ListingComparatorBase::TryBuildAsciiNaturalPrefixKey(const std::string_view _s) noexcept
+{
+    static const AsciiNaturalTable table = BuildAsciiNaturalTable();
+    if( !table.valid )
+        return std::nullopt;
+
+    const size_t n = _s.size();
+    const char *const p = _s.data();
+    uint64_t key = 0;
+    size_t i = 0;
+    for( ; i < 8 && i < n; ++i ) {
+        const auto c = static_cast<unsigned char>(p[i]);
+        if( !IsPrintableAsciiNatural(c) )
+            return std::nullopt;
+        if( static_cast<unsigned>(c - '0') <= 9U ) {
+            if( i + 1 < n && !IsPrintableAsciiNatural(static_cast<unsigned char>(p[i + 1])) )
+                return std::nullopt;
+            key |= static_cast<uint64_t>(table.digit_primary) << ((7U - i) * 8U);
+            return key;
+        }
+        key |= static_cast<uint64_t>(table.primary[c]) << ((7U - i) * 8U);
+    }
+    if( i < n && !IsPrintableAsciiNatural(static_cast<unsigned char>(p[i])) )
+        return std::nullopt;
+    return key;
 }
 
 } // namespace nc::panel::data

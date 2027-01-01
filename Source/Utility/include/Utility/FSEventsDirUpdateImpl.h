@@ -4,6 +4,7 @@
 #include <DiskArbitration/DiskArbitration.h>
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
+#include <atomic>
 #include <mutex>
 #include <filesystem>
 #include <Base/UnorderedUtil.h>
@@ -74,6 +75,7 @@ private:
     ankerl::unordered_dense::map<uint64_t, std::string> m_TicketToPath; // O(1) ticket -> canonical path
     std::atomic_ulong m_LastTicket{1};                                  // no #0 ticket, it's an error code
     dispatch_queue_t m_EventsQueue = nullptr;
+    dispatch_queue_t m_TeardownQueue = nullptr;
 };
 
 } // namespace nc::utility

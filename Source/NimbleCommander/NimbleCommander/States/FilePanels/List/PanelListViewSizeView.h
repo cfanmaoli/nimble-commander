@@ -1,8 +1,9 @@
-// Copyright (C) 2016-2020 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2016-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #pragma once
 
 #include <Cocoa/Cocoa.h>
 #include <Panel/PanelDataItemVolatileData.h>
+#include <VFS/VFS.h>
 
 @interface PanelListViewSizeView : NSView
 

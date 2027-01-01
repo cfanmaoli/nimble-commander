@@ -84,8 +84,7 @@ using namespace nc::term;
                     dispatch_to_main_queue([weak_self] {
                         if( NCTermExternalEditorState *const me = weak_self ) {
                             me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
-                            [me->m_TermScrollView.view.fpsDrawer invalidate];
-                            [me->m_TermScrollView.view adjustSizes:false];
+                            [me->m_TermScrollView.view scheduleOutputRefresh];
                         }
                     });
                 }
@@ -107,8 +106,7 @@ using namespace nc::term;
                     dispatch_to_main_queue([weak_self] {
                         if( NCTermExternalEditorState *const me = weak_self ) {
                             me->m_PendingOutputRefresh.store(false, std::memory_order_seq_cst);
-                            [me->m_TermScrollView.view.fpsDrawer invalidate];
-                            [me->m_TermScrollView.view adjustSizes:false];
+                            [me->m_TermScrollView.view scheduleOutputRefresh];
                         }
                     });
                 }
@@ -146,8 +144,19 @@ using namespace nc::term;
     m_TopLayoutConstraint.active = true;
     [self layoutSubtreeIfNeeded];
 
-    m_Task->Launch(
-        m_BinaryPath.c_str(), m_Params.c_str(), m_TermScrollView.terminal.Width(), m_TermScrollView.terminal.Height());
+    if( !m_Task->Launch(m_BinaryPath.c_str(),
+                        m_Params.c_str(),
+                        m_TermScrollView.terminal.Width(),
+                        m_TermScrollView.terminal.Height()) ) {
+        NSBeep();
+        __weak NCTermExternalEditorState *weak_self = self;
+        dispatch_to_main_queue([weak_self] {
+            if( NCTermExternalEditorState *const me = weak_self; me != nil && me.window != nil ) {
+                [static_cast<NCMainWindowController *>(me.window.delegate) ResignAsWindowState:me];
+            }
+        });
+        return;
+    }
 
     [self.window makeFirstResponder:m_TermScrollView.view];
     [self updateTitle];

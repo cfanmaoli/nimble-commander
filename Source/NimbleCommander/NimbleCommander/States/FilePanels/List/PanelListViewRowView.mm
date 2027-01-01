@@ -50,6 +50,7 @@ using namespace nc::panel;
         m_RowColor = NSColor.whiteColor;
         m_TextColor = NSColor.blackColor;
         m_TextSecondaryColor = NSColor.blackColor;
+        self.wantsLayer = YES;
         self.selected = false;
         [self updateColors];
         [self registerForDraggedTypes:PanelView.acceptedDragAndDropTypes];
@@ -107,6 +108,11 @@ using namespace nc::panel;
     return m_VD;
 }
 
+- (void)syncIconSlot:(uint16_t)_slot
+{
+    m_VD.icon = _slot;
+}
+
 - (data::QuickSearchHighlight)qsHighlight
 {
     return m_QsHighlight;
@@ -114,14 +120,16 @@ using namespace nc::panel;
 
 - (void)setQsHighlight:(data::QuickSearchHighlight)_qsHighlight
 {
-    m_QsHighlight = _qsHighlight;
+    if( m_QsHighlight != _qsHighlight ) {
+        m_QsHighlight = _qsHighlight;
+        [self.nameView buildPresentation];
+    }
 }
 
 - (void)setSelected:(BOOL)selected
 {
     if( selected != self.selected ) {
         [super setSelected:selected];
-        [self updateLayer];
         [self updateColors];
     }
 }
@@ -323,17 +331,27 @@ NSColor *TagAccentColorForBackground(NSColor *_bg)
 
 - (BOOL)wantsUpdateLayer
 {
-    return false;
+    return YES;
 }
 
 - (void)updateLayer
 {
-}
-
-- (void)drawRect:(NSRect) [[maybe_unused]] _dirty_rect
-{
-    [m_RowColor set];
-    NSRectFill(_dirty_rect);
+    CALayer *const layer = self.layer;
+    if( !layer )
+        return;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      layer.backgroundColor = self->m_RowColor.CGColor;
+      if( self->m_DropTarget || self->m_Highlighted ) {
+          layer.borderWidth = 1.5;
+          layer.cornerRadius = 4.0;
+          layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
+      }
+      else {
+          layer.borderWidth = 0.0;
+          layer.cornerRadius = 0.0;
+          layer.borderColor = nil;
+      }
+    }];
 }
 
 - (void)addSubview:(NSView *)view
@@ -606,16 +624,8 @@ static NSPoint g_LastMouseDownPos = {};
 
 - (void)updateBorder
 {
-    if( m_DropTarget || m_Highlighted ) {
-        self.layer.borderWidth = 1.5;
-        self.layer.cornerRadius = 4.0;
-        self.layer.borderColor = nc::CurrentTheme()->FilePanelsGeneralDropBorderColor().CGColor;
-    }
-    else {
-        self.layer.borderWidth = 0;
-        self.layer.cornerRadius = 0;
-    }
     [self updateColors];
+    [self setNeedsDisplay:true];
 }
 
 @end

@@ -54,6 +54,21 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
                         UTIDB:(const nc::utility::UTIDB &)_UTIDB
                   QLVFSBridge:(nc::panel::QuickLookVFSBridge &)_ql_vfs_bridge
 {
+    return [self initWithFrame:_frame
+                iconRepository:_ir
+                         UTIDB:_UTIDB
+                   QLVFSBridge:_ql_vfs_bridge
+           extensionIconsCache:nullptr
+           workspaceIconsCache:nullptr];
+}
+
+- (instancetype)initWithFrame:(NSRect)_frame
+               iconRepository:(nc::vfsicon::IconRepository &)_ir
+                        UTIDB:(const nc::utility::UTIDB &)_UTIDB
+                  QLVFSBridge:(nc::panel::QuickLookVFSBridge &)_ql_vfs_bridge
+          extensionIconsCache:(std::shared_ptr<nc::vfsicon::WorkspaceExtensionIconsCache>)_ext_cache
+          workspaceIconsCache:(std::shared_ptr<nc::vfsicon::WorkspaceIconsCache>)_ws_cache
+{
     self = [super initWithFrame:_frame];
     if( !self )
         return nil;
@@ -91,7 +106,9 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
     m_CentralView = [[NCPanelGalleryCentralView alloc] initWithFrame:_frame
                                                                UTIDB:_UTIDB
                                            QLHazardousExtensionsList:GlobalConfig().GetString(g_HazardousExtensionsList)
-                                                         QLVFSBridge:_ql_vfs_bridge];
+                                                         QLVFSBridge:_ql_vfs_bridge
+                                                 extensionIconsCache:std::move(_ext_cache)
+                                                 workspaceIconsCache:std::move(_ws_cache)];
     [self addSubview:m_CentralView];
 
     const auto views_dict = NSDictionaryOfVariableBindings(m_CollectionScrollView, m_CentralView);

@@ -65,7 +65,7 @@ TEST_CASE(PREFIX "BuildMainMenu populates all system menus, references, alternat
     std::vector<NSInteger> tags;
     int alternates = 0;
     CollectMenuTags(refs.main_menu, tags, alternates);
-    CHECK(tags.size() == 147);
+    CHECK(tags.size() == 148);
     CHECK(alternates == 13);
 
     // Verify no duplicate tags exist in the main menu
@@ -89,6 +89,10 @@ TEST_CASE(PREFIX "BuildMainMenu populates all system menus, references, alternat
     REQUIRE(new_win_item != nil);
     CHECK(new_win_item.action == @selector(onMainMenuNewWindow:));
     CHECK(new_win_item.target == dummy_delegate);
+
+    NSMenuItem *const open_term_item = [refs.main_menu itemWithTagHierarchical:11'026];
+    REQUIRE(open_term_item != nil);
+    CHECK(open_term_item.action == @selector(onOpenInTerminal:));
 #pragma clang diagnostic pop
 
     // Verify all delegate-lookup anchor tags exist
