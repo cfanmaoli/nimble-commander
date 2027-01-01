@@ -519,6 +519,342 @@ TEST_CASE(PREFIX "SortListingEntries matches IndirectListingComparator across al
     }
 }
 
+TEST_CASE(PREFIX "CJK and Unicode adversarial oracle matches CFStringCompare and NaturalCompare")
+{
+    const std::vector<std::string> adversarial = {
+        // ASCII and 7/8/9-byte boundary traps
+        "a",
+        "A",
+        "abcdefg",
+        "abcdefgh",
+        "abcdefgH",
+        "abcdefghi",
+        "abcdefghI",
+        "abcdefgh\xC3\xA9",
+        "abcdefgh\xC3\x89",
+        "abcdefgh\xE4\xB8\xAD",
+        "abcdefgh\xEF\xBC\x81",
+        "abcdefgh\xF0\x9F\x98\x80",
+        "abcdefgh\xF0\x9F\x98\x81",
+        "abcdef\xC3\x9F",
+        "abcdefss",
+        "abcdefg\xC3\x9F",
+        "abcdefgs",
+        "abcdefgSS",
+        "abcde\xEF\xAC\x83",
+        "abcdeffi",
+        "abcdeFFI",
+        "abcdef\xEE\x80\x80",
+        "abcdef\xF0\x9F\x98\x80",
+        // Simplified & Traditional Chinese, polyphones, mixed digits, Ext A/B, Compat
+        "\xE9\x98\xBF",
+        "\xE5\x95\x8A",
+        "\xE5\xAE\x89",
+        "\xE5\x8C\x97\xE4\xBA\xAC",
+        "\xE4\xB8\x8A\xE6\xB5\xB7",
+        "\xE9\x87\x8D",
+        "\xE9\x87\x8D\xE5\xBA\x86",
+        "\xE5\xA4\xA7",
+        "\xE9\x95\xBF",
+        "\xE9\x95\xBF\xE6\xB2\x99",
+        "\xE5\x9B\xBD",
+        "\xE5\x9C\x8B",
+        "\xE9\xBE\x99",
+        "\xE9\xBE\x8D",
+        "\xE7\xAC\xAC"
+        "2\xE7\xAB\xA0",
+        "\xE7\xAC\xAC"
+        "02\xE7\xAB\xA0",
+        "\xE7\xAC\xAC"
+        "10\xE7\xAB\xA0",
+        "\xE6\x96\x87\xE4\xBB\xB6_1",
+        "\xE6\x96\x87\xE4\xBB\xB6_01",
+        "\xE6\x96\x87\xE4\xBB\xB6_2",
+        "\xE6\x96\x87\xE4\xBB\xB6_10",
+        "\xE4\xB8\xAD\xE6\x96\x87\xE6\x8A\xA5\xE5\x91\x8A"
+        "1",
+        "\xE4\xB8\xAD\xE6\x96\x87\xE6\x8A\xA5\xE5\x91\x8A"
+        "2",
+        "\xE4\xB8\xAD\xE6\x96\x87\xE6\x8A\xA5\xE5\x91\x8A"
+        "a",
+        "\xE4\xB8\xAD\xE6\x96\x87\xE6\x8A\xA5\xE5\x91\x8A"
+        "A",
+        "\xE3\x90\x80",
+        "\xF0\xA0\x80\x80",
+        "\xEF\xA4\x80",
+        "\xE8\xB1\x88",
+        // Japanese: Hiragana, Katakana, Halfwidth Katakana, voiced, prolonged, Kanji
+        "\xE3\x81\x82",
+        "\xE3\x82\xA2",
+        "\xEF\xBD\xB1",
+        "\xE3\x81\x8B",
+        "\xE3\x81\x8C",
+        "\xE3\x82\xAB",
+        "\xE3\x82\xAC",
+        "\xEF\xBD\xB6",
+        "\xEF\xBD\xB6\xEF\xBE\x9E",
+        "\xE3\x81\x8B\xE3\x81\x82",
+        "\xE3\x81\x8B\xE3\x83\xBC",
+        "\xE6\x97\xA5\xE6\x9C\xAC",
+        // Korean: Hangul NFC vs NFD Jamo
+        "\xEA\xB0\x80",
+        "\xE1\x84\x80\xE1\x85\xA1",
+        "\xEA\xB0\x81",
+        "\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8",
+        "\xED\x95\x9C\xEA\xB8\x80",
+        // Accented Latin NFC/NFD, German, Nordic, Turkish, Greek, ligatures, symbols
+        "\xC3\xA9",
+        "e\xCC\x81",
+        "\xC3\x89",
+        "E\xCC\x81",
+        "caf\xC3\xA9",
+        "cafe\xCC\x81",
+        "CAF\xC3\x89",
+        "a\xCC\x81\xCC\xA3",
+        "a\xCC\xA3\xCC\x81",
+        "\xC3\x9F",
+        "ss",
+        "SS",
+        "\xE1\xBA\x9E",
+        "\xC3\xB8",
+        "\xC3\xA5",
+        "\xC3\xA6",
+        "\xC4\xB0",
+        "\xC4\xB1",
+        "i",
+        "I",
+        "i\xCC\x87",
+        "\xCE\xA3",
+        "\xCF\x83",
+        "\xCF\x82",
+        "\xEF\xAC\x81",
+        "fi",
+        "\xE2\x84\xAB",
+        "\xC3\x85",
+        "\xE2\x84\xA6",
+        "\xCE\xA9",
+        // Fullwidth digits/punctuation, huge numbers, surrogate boundaries, emoji, non-BMP cased
+        "\xEF\xBC\x90",
+        "\xEF\xBC\x91",
+        "\xEF\xBC\x91\xEF\xBC\x90",
+        "2",
+        "18446744073709551615",
+        "18446744073709551616",
+        "\xEF\xBC\x88",
+        "\xE3\x80\x90",
+        "\xE3\x80\x81",
+        "\xE3\x80\x82",
+        "\xED\x9F\xBF",
+        "\xEE\x80\x80",
+        "\xEF\xBC\x81",
+        "\xEF\xBF\xBF",
+        "\xF0\x90\x90\x80",
+        "\xF0\x90\x90\xA8",
+        "\xF0\x9F\x98\x80",
+        "\xF0\x9F\x98\x81",
+        "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7",
+        "\xF0\x9F\x91\x8D",
+        "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBB",
+        "\xF0\x9F\x87\xA8\xF0\x9F\x87\xB3",
+        // Leading BOM, double BOM, mid-string BOM, invalid UTF-8 (MacRoman fallback)
+        "\xEF\xBB\xBF",
+        "\xEF\xBB\xBF"
+        "a",
+        "\xEF\xBB\xBF\xEF\xBB\xBF",
+        "a\xEF\xBB\xBF"
+        "b",
+        "\xFF",
+        "abc\xFF",
+        "abcdefgh\xFF",
+        "\xE4\xB8\xAD\xFF",
+    };
+
+    std::vector<DummyListingEntry> entries;
+    entries.reserve(adversarial.size());
+    for( size_t i = 0; i < adversarial.size(); ++i ) {
+        entries.push_back(
+            DummyListingEntry{.name = adversarial[i], .display_name = std::nullopt, .is_directory = (i % 7 == 0)});
+    }
+    const auto listing = ProduceDummyListing(entries);
+    const std::vector<ItemVolatileData> vd(entries.size());
+
+    const auto cf_ground_truth = [&](const SortMode::Collation _col, const unsigned _a, const unsigned _b) -> int {
+        const CFStringRef ca = listing->DisplayFilenameCF(_a);
+        const CFStringRef cb = listing->DisplayFilenameCF(_b);
+        if( _col == SortMode::Collation::CaseSensitive )
+            return static_cast<int>(CFStringCompare(ca, cb, 0));
+        if( _col == SortMode::Collation::CaseInsensitive )
+            return static_cast<int>(CFStringCompare(ca, cb, kCFCompareCaseInsensitive));
+        return ListingComparatorBase::NaturalCompare(ca, cb);
+    };
+
+    const SortMode::Collation all_collations[] = {
+        SortMode::Collation::CaseSensitive,
+        SortMode::Collation::CaseInsensitive,
+        SortMode::Collation::Natural,
+    };
+
+    // 1. Exhaustive all-pairs oracle on IndirectListingComparator against raw CFStringCompare / NaturalCompare.
+    for( const auto col : all_collations ) {
+        const SortMode sm{.sort = SortMode::SortByName, .collation = col};
+        const IndirectListingComparator cmp(*listing, vd, sm);
+        for( unsigned i = 0; i < listing->Count(); ++i ) {
+            for( unsigned j = 0; j < listing->Count(); ++j ) {
+                const int ref = cf_ground_truth(col, i, j);
+                INFO(fmt::format("col={} i={} j={} ref={}", static_cast<int>(col), i, j, ref));
+                REQUIRE(cmp(i, j) == (ref < 0));
+            }
+        }
+    }
+
+    // 2. SortListingEntries (Schwartzian path, N >= 64) for Name / NameRev / sep_dirs.
+    // CaseSensitive and CaseInsensitive satisfy strict weak ordering on the full adversarial corpus
+    // (including polyphone prefix pairs and >2^64 integers).
+    for( const auto col : {SortMode::Collation::CaseSensitive, SortMode::Collation::CaseInsensitive} ) {
+        for( const auto mode : {SortMode::SortByName, SortMode::SortByNameRev} ) {
+            for( const bool sep_dirs : {false, true} ) {
+                const SortMode sm{.sort = mode, .sep_dirs = sep_dirs, .collation = col};
+                std::vector<unsigned> indices(listing->Count());
+                for( unsigned i = 0; i < listing->Count(); ++i )
+                    indices[i] = i;
+
+                SortListingEntries(indices, *listing, vd, sm, false);
+
+                const IndirectListingComparator oracle(*listing, vd, sm);
+                for( size_t k = 1; k < indices.size(); ++k ) {
+                    const unsigned prev = indices[k - 1];
+                    const unsigned curr = indices[k];
+                    INFO(fmt::format(
+                        "col={} mode={} sep={} k={}", static_cast<int>(col), static_cast<int>(mode), sep_dirs, k));
+                    REQUIRE_FALSE(oracle(curr, prev));
+                    if( !sep_dirs || listing->IsDir(curr) == listing->IsDir(prev) ) {
+                        const int ref = cf_ground_truth(col, curr, prev);
+                        if( mode == SortMode::SortByName )
+                            REQUIRE_FALSE(ref < 0);
+                        else
+                            REQUIRE_FALSE(ref > 0);
+                    }
+                }
+            }
+        }
+    }
+
+    // Natural SortListingEntries on CJK/Japanese/Korean/NFD/Emoji/mixed-digit filenames.
+    // Excludes Apple localizedStandardCompare: non-transitive inputs (e.g. zh_CN "重"<"重庆"<"大"<"重"
+    // and uint64 numeric wraparound) which trip libc++ Debug strict-weak-ordering assertions inside std::sort.
+    {
+        const std::vector<std::string> natural_corpus = {
+            "\xE9\x98\xBF",
+            "\xE5\x95\x8A",
+            "\xE5\xAE\x89",
+            "\xE5\x8C\x97\xE4\xBA\xAC",
+            "\xE4\xB8\x8A\xE6\xB5\xB7",
+            "\xE5\xB9\xBF\xE5\xB7\x9E",
+            "\xE6\xB7\xB1\xE5\x9C\xB3",
+            "\xE7\xAC\xAC"
+            "1\xE7\xAB\xA0",
+            "\xE7\xAC\xAC"
+            "2\xE7\xAB\xA0",
+            "\xE7\xAC\xAC"
+            "02\xE7\xAB\xA0",
+            "\xE7\xAC\xAC"
+            "10\xE7\xAB\xA0",
+            "\xE6\x96\x87\xE4\xBB\xB6_1",
+            "\xE6\x96\x87\xE4\xBB\xB6_01",
+            "\xE6\x96\x87\xE4\xBB\xB6_2",
+            "\xE6\x96\x87\xE4\xBB\xB6_10",
+            "\xE3\x81\x82",
+            "\xE3\x82\xA2",
+            "\xEF\xBD\xB1",
+            "\xE3\x81\x8B",
+            "\xE3\x81\x8C",
+            "\xE3\x82\xAB",
+            "\xE3\x82\xAC",
+            "\xE6\x97\xA5\xE6\x9C\xAC",
+            "\xEA\xB0\x80",
+            "\xE1\x84\x80\xE1\x85\xA1",
+            "\xED\x95\x9C\xEA\xB8\x80",
+            "caf\xC3\xA9",
+            "cafe\xCC\x81",
+            "CAF\xC3\x89",
+            "\xC3\x9F",
+            "ss",
+            "\xF0\x9F\x98\x80",
+            "\xF0\x9F\x98\x81",
+            "file_1.txt",
+            "file_2.txt",
+            "file_10.txt",
+            "File_10.txt",
+        };
+        std::vector<DummyListingEntry> nat_entries;
+        nat_entries.reserve(80);
+        for( size_t i = 0; i < 80; ++i ) {
+            std::string name = natural_corpus[i % natural_corpus.size()];
+            if( i >= natural_corpus.size() )
+                name = fmt::format("{}_{}", name, i);
+            nat_entries.push_back(
+                DummyListingEntry{.name = std::move(name), .display_name = std::nullopt, .is_directory = (i % 6 == 0)});
+        }
+        const auto nat_listing = ProduceDummyListing(nat_entries);
+        const std::vector<ItemVolatileData> nat_vd(nat_entries.size());
+        for( const auto mode : {SortMode::SortByName, SortMode::SortByNameRev} ) {
+            const SortMode sm{.sort = mode, .sep_dirs = true, .collation = SortMode::Collation::Natural};
+            std::vector<unsigned> indices(nat_listing->Count());
+            for( unsigned i = 0; i < nat_listing->Count(); ++i )
+                indices[i] = i;
+
+            SortListingEntries(indices, *nat_listing, nat_vd, sm, false);
+
+            const IndirectListingComparator oracle(*nat_listing, nat_vd, sm);
+            for( size_t k = 1; k < indices.size(); ++k )
+                REQUIRE_FALSE(oracle(indices[k], indices[k - 1]));
+        }
+    }
+
+    // 3. Parallel CJK/Unicode sort path (N = 10,500) for CaseSensitive and CaseInsensitive.
+    {
+        std::vector<DummyListingEntry> big_entries;
+        big_entries.reserve(10'500);
+        for( size_t i = 0; i < 10'500; ++i ) {
+            std::string name = adversarial[i % adversarial.size()];
+            if( i >= adversarial.size() )
+                name = fmt::format("{}_{:04}", name, (i * 2654435761ULL) % 10'000ULL);
+            big_entries.push_back(
+                DummyListingEntry{.name = std::move(name), .display_name = std::nullopt, .is_directory = (i % 5 == 0)});
+        }
+        const auto big_listing = ProduceDummyListing(big_entries);
+        const std::vector<ItemVolatileData> big_vd(big_entries.size());
+
+        for( const auto col : {SortMode::Collation::CaseSensitive, SortMode::Collation::CaseInsensitive} ) {
+            for( const auto mode : {SortMode::SortByName, SortMode::SortByNameRev} ) {
+                const SortMode sm{.sort = mode, .sep_dirs = true, .collation = col};
+                std::vector<unsigned> indices(big_listing->Count());
+                for( unsigned i = 0; i < big_listing->Count(); ++i )
+                    indices[i] = i;
+
+                SortListingEntries(indices, *big_listing, big_vd, sm, true);
+
+                for( size_t k = 1; k < indices.size(); ++k ) {
+                    const unsigned prev = indices[k - 1];
+                    const unsigned curr = indices[k];
+                    if( big_listing->IsDir(prev) != big_listing->IsDir(curr) ) {
+                        REQUIRE(big_listing->IsDir(prev));
+                        continue;
+                    }
+                    const CFStringCompareFlags flags =
+                        (col == SortMode::Collation::CaseInsensitive) ? kCFCompareCaseInsensitive : 0;
+                    const CFComparisonResult ref = CFStringCompare(
+                        big_listing->DisplayFilenameCF(curr), big_listing->DisplayFilenameCF(prev), flags);
+                    if( mode == SortMode::SortByName )
+                        REQUIRE_FALSE(ref == kCFCompareLessThan);
+                    else
+                        REQUIRE_FALSE(ref == kCFCompareGreaterThan);
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 #undef PREFIX

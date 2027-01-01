@@ -1,13 +1,16 @@
-// Copyright (C) 2017-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PanelDataEntriesComparator.h"
 #include "PanelDataItemVolatileData.h"
 #include "PanelDataExternalEntryKey.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <optional>
 #include <pstld/pstld.h>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -96,6 +99,659 @@ int CompareCStringCaseInsensitive(const char *_1st, const char *_2nd) noexcept
     }
 }
 
+constexpr uint32_t kInvalidCodePoint = 0xFFFFFFFFU;
+
+// CFStringCreateWithBytes(..., kCFStringEncodingUTF8, false) strips a single leading UTF-8 BOM
+// (EF BB BF). Reject leading-BOM strings from the direct UTF-8 fast paths so they delegate to
+// CFStringCompare directly and stay 100% identical across macOS versions.
+inline bool HasLeadingUtf8Bom(const std::string_view _s) noexcept
+{
+    return _s.size() >= 3 && static_cast<uint8_t>(_s[0]) == 0xEFU && static_cast<uint8_t>(_s[1]) == 0xBBU &&
+           static_cast<uint8_t>(_s[2]) == 0xBFU;
+}
+
+inline uint32_t DecodeUtf8One(const uint8_t *&_p, const uint8_t *const _end) noexcept
+{
+    const uint8_t b0 = *_p;
+    if( b0 < 0x80U ) {
+        ++_p;
+        return b0;
+    }
+    if( b0 < 0xC2U )
+        return kInvalidCodePoint;
+    if( b0 < 0xE0U ) {
+        if( _end - _p < 2 )
+            return kInvalidCodePoint;
+        const uint8_t b1 = _p[1];
+        if( (b1 & 0xC0U) != 0x80U )
+            return kInvalidCodePoint;
+        _p += 2;
+        return (static_cast<uint32_t>(b0 & 0x1FU) << 6) | static_cast<uint32_t>(b1 & 0x3FU);
+    }
+    if( b0 < 0xF0U ) {
+        if( _end - _p < 3 )
+            return kInvalidCodePoint;
+        const uint8_t b1 = _p[1];
+        const uint8_t b2 = _p[2];
+        if( (b1 & 0xC0U) != 0x80U || (b2 & 0xC0U) != 0x80U )
+            return kInvalidCodePoint;
+        const uint32_t cp = (static_cast<uint32_t>(b0 & 0x0FU) << 12) | (static_cast<uint32_t>(b1 & 0x3FU) << 6) |
+                            static_cast<uint32_t>(b2 & 0x3FU);
+        if( cp < 0x800U || (cp >= 0xD800U && cp <= 0xDFFFU) )
+            return kInvalidCodePoint;
+        _p += 3;
+        return cp;
+    }
+    if( b0 <= 0xF4U ) {
+        if( _end - _p < 4 )
+            return kInvalidCodePoint;
+        const uint8_t b1 = _p[1];
+        const uint8_t b2 = _p[2];
+        const uint8_t b3 = _p[3];
+        if( (b1 & 0xC0U) != 0x80U || (b2 & 0xC0U) != 0x80U || (b3 & 0xC0U) != 0x80U )
+            return kInvalidCodePoint;
+        const uint32_t cp = (static_cast<uint32_t>(b0 & 0x07U) << 18) | (static_cast<uint32_t>(b1 & 0x3FU) << 12) |
+                            (static_cast<uint32_t>(b2 & 0x3FU) << 6) | static_cast<uint32_t>(b3 & 0x3FU);
+        if( cp < 0x10000U || cp > 0x10FFFFU )
+            return kInvalidCodePoint;
+        _p += 4;
+        return cp;
+    }
+    return kInvalidCodePoint;
+}
+
+inline void AppendUtf8(const uint32_t _cp, std::string &_out)
+{
+    if( _cp < 0x80U ) {
+        _out.push_back(static_cast<char>(_cp));
+    }
+    else if( _cp < 0x800U ) {
+        _out.push_back(static_cast<char>(0xC0U | (_cp >> 6)));
+        _out.push_back(static_cast<char>(0x80U | (_cp & 0x3FU)));
+    }
+    else if( _cp < 0x10000U ) {
+        _out.push_back(static_cast<char>(0xE0U | (_cp >> 12)));
+        _out.push_back(static_cast<char>(0x80U | ((_cp >> 6) & 0x3FU)));
+        _out.push_back(static_cast<char>(0x80U | (_cp & 0x3FU)));
+    }
+    else {
+        _out.push_back(static_cast<char>(0xF0U | (_cp >> 18)));
+        _out.push_back(static_cast<char>(0x80U | ((_cp >> 12) & 0x3FU)));
+        _out.push_back(static_cast<char>(0x80U | ((_cp >> 6) & 0x3FU)));
+        _out.push_back(static_cast<char>(0x80U | (_cp & 0x3FU)));
+    }
+}
+
+bool IsValidNonNulUtf8(const std::string_view _s) noexcept
+{
+    const auto *p = reinterpret_cast<const uint8_t *>(_s.data());
+    const auto *const end = p + _s.size();
+    while( p < end ) {
+        const uint8_t b0 = *p;
+        if( b0 < 0x80U ) {
+            if( b0 == 0U )
+                return false;
+            ++p;
+            continue;
+        }
+        if( DecodeUtf8One(p, end) == kInvalidCodePoint )
+            return false;
+    }
+    return true;
+}
+
+// Bijection on valid UTF-8 lead bytes [0x00..0xF4] that swaps U+E000..U+FFFF ([0xEE..0xEF]) after
+// U+10000..U+10FFFF ([0xF0..0xF4]), matching UTF-16 code-unit order (CFStringCompare(..., 0))
+// while preserving 8-byte ASCII prefixes.
+inline uint8_t RemapUtf8LeadForUtf16Order(const uint8_t _b) noexcept
+{
+    if( _b < 0xEEU )
+        return _b;
+    if( _b <= 0xEFU )
+        return static_cast<uint8_t>(_b + 5U); // 0xF3..0xF4
+    return static_cast<uint8_t>(_b - 2U);     // 0xEE..0xF2 (for 0xF0..0xF4)
+}
+
+inline int CompareRawFrom8(const std::string_view _a, const std::string_view _b) noexcept
+{
+    const size_t rem_a = _a.size() - 8;
+    const size_t rem_b = _b.size() - 8;
+    const size_t common = std::min(rem_a, rem_b);
+    if( common != 0 ) {
+        const int cmp = std::memcmp(_a.data() + 8, _b.data() + 8, common);
+        if( cmp != 0 )
+            return cmp < 0 ? -1 : 1;
+    }
+    return rem_a < rem_b ? -1 : (rem_a > rem_b ? 1 : 0);
+}
+
+// Exact UTF-16 code-unit comparison of two valid UTF-8 strings whose raw bytes [0.._start) match.
+// Matches CFStringCompare(a, b, 0) with 0 differences across all Unicode codepoints.
+int CompareValidUtf8AsUtf16From(const std::string_view _a, const std::string_view _b, const size_t _start) noexcept
+{
+    const auto *const pa = reinterpret_cast<const uint8_t *>(_a.data());
+    const auto *const pb = reinterpret_cast<const uint8_t *>(_b.data());
+    const size_t na = _a.size();
+    const size_t nb = _b.size();
+    const size_t common = std::min(na, nb);
+    size_t i = _start;
+    while( i < common && pa[i] == pb[i] )
+        ++i;
+    if( i == common )
+        return na < nb ? -1 : (na > nb ? 1 : 0);
+    if( (pa[i] | pb[i]) < 0x80U )
+        return pa[i] < pb[i] ? -1 : 1;
+    while( i > 0 && (pa[i] & 0xC0U) == 0x80U )
+        --i;
+    const uint8_t *qa = pa + i;
+    const uint8_t *qb = pb + i;
+    const uint32_t cpa = DecodeUtf8One(qa, pa + na);
+    const uint32_t cpb = DecodeUtf8One(qb, pb + nb);
+    const uint32_t ua = (cpa <= 0xFFFFU) ? cpa : (0xD800U + ((cpa - 0x10000U) >> 10));
+    const uint32_t ub = (cpb <= 0xFFFFU) ? cpb : (0xD800U + ((cpb - 0x10000U) >> 10));
+    if( ua != ub )
+        return ua < ub ? -1 : 1;
+    return cpa < cpb ? -1 : (cpa > cpb ? 1 : 0);
+}
+
+std::optional<int> TryCompareUtf8CaseSensitive(const std::string_view _lhs, const std::string_view _rhs) noexcept
+{
+    if( HasLeadingUtf8Bom(_lhs) || HasLeadingUtf8Bom(_rhs) )
+        return std::nullopt;
+    if( !IsValidNonNulUtf8(_lhs) || !IsValidNonNulUtf8(_rhs) )
+        return std::nullopt;
+    return CompareValidUtf8AsUtf16From(_lhs, _rhs, 0);
+}
+
+// Builds a CaseSensitive NameSortEntry prefix key + full UTF-8 validation in a single pass.
+// prefix_kind values:
+//   0 = invalid UTF-8 / embedded NUL / leading BOM (fall back to CFStringCompare)
+//   1 = valid UTF-8, len > 8, contains byte >= 0xEE (tie-break via CompareValidUtf8AsUtf16From(..., 8))
+//   2 = valid UTF-8, len <= 8 (entire string encoded in prefix_key)
+//   3 = valid UTF-8, len > 8, all bytes < 0xEE (tie-break via CompareRawFrom8)
+uint32_t BuildCaseSensitivePrefixKey(const std::string_view _s, uint64_t &_out_key) noexcept
+{
+    const auto *const p = reinterpret_cast<const uint8_t *>(_s.data());
+    const size_t len = _s.size();
+    const uint8_t *const end = p + len;
+
+    uint64_t key = 0;
+    size_t i = 0;
+    const size_t pref_lim = std::min<size_t>(8, len);
+    bool all_ascii_pref = true;
+    for( ; i < pref_lim; ++i ) {
+        const uint8_t c = p[i];
+        if( c == 0U )
+            return 0U;
+        if( c >= 0x80U ) {
+            all_ascii_pref = false;
+            break;
+        }
+        key |= static_cast<uint64_t>(c) << ((7U - i) * 8U);
+    }
+    if( all_ascii_pref ) {
+        if( len <= 8 ) {
+            _out_key = key;
+            return 2U;
+        }
+        uint8_t or_hi = 0;
+        bool has_nul = false;
+        for( size_t j = 8; j < len; ++j ) {
+            const uint8_t c = p[j];
+            or_hi |= c;
+            if( c == 0U )
+                has_nul = true;
+        }
+        if( has_nul )
+            return 0U;
+        if( or_hi < 0x80U ) {
+            _out_key = key;
+            return 3U;
+        }
+        bool simple_u16 = true;
+        const uint8_t *q = p + 8;
+        while( q < end ) {
+            const uint8_t b0 = *q;
+            if( b0 < 0x80U ) {
+                ++q;
+                continue;
+            }
+            if( b0 >= 0xEEU )
+                simple_u16 = false;
+            if( DecodeUtf8One(q, end) == kInvalidCodePoint )
+                return 0U;
+        }
+        _out_key = key;
+        return simple_u16 ? 3U : 1U;
+    }
+
+    if( HasLeadingUtf8Bom(_s) )
+        return 0U;
+    bool simple_u16 = true;
+    const uint8_t *q = p + i;
+    size_t pos = i;
+    while( q < end ) {
+        const uint8_t b0 = *q;
+        if( b0 < 0x80U ) {
+            if( b0 == 0U )
+                return 0U;
+            if( pos < 8 )
+                key |= static_cast<uint64_t>(b0) << ((7U - pos) * 8U);
+            ++pos;
+            ++q;
+            continue;
+        }
+        if( b0 >= 0xEEU )
+            simple_u16 = false;
+        const uint8_t *const prev = q;
+        const uint32_t cp = DecodeUtf8One(q, end);
+        if( cp == kInvalidCodePoint )
+            return 0U;
+        if( pos < 8 ) {
+            key |= static_cast<uint64_t>(RemapUtf8LeadForUtf16Order(*prev)) << ((7U - pos) * 8U);
+            ++pos;
+            for( const uint8_t *r = prev + 1; r < q && pos < 8; ++r, ++pos )
+                key |= static_cast<uint64_t>(*r) << ((7U - pos) * 8U);
+        }
+    }
+    _out_key = key;
+    if( len <= 8 )
+        return 2U;
+    return simple_u16 ? 3U : 1U;
+}
+
+// Runtime OS-exact BMP case-folding table built lazily from CFStringFold(..., kCFCompareCaseInsensitive, nullptr).
+// CFStringCompare(a, b, kCFCompareCaseInsensitive) folds every BMP codepoint identically to CFStringFold,
+// leaves non-BMP codepoints (>= U+10000) unfolded, and compares resulting Unicode scalar values
+// (exact UTF-8 byte order). Only ~18 of 256 BMP pages contain folding codepoints; all CJK, Hangul,
+// Hiragana, and Katakana pages are identity pages (nullptr) requiring zero per-character table lookups.
+struct BmpCaseFoldTable {
+    static constexpr size_t kMaxFoldBytes = 32;
+
+    std::array<const uint32_t *, 256> pages{};
+    std::vector<std::array<uint32_t, 256>> page_storage;
+    std::string multi_utf8;
+    bool valid = false;
+
+    static const BmpCaseFoldTable &Instance() noexcept
+    {
+        // Intentional process-lifetime immutable table (avoids -Wexit-time-destructors).
+        static const auto *const instance = new BmpCaseFoldTable();
+        return *instance;
+    }
+
+    BmpCaseFoldTable() noexcept
+    {
+        CFMutableStringRef mut = nullptr;
+        try {
+            mut = CFStringCreateMutable(nullptr, 512);
+            if( mut == nullptr )
+                return;
+            const CFStringRef empty = CFSTR("");
+            std::array<UniChar, 256> orig{};
+            std::array<UniChar, 256> folded{};
+            std::array<uint64_t, 4> page_mask{};
+
+            for( uint32_t page = 0; page < 256; ++page ) {
+                if( page >= 0xD8U && page <= 0xDFU )
+                    continue; // UTF-16 surrogates
+                for( uint32_t lo = 0; lo < 256; ++lo )
+                    orig[lo] = static_cast<UniChar>((page << 8) | lo);
+                CFStringReplaceAll(mut, empty);
+                CFStringAppendCharacters(mut, orig.data(), 256);
+                CFStringFold(mut, kCFCompareCaseInsensitive, nullptr);
+                const CFIndex flen = CFStringGetLength(mut);
+                bool changed = (flen != 256);
+                if( !changed ) {
+                    CFStringGetCharacters(mut, CFRangeMake(0, 256), folded.data());
+                    changed = (std::memcmp(orig.data(), folded.data(), 256 * sizeof(UniChar)) != 0);
+                }
+                if( !changed )
+                    continue;
+
+                page_mask[page >> 6] |= (uint64_t{1} << (page & 63U));
+                page_storage.emplace_back();
+                auto &tbl = page_storage.back();
+                for( uint32_t lo = 0; lo < 256; ++lo ) {
+                    const UniChar ch = static_cast<UniChar>((page << 8) | lo);
+                    CFStringReplaceAll(mut, empty);
+                    CFStringAppendCharacters(mut, &ch, 1);
+                    CFStringFold(mut, kCFCompareCaseInsensitive, nullptr);
+                    const CFIndex n = CFStringGetLength(mut);
+                    if( n == 1 ) {
+                        tbl[lo] = CFStringGetCharacterAtIndex(mut, 0);
+                    }
+                    else if( n > 1 && n <= 16 ) {
+                        std::array<UniChar, 16> tmp{};
+                        CFStringGetCharacters(mut, CFRangeMake(0, n), tmp.data());
+                        const size_t off = multi_utf8.size();
+                        for( CFIndex k = 0; k < n; ++k ) {
+                            uint32_t cp = tmp[static_cast<size_t>(k)];
+                            if( cp >= 0xD800U && cp <= 0xDBFFU && k + 1 < n ) {
+                                const uint32_t lo_surr = tmp[static_cast<size_t>(k + 1)];
+                                if( lo_surr >= 0xDC00U && lo_surr <= 0xDFFFU ) {
+                                    cp = 0x10000U + ((cp - 0xD800U) << 10) + (lo_surr - 0xDC00U);
+                                    ++k;
+                                }
+                            }
+                            AppendUtf8(cp, multi_utf8);
+                        }
+                        const size_t flen_bytes = multi_utf8.size() - off;
+                        if( flen_bytes == 0 || flen_bytes > kMaxFoldBytes || off >= (size_t{1} << 24) ) {
+                            CFRelease(mut);
+                            mut = nullptr;
+                            pages.fill(nullptr);
+                            page_storage.clear();
+                            multi_utf8.clear();
+                            return;
+                        }
+                        tbl[lo] = 0x80000000U | (static_cast<uint32_t>(flen_bytes) << 24) | static_cast<uint32_t>(off);
+                    }
+                    else {
+                        CFRelease(mut);
+                        mut = nullptr;
+                        pages.fill(nullptr);
+                        page_storage.clear();
+                        multi_utf8.clear();
+                        return;
+                    }
+                }
+            }
+            CFRelease(mut);
+            mut = nullptr;
+
+            size_t idx = 0;
+            for( uint32_t page = 0; page < 256; ++page ) {
+                if( (page_mask[page >> 6] & (uint64_t{1} << (page & 63U))) != 0U )
+                    pages[page] = page_storage[idx++].data();
+            }
+            valid = true;
+        } catch( ... ) {
+            if( mut != nullptr )
+                CFRelease(mut);
+            pages.fill(nullptr);
+            page_storage.clear();
+            multi_utf8.clear();
+            valid = false;
+        }
+    }
+
+    int CompareValidUtf8(const std::string_view _a, const std::string_view _b) const noexcept
+    {
+        const auto *pa = reinterpret_cast<const uint8_t *>(_a.data());
+        const uint8_t *const ea = pa + _a.size();
+        const auto *pb = reinterpret_cast<const uint8_t *>(_b.data());
+        const uint8_t *const eb = pb + _b.size();
+
+        uint8_t bufa[kMaxFoldBytes];
+        uint8_t bufb[kMaxFoldBytes];
+        size_t ia = 0;
+        size_t la = 0;
+        size_t ib = 0;
+        size_t lb = 0;
+
+        const auto refill = [&](const uint8_t *&_p,
+                                const uint8_t *const _e,
+                                uint8_t *_buf,
+                                size_t &_idx,
+                                size_t &_len) noexcept -> bool {
+            if( _p >= _e )
+                return false;
+            const uint8_t b0 = *_p;
+            if( b0 < 0x80U ) {
+                _buf[0] = AsciiLowerFast(b0);
+                _idx = 0;
+                _len = 1;
+                ++_p;
+                return true;
+            }
+            const uint8_t *const prev = _p;
+            const uint32_t cp = DecodeUtf8One(_p, _e);
+            if( cp > 0xFFFFU || pages[cp >> 8] == nullptr ) {
+                _len = static_cast<size_t>(_p - prev);
+                std::memcpy(_buf, prev, _len);
+                _idx = 0;
+                return true;
+            }
+            const uint32_t entry = pages[cp >> 8][cp & 0xFFU];
+            if( (entry & 0x80000000U) == 0U ) {
+                if( entry == cp ) {
+                    _len = static_cast<size_t>(_p - prev);
+                    std::memcpy(_buf, prev, _len);
+                }
+                else if( entry < 0x80U ) {
+                    _buf[0] = static_cast<uint8_t>(entry);
+                    _len = 1;
+                }
+                else if( entry < 0x800U ) {
+                    _buf[0] = static_cast<uint8_t>(0xC0U | (entry >> 6));
+                    _buf[1] = static_cast<uint8_t>(0x80U | (entry & 0x3FU));
+                    _len = 2;
+                }
+                else {
+                    _buf[0] = static_cast<uint8_t>(0xE0U | (entry >> 12));
+                    _buf[1] = static_cast<uint8_t>(0x80U | ((entry >> 6) & 0x3FU));
+                    _buf[2] = static_cast<uint8_t>(0x80U | (entry & 0x3FU));
+                    _len = 3;
+                }
+                _idx = 0;
+                return true;
+            }
+            _len = (entry >> 24) & 0x7FU;
+            const uint32_t off = entry & 0x00FFFFFFU;
+            std::memcpy(_buf, multi_utf8.data() + off, _len);
+            _idx = 0;
+            return true;
+        };
+
+        while( true ) {
+            if( ia == la && ib == lb ) {
+                while( pa < ea && pb < eb && *pa == *pb ) {
+                    if( *pa < 0x80U ) {
+                        ++pa;
+                        ++pb;
+                        continue;
+                    }
+                    const uint8_t *qa = pa;
+                    const uint8_t *qb = pb;
+                    const uint32_t cpa = DecodeUtf8One(qa, ea);
+                    const uint32_t cpb = DecodeUtf8One(qb, eb);
+                    if( cpa == cpb ) {
+                        pa = qa;
+                        pb = qb;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if( ia == la && !refill(pa, ea, bufa, ia, la) )
+                return (ib < lb || pb < eb) ? -1 : 0;
+            if( ib == lb && !refill(pb, eb, bufb, ib, lb) )
+                return 1;
+            while( ia < la && ib < lb ) {
+                if( bufa[ia] != bufb[ib] )
+                    return bufa[ia] < bufb[ib] ? -1 : 1;
+                ++ia;
+                ++ib;
+            }
+        }
+    }
+};
+
+inline int CompareSimpleCaseInsensitiveFrom8(const std::string_view _a, const std::string_view _b) noexcept
+{
+    const auto *const pa = reinterpret_cast<const uint8_t *>(_a.data());
+    const auto *const pb = reinterpret_cast<const uint8_t *>(_b.data());
+    const size_t na = _a.size();
+    const size_t nb = _b.size();
+    const size_t common = std::min(na, nb);
+    for( size_t i = 8; i < common; ++i ) {
+        const uint8_t ca = AsciiLowerFast(pa[i]);
+        const uint8_t cb = AsciiLowerFast(pb[i]);
+        if( ca != cb )
+            return ca < cb ? -1 : 1;
+    }
+    return na < nb ? -1 : (na > nb ? 1 : 0);
+}
+
+std::optional<int> TryCompareUtf8CaseInsensitive(const std::string_view _lhs, const std::string_view _rhs) noexcept
+{
+    if( HasLeadingUtf8Bom(_lhs) || HasLeadingUtf8Bom(_rhs) )
+        return std::nullopt;
+    if( !IsValidNonNulUtf8(_lhs) || !IsValidNonNulUtf8(_rhs) )
+        return std::nullopt;
+    const auto &table = BmpCaseFoldTable::Instance();
+    if( !table.valid )
+        return std::nullopt;
+    return table.CompareValidUtf8(_lhs, _rhs);
+}
+
+// Builds a CaseInsensitive NameSortEntry prefix key + full UTF-8 validation in a single pass.
+// prefix_kind values:
+//   0 = invalid UTF-8 / embedded NUL / leading BOM / unavailable fold table (fall back to CFStringCompare)
+//   1 = valid UTF-8, folded len > 8, contains non-ASCII folding char (tie-break via BmpCaseFoldTable::CompareValidUtf8)
+//   2 = valid UTF-8, folded len <= 8 (entire folded string encoded in prefix_key)
+//   3 = valid UTF-8, folded len > 8, no non-ASCII folding chars (tie-break via CompareSimpleCaseInsensitiveFrom8)
+uint32_t BuildCaseInsensitivePrefixKey(const std::string_view _s, uint64_t &_out_key) noexcept
+{
+    const auto *const p = reinterpret_cast<const uint8_t *>(_s.data());
+    const size_t len = _s.size();
+    const uint8_t *const end = p + len;
+
+    uint64_t key = 0;
+    size_t i = 0;
+    const size_t pref_lim = std::min<size_t>(8, len);
+    bool all_ascii_pref = true;
+    for( ; i < pref_lim; ++i ) {
+        const uint8_t c = p[i];
+        if( c == 0U )
+            return 0U;
+        if( c >= 0x80U ) {
+            all_ascii_pref = false;
+            break;
+        }
+        key |= static_cast<uint64_t>(AsciiLowerFast(c)) << ((7U - i) * 8U);
+    }
+    if( all_ascii_pref ) {
+        if( len <= 8 ) {
+            _out_key = key;
+            return 2U;
+        }
+        uint8_t or_hi = 0;
+        bool has_nul = false;
+        for( size_t j = 8; j < len; ++j ) {
+            const uint8_t c = p[j];
+            or_hi |= c;
+            if( c == 0U )
+                has_nul = true;
+        }
+        if( has_nul )
+            return 0U;
+        if( or_hi < 0x80U ) {
+            _out_key = key;
+            return 3U;
+        }
+        const auto &table = BmpCaseFoldTable::Instance();
+        if( !table.valid )
+            return 0U;
+        bool simple_fold = true;
+        const uint8_t *q = p + 8;
+        while( q < end ) {
+            const uint8_t b0 = *q;
+            if( b0 < 0x80U ) {
+                ++q;
+                continue;
+            }
+            const uint32_t cp = DecodeUtf8One(q, end);
+            if( cp == kInvalidCodePoint )
+                return 0U;
+            if( cp <= 0xFFFFU ) {
+                if( const uint32_t *const tbl = table.pages[cp >> 8]; tbl != nullptr && tbl[cp & 0xFFU] != cp )
+                    simple_fold = false;
+            }
+        }
+        _out_key = key;
+        return simple_fold ? 3U : 1U;
+    }
+
+    if( HasLeadingUtf8Bom(_s) )
+        return 0U;
+    const auto &table = BmpCaseFoldTable::Instance();
+    if( !table.valid )
+        return 0U;
+
+    bool simple_fold = true;
+    size_t out_len = i;
+    const auto push_byte = [&](const uint8_t _b) noexcept {
+        if( out_len < 8 ) {
+            key |= static_cast<uint64_t>(_b) << ((7U - out_len) * 8U);
+            ++out_len;
+        }
+        else {
+            out_len = 9;
+        }
+    };
+    const uint8_t *q = p + i;
+    while( q < end ) {
+        const uint8_t b0 = *q;
+        if( b0 < 0x80U ) {
+            if( b0 == 0U )
+                return 0U;
+            if( out_len <= 8 )
+                push_byte(AsciiLowerFast(b0));
+            ++q;
+            continue;
+        }
+        const uint8_t *const prev = q;
+        const uint32_t cp = DecodeUtf8One(q, end);
+        if( cp == kInvalidCodePoint )
+            return 0U;
+        const uint32_t *const tbl = (cp <= 0xFFFFU) ? table.pages[cp >> 8] : nullptr;
+        if( tbl == nullptr ) {
+            if( out_len <= 8 ) {
+                for( const uint8_t *r = prev; r < q; ++r )
+                    push_byte(*r);
+            }
+            continue;
+        }
+        const uint32_t entry = tbl[cp & 0xFFU];
+        if( entry == cp ) {
+            if( out_len <= 8 ) {
+                for( const uint8_t *r = prev; r < q; ++r )
+                    push_byte(*r);
+            }
+            continue;
+        }
+        simple_fold = false;
+        if( out_len <= 8 ) {
+            if( (entry & 0x80000000U) == 0U ) {
+                if( entry < 0x80U ) {
+                    push_byte(static_cast<uint8_t>(entry));
+                }
+                else if( entry < 0x800U ) {
+                    push_byte(static_cast<uint8_t>(0xC0U | (entry >> 6)));
+                    push_byte(static_cast<uint8_t>(0x80U | (entry & 0x3FU)));
+                }
+                else {
+                    push_byte(static_cast<uint8_t>(0xE0U | (entry >> 12)));
+                    push_byte(static_cast<uint8_t>(0x80U | ((entry >> 6) & 0x3FU)));
+                    push_byte(static_cast<uint8_t>(0x80U | (entry & 0x3FU)));
+                }
+            }
+            else {
+                const uint32_t flen = (entry >> 24) & 0x7FU;
+                const uint32_t off = entry & 0x00FFFFFFU;
+                for( uint32_t k = 0; k < flen; ++k )
+                    push_byte(static_cast<uint8_t>(table.multi_utf8[off + k]));
+            }
+        }
+    }
+    _out_key = key;
+    if( out_len <= 8 )
+        return 2U;
+    return simple_fold ? 3U : 1U;
+}
+
 template <SortMode::Collation Collation, bool HasDisplayNames>
 inline int CompareNamesHoisted(const VFSListing &_l, const unsigned _1, const unsigned _2) noexcept
 {
@@ -104,11 +760,15 @@ inline int CompareNamesHoisted(const VFSListing &_l, const unsigned _1, const un
     if constexpr( Collation == SortMode::Collation::CaseSensitive ) {
         if( const auto ascii_cmp = TryCompareAscii(name1, name2, true) )
             return *ascii_cmp;
+        if( const auto utf8_cmp = TryCompareUtf8CaseSensitive(name1, name2) )
+            return *utf8_cmp;
         return static_cast<int>(CFStringCompare(_l.DisplayFilenameCF(_1), _l.DisplayFilenameCF(_2), 0));
     }
     else if constexpr( Collation == SortMode::Collation::CaseInsensitive ) {
         if( const auto ascii_cmp = TryCompareAscii(name1, name2, false) )
             return *ascii_cmp;
+        if( const auto utf8_cmp = TryCompareUtf8CaseInsensitive(name1, name2) )
+            return *utf8_cmp;
         return static_cast<int>(
             CFStringCompare(_l.DisplayFilenameCF(_1), _l.DisplayFilenameCF(_2), kCFCompareCaseInsensitive));
     }
@@ -129,8 +789,11 @@ struct NumericSortEntry {
 static_assert(sizeof(NumericSortEntry) == 16);
 
 // 16-byte contiguous key for name sorts.
-// `prefix_kind`: 0 = non-ASCII / invalid prefix, 1 = valid 8-byte prefix (len > 8 or Natural),
-// 2 = valid prefix encoding the entire string (len <= 8, CaseSensitive/CaseInsensitive only).
+// `prefix_kind`:
+//   0 = invalid / fallback to CFStringCompare / NaturalCompare
+//   1 = valid 8-byte prefix, len > 8 (general tie-break, or Natural ASCII prefix)
+//   2 = valid prefix encoding the entire string (len <= 8, CaseSensitive/CaseInsensitive only)
+//   3 = valid 8-byte prefix, len > 8, simple byte-from-8 tie-break (CaseSensitive/CaseInsensitive only)
 struct NameSortEntry {
     uint64_t prefix_key;
     uint32_t raw_idx;
@@ -240,22 +903,14 @@ void SortSubrangeByName(std::span<unsigned> _indices, const VFSListing &_l, cons
                 return NameSortEntry{.prefix_key = *key, .raw_idx = _raw, .prefix_kind = 1U};
             return NameSortEntry{.prefix_key = 0, .raw_idx = _raw, .prefix_kind = 0U};
         }
-        else {
-            constexpr bool case_sensitive = (Collation == SortMode::Collation::CaseSensitive);
-            const size_t len = name.size();
-            const char *const p = name.data();
+        else if constexpr( Collation == SortMode::Collation::CaseSensitive ) {
             uint64_t key = 0;
-            size_t i = 0;
-            for( ; i < 8 && i < len; ++i ) {
-                const auto c = static_cast<unsigned char>(p[i]);
-                if( c >= 0x80U || c == 0U )
-                    return NameSortEntry{.prefix_key = 0, .raw_idx = _raw, .prefix_kind = 0U};
-                const unsigned char v = case_sensitive ? c : AsciiLowerFast(c);
-                key |= static_cast<uint64_t>(v) << ((7U - i) * 8U);
-            }
-            if( i < len && static_cast<unsigned char>(p[i]) >= 0x80U )
-                return NameSortEntry{.prefix_key = 0, .raw_idx = _raw, .prefix_kind = 0U};
-            const uint32_t kind = (len <= 8) ? 2U : 1U;
+            const uint32_t kind = BuildCaseSensitivePrefixKey(name, key);
+            return NameSortEntry{.prefix_key = key, .raw_idx = _raw, .prefix_kind = kind};
+        }
+        else {
+            uint64_t key = 0;
+            const uint32_t kind = BuildCaseInsensitivePrefixKey(name, key);
             return NameSortEntry{.prefix_key = key, .raw_idx = _raw, .prefix_kind = kind};
         }
     };
@@ -274,8 +929,28 @@ void SortSubrangeByName(std::span<unsigned> _indices, const VFSListing &_l, cons
             if( _a.prefix_key != _b.prefix_key )
                 return Reversed ? (_a.prefix_key > _b.prefix_key) : (_a.prefix_key < _b.prefix_key);
             if constexpr( Collation != SortMode::Collation::Natural ) {
-                if( (_a.prefix_kind & _b.prefix_kind) == 2U )
-                    return false; // Both entire strings fit in 8 ASCII bytes and are equal.
+                if( _a.prefix_kind == 2U && _b.prefix_kind == 2U )
+                    return false; // Both entire strings fit in 8 key bytes and are equal.
+                if( _a.prefix_kind == 2U )
+                    return !Reversed; // _a is an exact 8-byte prefix of _b.
+                if( _b.prefix_kind == 2U )
+                    return Reversed; // _b is an exact 8-byte prefix of _a.
+                const std::string_view na = HasDisplayNames ? _l.DisplayFilename(_a.raw_idx) : _l.Filename(_a.raw_idx);
+                const std::string_view nb = HasDisplayNames ? _l.DisplayFilename(_b.raw_idx) : _l.Filename(_b.raw_idx);
+                int r = 0;
+                if constexpr( Collation == SortMode::Collation::CaseSensitive ) {
+                    if( _a.prefix_kind == 3U && _b.prefix_kind == 3U )
+                        r = CompareRawFrom8(na, nb);
+                    else
+                        r = CompareValidUtf8AsUtf16From(na, nb, 8);
+                }
+                else {
+                    if( _a.prefix_kind == 3U && _b.prefix_kind == 3U )
+                        r = CompareSimpleCaseInsensitiveFrom8(na, nb);
+                    else
+                        r = BmpCaseFoldTable::Instance().CompareValidUtf8(na, nb);
+                }
+                return Reversed ? (r > 0) : (r < 0);
             }
         }
         return cmp_idx(_a.raw_idx, _b.raw_idx);
@@ -973,14 +1648,21 @@ bool IndirectListingComparator::IsLessByNameReversed(unsigned _1, unsigned _2) c
 
 int IndirectListingComparator::CompareNames(unsigned _1, unsigned _2) const
 {
-    // Fast path: single-pass ASCII comparison avoids materialising 1M CFStrings on a big listing.
-    // Non-ASCII names (and exotic locale/long-number edge cases in Natural mode) fall back to CFString.
+    // Fast path: single-pass ASCII and direct UTF-8 comparisons avoid materialising CFStrings on
+    // big listings. Invalid UTF-8, leading BOM, embedded NUL, and Natural non-ASCII fall back to CFString.
     const std::string_view name1 = has_display_filenames ? l.DisplayFilename(_1) : l.Filename(_1);
     const std::string_view name2 = has_display_filenames ? l.DisplayFilename(_2) : l.Filename(_2);
-    if( sort_mode.collation != SortMode::Collation::Natural ) {
-        if( const auto ascii_cmp = comparator_detail::TryCompareAscii(
-                name1, name2, sort_mode.collation == SortMode::Collation::CaseSensitive) )
+    if( sort_mode.collation == SortMode::Collation::CaseSensitive ) {
+        if( const auto ascii_cmp = comparator_detail::TryCompareAscii(name1, name2, true) )
             return *ascii_cmp;
+        if( const auto utf8_cmp = comparator_detail::TryCompareUtf8CaseSensitive(name1, name2) )
+            return *utf8_cmp;
+    }
+    else if( sort_mode.collation == SortMode::Collation::CaseInsensitive ) {
+        if( const auto ascii_cmp = comparator_detail::TryCompareAscii(name1, name2, false) )
+            return *ascii_cmp;
+        if( const auto utf8_cmp = comparator_detail::TryCompareUtf8CaseInsensitive(name1, name2) )
+            return *utf8_cmp;
     }
     else if( const auto ascii_cmp = TryNaturalCompareAscii(name1, name2) ) {
         return *ascii_cmp;
