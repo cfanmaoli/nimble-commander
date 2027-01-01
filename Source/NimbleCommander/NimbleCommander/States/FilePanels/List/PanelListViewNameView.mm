@@ -1,6 +1,11 @@
-// Copyright (C) 2016-2024 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2016-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "PanelListViewNameView.h"
 #include <algorithm>
+#include <optional>
+#include <Base/CFPtr.h>
+#include <CoreText/CoreText.h>
+#include <NimbleCommander/Bootstrap/AppDelegate.h>
+#include <NimbleCommander/Core/Theming/Theme.h>
 #include <Utility/FontExtras.h>
 #include <Utility/ObjCpp.h>
 #include "../PanelView.h"
@@ -15,40 +20,46 @@
 using namespace nc::panel;
 using nc::utility::FontGeometryInfo;
 
-static NSParagraphStyle *ParagraphStyle(PanelViewFilenameTrimming _mode)
+static CTLineTruncationType ToCTTruncationType(PanelViewFilenameTrimming _mode) noexcept
 {
-    static NSParagraphStyle *styles[3];
-    static std::once_flag once;
-    std::call_once(once, [] {
-        NSMutableParagraphStyle *const p0 = [NSMutableParagraphStyle new];
-        p0.alignment = NSTextAlignmentLeft;
-        p0.lineBreakMode = NSLineBreakByTruncatingHead;
-        p0.allowsDefaultTighteningForTruncation = false;
-        styles[0] = p0;
-
-        NSMutableParagraphStyle *const p1 = [NSMutableParagraphStyle new];
-        p1.alignment = NSTextAlignmentLeft;
-        p1.lineBreakMode = NSLineBreakByTruncatingTail;
-        p1.allowsDefaultTighteningForTruncation = false;
-        styles[1] = p1;
-
-        NSMutableParagraphStyle *const p2 = [NSMutableParagraphStyle new];
-        p2.alignment = NSTextAlignmentLeft;
-        p2.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        p2.allowsDefaultTighteningForTruncation = false;
-        styles[2] = p2;
-    });
-
     switch( _mode ) {
         case PanelViewFilenameTrimming::Heading:
-            return styles[0];
+            return kCTLineTruncationStart;
         case PanelViewFilenameTrimming::Trailing:
-            return styles[1];
+            return kCTLineTruncationEnd;
         case PanelViewFilenameTrimming::Middle:
-            return styles[2];
         default:
-            return nil;
+            return kCTLineTruncationMiddle;
     }
+}
+
+static CTLineRef EllipsisLineForFont(NSFont *_font)
+{
+    if( !_font )
+        return nullptr;
+    struct CacheEntry {
+        NSFont *font = nil;
+        nc::base::CFPtr<CTLineRef> line;
+    };
+    [[clang::no_destroy]] static CacheEntry cache[4];
+    static size_t next_slot = 0;
+
+    for( const auto &entry : cache ) {
+        if( entry.font != nil && (entry.font == _font || [entry.font isEqual:_font]) )
+            return entry.line.get();
+    }
+
+    NSDictionary *const attrs = @{
+        NSFontAttributeName: _font,
+        static_cast<NSString *>(kCTForegroundColorFromContextAttributeName): @YES,
+    };
+    NSAttributedString *const str = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
+    auto line =
+        nc::base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(static_cast<CFAttributedStringRef>(str)));
+    const size_t slot = next_slot++ % std::size(cache);
+    cache[slot].font = _font;
+    cache[slot].line = std::move(line);
+    return cache[slot].line.get();
 }
 
 static NSRect AspectFitRect(NSImage *image, NSRect bounds)
@@ -65,16 +76,27 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 @implementation PanelListViewNameView {
     NSString *m_Filename;
     NSImage *m_Icon;
-    NSMutableAttributedString *m_AttrString;
+    nc::base::CFPtr<CTLineRef> m_BaseLine;
+    double m_BaseLineWidth;
+    nc::base::CFPtr<CTLineRef> m_TruncatedLine;
+    double m_TruncatedForWidth;
+    PanelViewFilenameTrimming m_TruncatedForMode;
+    NSString *m_BuiltFilename;
     NSFont *m_BuiltFont;
     NSColor *m_BuiltTextColor;
+    NSColor *m_BuiltBackgroundColor;
+    NSColor *m_BuiltTagAccentColor;
+    uint64_t m_BuiltThemeGeneration;
+    NSAppearanceName m_BuiltAppearanceName;
     PanelViewFilenameTrimming m_BuiltTrimmingMode;
+    std::optional<PanelViewFilenameTrimming> m_ExplicitTrimmingMode;
     nc::panel::data::QuickSearchHighlight m_BuiltHighlight;
     bool m_BuiltIsSymlink;
     bool m_BuiltPresentationValid;
     std::vector<nc::utility::Tags::Tag> m_Tags; // Consider a small vector of some sort
     NSTrackingArea *m_HoverTrackingArea;
     bool m_PermitFieldRenaming;
+    __weak PanelListViewRowView *m_RowView;
 }
 
 - (BOOL)isOpaque
@@ -91,18 +113,49 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 {
     self = [super initWithFrame:NSRect()];
     if( self ) {
+        m_BaseLineWidth = 0.0;
+        m_TruncatedForWidth = -1.0;
+        m_TruncatedForMode = PanelViewFilenameTrimming::Middle;
         m_PermitFieldRenaming = false;
         m_BuiltTrimmingMode = PanelViewFilenameTrimming::Middle;
+        m_BuiltThemeGeneration = 0;
         m_BuiltIsSymlink = false;
         m_BuiltPresentationValid = false;
     }
     return self;
 }
 
+- (void)viewDidMoveToSuperview
+{
+    [super viewDidMoveToSuperview];
+    m_RowView = nc::objc_cast<PanelListViewRowView>(self.superview);
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self setNeedsDisplay:true];
+}
+
 - (void)prepareForReuse
 {
     [super prepareForReuse];
+    [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
+    m_Filename = nil;
+    m_Tags.clear();
+    m_Icon = nil;
+    m_BaseLine.reset();
+    m_BaseLineWidth = 0.0;
+    m_TruncatedLine.reset();
+    m_TruncatedForWidth = -1.0;
+    m_BuiltFilename = nil;
     m_BuiltPresentationValid = false;
+    m_BuiltTextColor = nil;
+    m_BuiltBackgroundColor = nil;
+    m_BuiltTagAccentColor = nil;
+    m_BuiltThemeGeneration = 0;
+    m_BuiltAppearanceName = nil;
+    m_RowView = nil;
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *) [[maybe_unused]] _theEvent
@@ -117,34 +170,38 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     return true;
 }
 
+- (PanelViewFilenameTrimming)trimmingMode
+{
+    if( m_ExplicitTrimmingMode.has_value() )
+        return *m_ExplicitTrimmingMode;
+    return NCAppDelegate.me != nil ? GetCurrentFilenamesTrimmingMode() : PanelViewFilenameTrimming::Middle;
+}
+
+- (void)setTrimmingMode:(PanelViewFilenameTrimming)_mode
+{
+    if( m_ExplicitTrimmingMode.has_value() && *m_ExplicitTrimmingMode == _mode )
+        return;
+    m_ExplicitTrimmingMode = _mode;
+    if( m_BuiltTrimmingMode != _mode ) {
+        m_BuiltTrimmingMode = _mode;
+        m_TruncatedLine.reset();
+        m_TruncatedForWidth = -1.0;
+        [self setNeedsDisplay:true];
+    }
+}
+
 - (void)setFilename:(NSString *)_filename andTags:(std::span<const nc::utility::Tags::Tag>)_tags
 {
     const bool name_changed = (m_Filename != _filename) && ![m_Filename isEqualToString:_filename];
     const bool tags_changed = !std::ranges::equal(m_Tags, _tags);
     if( name_changed || tags_changed ) {
         [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
-        if( name_changed ) {
+        if( name_changed )
             m_Filename = _filename;
+        if( tags_changed ) {
+            m_Tags.assign(_tags.begin(), _tags.end());
             m_BuiltPresentationValid = false;
         }
-        if( tags_changed )
-            m_Tags.assign(_tags.begin(), _tags.end());
-        [self buildPresentation];
-        return;
-    }
-
-    PanelListViewRowView *const row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
-    if( !row_view )
-        return;
-    NSFont *const font = row_view.listView.font;
-    NSColor *const text_color = row_view.rowTextColor;
-    const auto tm = GetCurrentFilenamesTrimmingMode();
-    const auto highlight = row_view.qsHighlight;
-    const bool is_symlink = row_view.item && row_view.item.IsSymlink();
-    if( m_BuiltPresentationValid && m_AttrString != nil && m_BuiltFont == font &&
-        (m_BuiltTextColor == text_color || [m_BuiltTextColor isEqual:text_color]) && m_BuiltTrimmingMode == tm &&
-        m_BuiltHighlight == highlight && m_BuiltIsSymlink == is_symlink ) {
-        return;
     }
     [self buildPresentation];
 }
@@ -159,27 +216,61 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     return NSMakeRect(origin, 0, width, bounds.size.height);
 }
 
+- (CTLineRef)lineToDrawForWidth:(CGFloat)_avail_width ellipsis:(CTLineRef)_ellipsis
+{
+    if( !m_BaseLine || _avail_width <= 0.0 )
+        return nullptr;
+    const double avail = static_cast<double>(_avail_width);
+    if( m_BaseLineWidth <= avail )
+        return m_BaseLine.get();
+    if( m_TruncatedForWidth != avail || m_TruncatedForMode != m_BuiltTrimmingMode ) {
+        m_TruncatedLine = nc::base::CFPtr<CTLineRef>::adopt(
+            CTLineCreateTruncatedLine(m_BaseLine.get(), avail, ToCTTruncationType(m_BuiltTrimmingMode), _ellipsis));
+        m_TruncatedForWidth = avail;
+        m_TruncatedForMode = m_BuiltTrimmingMode;
+    }
+    return m_TruncatedLine ? m_TruncatedLine.get() : _ellipsis;
+}
+
 - (void)drawRect:(NSRect) [[maybe_unused]] _dirtyRect
 {
-    auto row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
+    PanelListViewRowView *const row_view = m_RowView ?: nc::objc_cast<PanelListViewRowView>(self.superview);
     if( !row_view )
         return;
-    if( !row_view.listView )
+    NCPanelListView *const list_view = row_view.listView;
+    if( !list_view )
         return;
 
     const auto bounds = self.bounds;
-    const auto geometry = row_view.listView.geometry;
-    const auto is_symlink = row_view.item.IsSymlink();
+    const auto geometry = list_view.geometry;
 
     [row_view.rowBackgroundColor set];
-    NSRectFill(self.bounds);
+    NSRectFill(bounds);
     [PanelListViewTableView drawVerticalSeparatorForView:self];
 
-    const auto text_segment_rect = [self calculateTextSegmentFromBounds:bounds andGeometry:geometry];
-    const auto text_rect =
-        NSMakeRect(text_segment_rect.origin.x, geometry.TextBaseLine(), text_segment_rect.size.width, 0);
+    if( !m_BuiltPresentationValid || m_Filename.length == 0 )
+        return;
 
-    [m_AttrString drawWithRect:text_rect options:0];
+    const bool is_symlink = row_view.item && row_view.item.IsSymlink();
+
+    const auto text_segment_rect = [self calculateTextSegmentFromBounds:bounds andGeometry:geometry];
+    if( m_BaseLine && text_segment_rect.size.width > 0.0 ) {
+        const CTLineRef ellipsis = EllipsisLineForFont(m_BuiltFont ?: list_view.font);
+        if( const CTLineRef line = [self lineToDrawForWidth:text_segment_rect.size.width ellipsis:ellipsis] ) {
+            const CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+            const CGColorRef text_cg_color = row_view.rowTextColor.CGColor;
+            CGContextSaveGState(context);
+            CGContextClipToRect(
+                context, CGRectMake(text_segment_rect.origin.x, 0.0, text_segment_rect.size.width, bounds.size.height));
+            CGContextSetTextMatrix(context, CGAffineTransformIdentity);
+            CGContextSetFillColorWithColor(context, text_cg_color);
+            CGContextSetStrokeColorWithColor(context, text_cg_color);
+            CGContextSetTextDrawingMode(context, kCGTextFill);
+            CGContextSetTextPosition(context, text_segment_rect.origin.x, geometry.TextBaseLine());
+            CTLineDraw(line, context);
+            CGContextRestoreGState(context);
+        }
+    }
 
     const auto icon_rect = NSMakeRect(nc::panel::PanelListViewGeometry::LeftInset(),
                                       ((bounds.size.height - geometry.IconSize()) / 2.) + 0.5,
@@ -214,47 +305,99 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
 - (void)buildPresentation
 {
-    PanelListViewRowView *const row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
+    PanelListViewRowView *const row_view = m_RowView ?: nc::objc_cast<PanelListViewRowView>(self.superview);
     if( !row_view )
         return;
-
     NSFont *const font = row_view.listView.font;
-    NSColor *const text_color = row_view.rowTextColor;
-    const auto tm = GetCurrentFilenamesTrimmingMode();
+    if( !font )
+        return;
+
+    NSString *const filename = m_Filename ?: @"";
+    const auto tm = self.trimmingMode;
     const auto highlight = row_view.qsHighlight;
     const bool is_symlink = row_view.item && row_view.item.IsSymlink();
-    if( !m_BuiltPresentationValid || m_AttrString == nil || m_BuiltFont != font ||
-        (m_BuiltTextColor != text_color && ![m_BuiltTextColor isEqual:text_color]) || m_BuiltTrimmingMode != tm ||
-        m_BuiltHighlight != highlight ) {
-        NSDictionary *const attrs = @{
-            NSFontAttributeName: font,
-            NSForegroundColorAttributeName: text_color,
-            NSParagraphStyleAttributeName: ParagraphStyle(tm)
-        };
-        m_AttrString = [[NSMutableAttributedString alloc] initWithString:(m_Filename ?: @"") attributes:attrs];
 
-        if( !highlight.empty() ) {
-            const auto fn_len = static_cast<size_t>(m_Filename.length);
-            const auto hl = highlight.unpack();
-            for( size_t i = 0; i != hl.count; ++i ) {
-                if( hl.segments[i].offset < fn_len && hl.segments[i].offset + hl.segments[i].length <= fn_len ) {
-                    const auto range = NSMakeRange(hl.segments[i].offset, hl.segments[i].length);
-                    [m_AttrString addAttribute:NSUnderlineStyleAttributeName
-                                         value:@(NSUnderlineStyleSingle)
-                                         range:range];
-                }
+    const bool filename_changed = (m_BuiltFilename != filename) && ![m_BuiltFilename isEqualToString:filename];
+    const bool font_changed = (m_BuiltFont != font) && ![m_BuiltFont isEqual:font];
+    const bool highlight_changed = (m_BuiltHighlight != highlight);
+    const bool has_cached_line = (filename.length == 0 && !m_BaseLine) || (filename.length > 0 && m_BaseLine);
+    const bool base_line_needs_rebuild = !has_cached_line || filename_changed || font_changed || highlight_changed;
+
+    if( base_line_needs_rebuild ) {
+        if( filename.length > 0 ) {
+            NSDictionary *const attrs = @{
+                NSFontAttributeName: font,
+                static_cast<NSString *>(kCTForegroundColorFromContextAttributeName): @YES,
+            };
+            NSAttributedString *attr_str = nil;
+            if( highlight.empty() ) {
+                attr_str = [[NSAttributedString alloc] initWithString:filename attributes:attrs];
             }
+            else {
+                NSMutableAttributedString *const mutable_str =
+                    [[NSMutableAttributedString alloc] initWithString:filename attributes:attrs];
+                const auto fn_len = static_cast<size_t>(filename.length);
+                const auto hl = highlight.unpack();
+                for( size_t i = 0; i != hl.count; ++i ) {
+                    if( hl.segments[i].offset < fn_len && hl.segments[i].offset + hl.segments[i].length <= fn_len ) {
+                        const auto range = NSMakeRange(hl.segments[i].offset, hl.segments[i].length);
+                        [mutable_str addAttribute:static_cast<NSString *>(kCTUnderlineStyleAttributeName)
+                                            value:@(kCTUnderlineStyleSingle)
+                                            range:range];
+                    }
+                }
+                attr_str = mutable_str;
+            }
+            m_BaseLine = nc::base::CFPtr<CTLineRef>::adopt(
+                CTLineCreateWithAttributedString(static_cast<CFAttributedStringRef>(attr_str)));
+            m_BaseLineWidth =
+                m_BaseLine ? std::max(0.0, CTLineGetTypographicBounds(m_BaseLine.get(), nullptr, nullptr, nullptr))
+                           : 0.0;
         }
-
+        else {
+            m_BaseLine.reset();
+            m_BaseLineWidth = 0.0;
+        }
+        m_TruncatedLine.reset();
+        m_TruncatedForWidth = -1.0;
+        m_BuiltFilename = filename;
         m_BuiltFont = font;
-        m_BuiltTextColor = text_color;
-        m_BuiltTrimmingMode = tm;
         m_BuiltHighlight = highlight;
-        m_BuiltPresentationValid = true;
     }
-    m_BuiltIsSymlink = is_symlink;
 
-    [self setNeedsDisplay:true];
+    const bool trimming_changed = (m_BuiltTrimmingMode != tm);
+    if( trimming_changed ) {
+        m_BuiltTrimmingMode = tm;
+        m_TruncatedLine.reset();
+        m_TruncatedForWidth = -1.0;
+    }
+
+    const auto theme = nc::CurrentTheme();
+    const uint64_t theme_gen = theme ? theme->Generation() : 0;
+    const NSAppearanceName appearance_name = self.effectiveAppearance.name;
+    NSColor *const text_color = row_view.rowTextColor;
+    NSColor *const bg_color = row_view.rowBackgroundColor;
+    NSColor *const tag_accent = row_view.tagAccentColor;
+    const bool text_color_changed = (m_BuiltTextColor != text_color) && ![m_BuiltTextColor isEqual:text_color];
+    const bool bg_color_changed = (m_BuiltBackgroundColor != bg_color) && ![m_BuiltBackgroundColor isEqual:bg_color];
+    const bool tag_accent_changed =
+        (m_BuiltTagAccentColor != tag_accent) && ![m_BuiltTagAccentColor isEqual:tag_accent];
+    const bool symlink_changed = (m_BuiltIsSymlink != is_symlink);
+    const bool theme_changed = (m_BuiltThemeGeneration != theme_gen);
+    const bool appearance_changed =
+        (m_BuiltAppearanceName != appearance_name) && ![m_BuiltAppearanceName isEqualToString:appearance_name];
+
+    if( !m_BuiltPresentationValid || base_line_needs_rebuild || trimming_changed || text_color_changed ||
+        bg_color_changed || tag_accent_changed || symlink_changed || theme_changed || appearance_changed ) {
+        m_BuiltTextColor = text_color;
+        m_BuiltBackgroundColor = bg_color;
+        m_BuiltTagAccentColor = tag_accent;
+        m_BuiltIsSymlink = is_symlink;
+        m_BuiltThemeGeneration = theme_gen;
+        m_BuiltAppearanceName = appearance_name;
+        m_BuiltPresentationValid = (filename.length > 0);
+        [self setNeedsDisplay:true];
+    }
 }
 
 - (void)setIcon:(NSImage *)icon
@@ -273,7 +416,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
 - (PanelListViewRowView *)row
 {
-    return static_cast<PanelListViewRowView *>(self.superview);
+    return m_RowView ?: nc::objc_cast<PanelListViewRowView>(self.superview);
 }
 
 - (NCPanelListView *)listView
@@ -319,11 +462,14 @@ static bool HasNoModifiers(NSEvent *_event)
 
 - (bool)filenameHitTest:(NSPoint)_position
 {
+    PanelListViewRowView *const row = self.row;
+    if( !row || !row.listView )
+        return false;
     const auto bounds = self.bounds;
-    const auto geometry = self.row.listView.geometry;
+    const auto geometry = row.listView.geometry;
     const auto text_rect = [self calculateTextSegmentFromBounds:bounds andGeometry:geometry];
-    const auto rc = [m_AttrString boundingRectWithSize:text_rect.size options:0 context:nil];
-    const auto width = std::min(rc.size.width, text_rect.size.width);
+    const auto width =
+        std::min<CGFloat>(static_cast<CGFloat>(m_BaseLineWidth), std::max<CGFloat>(0.0, text_rect.size.width));
     const auto hit_rect = NSMakeRect(text_rect.origin.x, 0., width, bounds.size.height);
     return NSPointInRect(_position, hit_rect);
 }
@@ -380,12 +526,16 @@ static bool HasNoModifiers(NSEvent *_event)
 
 - (bool)dragAndDropHitTest:(NSPoint)_position
 {
+    PanelListViewRowView *const row = self.row;
+    if( !row || !row.listView )
+        return false;
     const auto bounds = self.bounds;
-    const auto geometry = self.row.listView.geometry;
+    const auto geometry = row.listView.geometry;
     const auto text_rect = [self calculateTextSegmentFromBounds:bounds andGeometry:geometry];
-    const auto rc = [m_AttrString boundingRectWithSize:text_rect.size options:0 context:nil];
+    const auto rendered_width =
+        std::min<CGFloat>(static_cast<CGFloat>(m_BaseLineWidth), std::max<CGFloat>(0.0, text_rect.size.width));
 
-    return _position.x <= std::max(rc.size.width, 32.) + text_rect.origin.x;
+    return _position.x <= std::max<CGFloat>(rendered_width, 32.) + text_rect.origin.x;
 }
 
 - (NSMenu *)menuForEvent:(NSEvent *)_event
@@ -416,13 +566,15 @@ static bool HasNoModifiers(NSEvent *_event)
 {
     if( !m_Filename || m_Filename.length == 0 || self.subviews.count > 0 )
         return;
-    PanelListViewRowView *const row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
+    PanelListViewRowView *const row_view = self.row;
     NCPanelListView *const list_view = row_view.listView;
     if( !list_view || !list_view.font )
         return;
 
     const NSRect text_rect = [self calculateTextSegmentFromBounds:self.bounds andGeometry:list_view.geometry];
-    const CGFloat full_width = [m_Filename sizeWithAttributes:@{NSFontAttributeName: list_view.font}].width;
+    const CGFloat full_width = (m_BaseLine && (m_BuiltFont == list_view.font || [m_BuiltFont isEqual:list_view.font]))
+                                   ? static_cast<CGFloat>(m_BaseLineWidth)
+                                   : [m_Filename sizeWithAttributes:@{NSFontAttributeName: list_view.font}].width;
     if( full_width > text_rect.size.width + 0.5 ) {
         [NCPanelFilenameHoverController.shared scheduleForAnchorView:self filename:m_Filename font:list_view.font];
     }
