@@ -107,8 +107,6 @@ To change the active panel, you can click on the desired panel or use hotkeys:
 - `Shift + Cmd + Right`: focuses on the right panel
 
 The proportion between the left and right panels can be changed by either dragging a vertical separator line or by using the hotkeys `Ctrl + Opt + Left` and `Ctrl + Opt + Right`.
-A panel can also be collapsed entirely so that only one is visible.
-This can be achieved by dragging the splitter all the way to one side or by using the hotkey `Shift + Cmd + P`, which toggles between dual-pane and single-pane modes.
 
 Each panel is vertically divided into three logical parts:
 
@@ -198,13 +196,6 @@ If needed, this proportion can be changed by either dragging the splitter locate
 Here is an example of panels with different widths:
 
 ![Panels proportion](Help-panel-proportion.png)
-
-A panel can be collapsed entirely, turning the UI into single-pane mode.
-This can also be done via the `Shift + Cmd + P` hotkey or the `View > Switch Dual/Single Pane` menu item.
-To return to dual-pane mode, expand the collapsed panel the same way it was previously collapsed, or press `Shift + Cmd + P` again.
-The following screenshot provides an example of how single-pane mode looks:
-
-![Single-pane mode](Help-panel-collapsed.png)
 
 ## Selection
 NC Fork follows the UX of orthodox file managers and diverges from the typical macOS UX when it comes to item selection.
