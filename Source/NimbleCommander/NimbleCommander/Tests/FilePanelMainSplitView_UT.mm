@@ -817,16 +817,16 @@ TEST_CASE("NCPanelListView fills trailing viewport gap after startup restore, la
             }
         }
 
-        SECTION("Layout switch, column removal, overfilled explicit widths, and unchanged-width layout passes")
+        SECTION("Layout switch, adding/removing columns via header menu, and manual resize preservation")
         {
             NSWindow *const window =
-                [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 677, 400)
+                [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 667, 400)
                                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
                                               backing:NSBackingStoreBuffered
                                                 defer:false];
             window.releasedWhenClosed = false;
 
-            NCPanelListView *const list_view = [[NCPanelListView alloc] initWithFrame:NSMakeRect(0, 0, 677, 400)
+            NCPanelListView *const list_view = [[NCPanelListView alloc] initWithFrame:NSMakeRect(0, 0, 667, 400)
                                                                        iconRepository:icons];
             list_view.translatesAutoresizingMaskIntoConstraints = false;
             [window.contentView addSubview:list_view];
@@ -838,53 +838,90 @@ TEST_CASE("NCPanelListView fills trailing viewport gap after startup restore, la
             ]];
             [window.contentView layoutSubtreeIfNeeded];
 
-            // Switching to an underfilled layout in an already-sized view closes the gap immediately.
+            NSTableView *const table = FindNestedTableView(list_view);
+            REQUIRE(table != nil);
+            REQUIRE(table.headerView != nil);
+
+            // Start with 3 columns filling 100% of the 667pt viewport (487 + 90 + 90 = 667).
             list_view.columnsLayout = MakeListColumnsLayout({
-                {Col::Filename, 366},
-                {Col::Extension, 60},
+                {Col::Filename, 487},
                 {Col::Size, 90},
                 {Col::DateModified, 90},
             });
-            auto four_cols = list_view.columnsLayout;
-            REQUIRE(four_cols.columns.size() == 4);
-            CHECK(four_cols.columns[0].width == 437);
-            CHECK(TotalLayoutWidth(four_cols) == 677);
+            CHECK(TotalLayoutWidth(list_view.columnsLayout) == 667);
 
-            // Removing a column expands Name instead of leaving a trailing blank gap.
-            list_view.columnsLayout = MakeListColumnsLayout({
-                {Col::Filename, 437},
-                {Col::Size, 90},
-                {Col::DateModified, 90},
-            });
-            auto three_cols = list_view.columnsLayout;
-            REQUIRE(three_cols.columns.size() == 3);
-            CHECK(three_cols.columns[0].width == 497);
-            CHECK(TotalLayoutWidth(three_cols) == 677);
+            auto toggle_column = [&](NSString *_ident) {
+                NSMenu *const menu = [list_view columnsSelectionMenu];
+                NSMenuItem *target_item = nil;
+                for( NSMenuItem *const item in menu.itemArray ) {
+                    if( [item.identifier isEqualToString:_ident] ) {
+                        target_item = item;
+                        break;
+                    }
+                }
+                REQUIRE(target_item != nil);
+                [NSApp sendAction:target_item.action to:list_view from:target_item];
+                [window.contentView layoutSubtreeIfNeeded];
+            };
 
-            // Applying an explicitly overfilled layout preserves horizontal scrolling (does not shrink Name).
+            // Adding Date Created ('C', default 86pt) shrinks Name (487 -> 401) so the new column is visible in header.
+            toggle_column(@"C");
+            auto after_created = list_view.columnsLayout;
+            REQUIRE(after_created.columns.size() == 4);
+            CHECK(after_created.columns[0].width == 401);
+            CHECK(after_created.columns[1].width == 90);
+            CHECK(after_created.columns[2].width == 90);
+            CHECK(after_created.columns[3].kind == Col::DateCreated);
+            CHECK(TotalLayoutWidth(after_created) == 667);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:3]));
+
+            // Adding Extension ('G', default 60pt) shrinks Name (401 -> 341) so all 5 columns are visible in header.
+            toggle_column(@"G");
+            auto after_ext = list_view.columnsLayout;
+            REQUIRE(after_ext.columns.size() == 5);
+            CHECK(after_ext.columns[0].width == 341);
+            CHECK(after_ext.columns[4].kind == Col::Extension);
+            CHECK(TotalLayoutWidth(after_ext) == 667);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:4]));
+
+            // Removing Extension expands Name back (341 -> 401) with zero trailing blank gap.
+            toggle_column(@"G");
+            auto after_remove = list_view.columnsLayout;
+            REQUIRE(after_remove.columns.size() == 4);
+            CHECK(after_remove.columns[0].width == 401);
+            CHECK(TotalLayoutWidth(after_remove) == 667);
+
+            // Applying a layout saved from a wider monitor fits Name to current viewport instead of hiding columns.
             list_view.columnsLayout = MakeListColumnsLayout({
                 {Col::Filename, 700},
                 {Col::Size, 90},
                 {Col::DateModified, 90},
             });
-            auto overfilled = list_view.columnsLayout;
-            CHECK(overfilled.columns[0].width == 700);
-            CHECK(TotalLayoutWidth(overfilled) == 880);
+            auto fitted_wide = list_view.columnsLayout;
+            CHECK(fitted_wide.columns[0].width == 487);
+            CHECK(TotalLayoutWidth(fitted_wide) == 667);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:2]));
 
-            // Widening the viewport past the overfilled sum expands Name to eliminate any gap.
-            [window setContentSize:NSMakeSize(950, 400)];
-            [window.contentView layoutSubtreeIfNeeded];
-            auto widened = list_view.columnsLayout;
-            CHECK(widened.columns[0].width == 770);
-            CHECK(TotalLayoutWidth(widened) == 950);
-
-            // A subsequent layout pass at the same viewport width does not revert a manual column shrink.
-            NSTableView *const table = FindNestedTableView(list_view);
-            REQUIRE(table != nil);
-            table.tableColumns.firstObject.width = 400;
+            // Manual column widening (horizontal scroll) and narrowing survive layout passes at unchanged width.
+            table.tableColumns.firstObject.width = 700;
             list_view.needsLayout = true;
             [window.contentView layoutSubtreeIfNeeded];
-            CHECK(list_view.columnsLayout.columns[0].width == 400);
+            CHECK(list_view.columnsLayout.columns[0].width == 700);
+
+            table.tableColumns.firstObject.width = 350;
+            list_view.needsLayout = true;
+            [window.contentView layoutSubtreeIfNeeded];
+            CHECK(list_view.columnsLayout.columns[0].width == 350);
+
+            // In a narrow viewport where min widths overflow, adding a column clamps Name to minWidth and scrolls it
+            // into view in the header bar.
+            [window setContentSize:NSMakeSize(300, 400)];
+            [window.contentView layoutSubtreeIfNeeded];
+            toggle_column(@"C"); // adds DateCreated -> 100 + 90 + 90 + 86 = 366 > 300
+            auto narrow_added = list_view.columnsLayout;
+            REQUIRE(narrow_added.columns.size() == 4);
+            CHECK(narrow_added.columns[0].width == 100);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:3]));
 
             [window close];
         }

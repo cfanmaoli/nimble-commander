@@ -133,7 +133,6 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
     ThemesManager::ObservationTicket m_ThemeObservation;
     CGFloat m_LastFittedViewportWidth;
     bool m_PendingColumnsFit;
-    bool m_PendingDefaultPrimaryFit;
     bool m_IsFittingColumns;
 }
 
@@ -151,7 +150,6 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
         m_UpdatesSinceIconSweep = 0;
         m_LastFittedViewportWidth = 0.0;
         m_PendingColumnsFit = false;
-        m_PendingDefaultPrimaryFit = false;
         m_IsFittingColumns = false;
 
         [self calculateItemLayout];
@@ -1008,7 +1006,6 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     [self calculateItemLayout];
     [self placeSortIndicator];
     m_PendingColumnsFit = true;
-    m_PendingDefaultPrimaryFit = !_layout.columns.empty() && _layout.columns.front().width < 0;
     [self fitColumnsToViewportIfNeeded];
 }
 
@@ -1026,14 +1023,13 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
         return;
 
     const bool viewport_width_changed = std::abs(viewport_width - m_LastFittedViewportWidth) > 0.5;
-    if( !m_PendingColumnsFit && !m_PendingDefaultPrimaryFit && !viewport_width_changed )
+    if( !m_PendingColumnsFit && !viewport_width_changed )
         return;
 
     NSArray<NSTableColumn *> *const columns = m_TableView.tableColumns;
     if( columns.count == 0 ) {
         m_LastFittedViewportWidth = viewport_width;
         m_PendingColumnsFit = false;
-        m_PendingDefaultPrimaryFit = false;
         return;
     }
 
@@ -1047,11 +1043,10 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     }
 
     const bool underfilled = (total_width + 0.5 < viewport_width) && can_grow;
-    const bool should_fit = m_PendingDefaultPrimaryFit || underfilled;
+    const bool should_fit = m_PendingColumnsFit || underfilled;
 
     m_LastFittedViewportWidth = viewport_width;
     m_PendingColumnsFit = false;
-    m_PendingDefaultPrimaryFit = false;
 
     if( should_fit ) {
         m_IsFittingColumns = true;
@@ -1286,6 +1281,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
         const auto t = std::ranges::find_if(layout.columns, [&](const auto &_i) { return _i.kind == kind; });
 
+        bool added = false;
         if( t != std::end(layout.columns) ) {
             layout.columns.erase(t);
         }
@@ -1293,9 +1289,17 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
             PanelListViewColumnsLayout::Column c;
             c.kind = kind;
             layout.columns.emplace_back(c);
+            added = true;
         }
 
         self.columnsLayout = layout;
+        if( added ) {
+            if( NSTableColumn *const tc = [self columnByType:kind] ) {
+                const NSInteger idx = [m_TableView.tableColumns indexOfObject:tc];
+                if( idx != NSNotFound )
+                    [m_TableView scrollColumnToVisible:idx];
+            }
+        }
         [self.panelView notifyAboutPresentationLayoutChange];
     }
 }
