@@ -13,17 +13,24 @@
 
 @interface QuickSearch_MockDelegate : NSObject <NCPanelQuickSearchDelegate>
 @property(nonatomic) int cursorPosition;
+@property(nonatomic) int updatedDataCount;
+@property(nonatomic) int changedVolatileDataCount;
 @end
 
 @implementation QuickSearch_MockDelegate
 - (instancetype)init
 {
     self = [super init];
-    if( self )
+    if( self ) {
         self.cursorPosition = -1;
+        self.updatedDataCount = 0;
+        self.changedVolatileDataCount = 0;
+    }
     return self;
 }
 @synthesize cursorPosition;
+@synthesize updatedDataCount;
+@synthesize changedVolatileDataCount;
 
 - (int)quickSearchNeedsCursorPosition:(NCPanelQuickSearch *) [[maybe_unused]] _qs
 {
@@ -35,9 +42,11 @@
 }
 - (void)quickSearchHasChangedVolatileData:(NCPanelQuickSearch *) [[maybe_unused]] _qs
 {
+    self.changedVolatileDataCount++;
 }
 - (void)quickSearchHasUpdatedData:(NCPanelQuickSearch *) [[maybe_unused]] _qs
 {
+    self.updatedDataCount++;
 }
 - (void)quickSearch:(NCPanelQuickSearch *) [[maybe_unused]] _qs
     wantsToSetSearchPrompt:(NSString *) [[maybe_unused]] _prompt
@@ -412,6 +421,58 @@ TEST_CASE("soft typing")
 
     [qs handleKeyDown:KeyDown(SingleCharStr(0xF700), 0) forPanelView:nil];
     CHECK(ctx.delegate.cursorPosition == 9);
+}
+
+TEST_CASE("discarding soft filtering notifies volatile data change instead of full reload")
+{
+    QuickSearchTestsContext ctx;
+    ctx.qsconfig.Set(g_ConfigIsSoftFiltering, true);
+    ctx.qsconfig.Set(g_ConfigTypingView, true);
+    ctx.qsconfig.Set(g_ConfigWhereToFind, data::TextualFilter::Where::Anywhere);
+    const auto qs = [[NCPanelQuickSearch alloc] initWithData:ctx.data delegate:ctx.delegate config:ctx.qsconfig];
+
+    [qs setSearchCriteria:@"player"];
+    REQUIRE(ctx.data.EntriesBySoftFiltering().size() == 2);
+    REQUIRE(ctx.delegate.cursorPosition == 15);
+    CHECK(!ctx.data.HighlightForSortPosition(15).empty());
+
+    ctx.delegate.updatedDataCount = 0;
+    ctx.delegate.changedVolatileDataCount = 0;
+
+    [qs setSearchCriteria:nil];
+    CHECK(qs.searchCriteria == nil);
+    CHECK(ctx.data.EntriesBySoftFiltering().empty());
+    CHECK(ctx.data.HighlightForSortPosition(15).empty());
+    CHECK(ctx.delegate.cursorPosition == 15);
+    CHECK(ctx.delegate.updatedDataCount == 0);
+    CHECK(ctx.delegate.changedVolatileDataCount == 1);
+
+    // Repeating discard when nothing is filtered does not fire redundant delegate notifications.
+    [qs setSearchCriteria:nil];
+    CHECK(ctx.delegate.updatedDataCount == 0);
+    CHECK(ctx.delegate.changedVolatileDataCount == 1);
+}
+
+TEST_CASE("discarding hard filtering notifies full data update and restores cursor")
+{
+    QuickSearchTestsContext ctx;
+    ctx.qsconfig.Set(g_ConfigIsSoftFiltering, false);
+    ctx.qsconfig.Set(g_ConfigTypingView, true);
+    ctx.qsconfig.Set(g_ConfigWhereToFind, data::TextualFilter::Where::Anywhere);
+    const auto qs = [[NCPanelQuickSearch alloc] initWithData:ctx.data delegate:ctx.delegate config:ctx.qsconfig];
+
+    [qs setSearchCriteria:@"box"];
+    REQUIRE(ctx.data.SortedEntriesCount() == 2);
+    ctx.delegate.cursorPosition = 1; // VirtualBox.app
+
+    ctx.delegate.updatedDataCount = 0;
+    ctx.delegate.changedVolatileDataCount = 0;
+
+    [qs setSearchCriteria:nil];
+    CHECK(ctx.data.SortedEntriesCount() == ctx.data.RawEntriesCount());
+    CHECK(ctx.delegate.updatedDataCount == 1);
+    CHECK(ctx.delegate.changedVolatileDataCount == 0);
+    CHECK(ctx.delegate.cursorPosition == ctx.data.SortedIndexForName("VirtualBox.app"));
 }
 
 NSEvent *KeyDown(NSString *_key, NSEventModifierFlags _flags)

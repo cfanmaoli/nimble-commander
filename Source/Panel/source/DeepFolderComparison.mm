@@ -1,16 +1,36 @@
 // Copyright (C) 2026 The Das Commander contributors and Nimble Commander-Fork contributors.
 // Subject to GNU General Public License version 3.
 #include <Panel/DeepFolderComparison.h>
+#include <Base/BulkAttrCursor.h>
+#include <Base/DispatchGroup.h>
 #include <Base/algo.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <RoutedIO/RoutedIO.h>
+#include <VFS/Native.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fcntl.h>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <pthread.h>
 #include <string_view>
+#include <sys/attr.h>
+#include <sys/param.h>
 #include <sys/stat.h>
+#include <sys/vnode.h>
+#include <thread>
 #include <tuple>
+#include <typeinfo>
+#include <unistd.h>
 #include <unordered_set>
+#include <variant>
 
 namespace nc::panel::deep_compare {
 
@@ -355,6 +375,12 @@ bool TargetPathIsSafeForCreation(VFSHost &_host,
 }
 
 namespace {
+namespace deep_compare_detail {
+
+constexpr size_t kBulkReadBufSize = 256uz * 1024;
+constexpr size_t kProbeChunkSize = 64uz * 1024;
+constexpr size_t kLargeChunkSize = 2uz * 1024 * 1024;
+constexpr off_t kNoCacheThreshold = 4LL * 1024 * 1024;
 
 struct Item {
     std::string name;
@@ -362,6 +388,11 @@ struct Item {
     std::optional<uint64_t> size;
     std::optional<time_t> mtime;
     std::optional<std::string> symlink_target;
+};
+
+struct WorkerBuffers {
+    std::vector<std::byte> left;
+    std::vector<std::byte> right;
 };
 
 std::string Join(const std::string &_dir, std::string_view _name)
@@ -378,8 +409,237 @@ std::string JoinRelative(const std::string &_relative_dir, std::string_view _nam
     return _relative_dir.empty() ? std::string(_name) : _relative_dir + "/" + std::string(_name);
 }
 
+bool IsBulkFallbackErrno(const int _err) noexcept
+{
+    return _err == ENOTSUP || _err == EOPNOTSUPP || _err == ENOSYS || _err == EINVAL || _err == ENAMETOOLONG;
+}
+
+char *AcquireBulkReadBuffer() noexcept
+{
+    static const pthread_key_t key = [] {
+        pthread_key_t k = 0;
+        pthread_key_create(&k, std::free);
+        return k;
+    }();
+    auto *buf = static_cast<char *>(pthread_getspecific(key));
+    if( buf == nullptr ) {
+        buf = static_cast<char *>(std::malloc(kBulkReadBufSize));
+        if( buf != nullptr )
+            pthread_setspecific(key, buf);
+    }
+    return buf;
+}
+
+std::optional<std::string> ReadLinkAtSafe(const int _dir_fd, const char *_name)
+{
+    char small_buf[MAXPATHLEN];
+    ssize_t n = ::readlinkat(_dir_fd, _name, small_buf, sizeof(small_buf));
+    if( n < 0 )
+        return std::nullopt;
+    if( static_cast<size_t>(n) < sizeof(small_buf) )
+        return std::string(small_buf, static_cast<size_t>(n));
+    for( size_t cap = sizeof(small_buf) * 2; cap <= 65536; cap *= 2 ) {
+        std::string big(cap, '\0');
+        n = ::readlinkat(_dir_fd, _name, big.data(), cap);
+        if( n < 0 )
+            return std::nullopt;
+        if( static_cast<size_t>(n) < cap ) {
+            big.resize(static_cast<size_t>(n));
+            return big;
+        }
+    }
+    return std::nullopt;
+}
+
+Kind KindFromStatMode(const mode_t _mode) noexcept
+{
+    if( S_ISLNK(_mode) )
+        return Kind::Symlink;
+    if( S_ISDIR(_mode) )
+        return Kind::Folder;
+    if( S_ISREG(_mode) || (_mode & S_IFMT) == 0 )
+        return Kind::RegularFile;
+    return Kind::Special;
+}
+
+bool CanUseNativeFastPath(const VFSHost &_host) noexcept
+{
+    return _host.IsNativeFS() && typeid(_host) == typeid(nc::vfs::NativeHost) &&
+           !nc::routedio::RoutedIO::Default.isrouted();
+}
+
+// Fast native-FS directory reader via getattrlistbulk(FSOPT_NOFOLLOW), requesting only the
+// attributes DeepFolderComparison needs (name, objtype, mtime, datalength) and invoking
+// readlinkat() strictly for symlinks. Returns std::nullopt to signal fallback to FetchDirectoryListing().
+std::optional<std::expected<std::vector<Item>, Error>>
+TryReadFolderNativeBulk(const std::string &_dir, const bool _is_root, const VFSCancelChecker &_cancel)
+{
+    if( _cancel && _cancel() )
+        return std::unexpected(Error{Error::POSIX, ECANCELED});
+
+    int open_flags = O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC;
+    if( !_is_root )
+        open_flags |= O_NOFOLLOW;
+    int dir_fd = -1;
+    do {
+        dir_fd = ::open(_dir.c_str(), open_flags);
+    } while( dir_fd < 0 && errno == EINTR );
+    if( dir_fd < 0 ) {
+        const int err = errno;
+        if( IsBulkFallbackErrno(err) )
+            return std::nullopt;
+        return std::unexpected(Error{Error::POSIX, err});
+    }
+    const auto close_dir = at_scope_end([dir_fd] { ::close(dir_fd); });
+
+    char *const buf = AcquireBulkReadBuffer();
+    if( buf == nullptr )
+        return std::nullopt;
+
+    attrlist al{};
+    al.bitmapcount = ATTR_BIT_MAP_COUNT;
+    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME;
+    al.fileattr = ATTR_FILE_DATALENGTH;
+    constexpr uint64_t bulk_opts = FSOPT_NOFOLLOW;
+
+    std::vector<Item> items;
+    bool first_batch = true;
+    while( true ) {
+        if( _cancel && _cancel() )
+            return std::unexpected(Error{Error::POSIX, ECANCELED});
+
+        const int count = ::getattrlistbulk(dir_fd, &al, buf, kBulkReadBufSize, bulk_opts);
+        if( count < 0 ) {
+            const int err = errno;
+            if( err == EINTR )
+                continue;
+            if( first_batch && IsBulkFallbackErrno(err) )
+                return std::nullopt;
+            return std::unexpected(Error{Error::POSIX, err});
+        }
+        first_batch = false;
+        if( count == 0 )
+            break;
+
+        nc::base::BulkAttrBatch batch{buf, kBulkReadBufSize, count};
+        nc::base::BulkAttrEntry entry;
+        while( batch.Next(entry) ) {
+            const uint32_t entry_err = entry.ReadError();
+            const char *name_c = nullptr;
+            std::string_view name_sv;
+            if( entry.HasCommon(ATTR_CMN_NAME) )
+                name_sv = entry.ReadStringRef(&name_c);
+
+            if( entry_err != 0 ) {
+                if( name_sv.empty() || name_c == nullptr )
+                    return std::nullopt;
+                if( name_sv == "." || name_sv == ".." )
+                    continue;
+                struct stat st{};
+                if( ::fstatat(dir_fd, name_c, &st, AT_SYMLINK_NOFOLLOW) != 0 ) {
+                    const int err = errno;
+                    if( err == ENOENT )
+                        continue; // vanished concurrently
+                    return std::unexpected(Error{Error::POSIX, err});
+                }
+                Item item;
+                item.name.assign(name_sv);
+                item.kind = KindFromStatMode(st.st_mode);
+                if( item.kind == Kind::RegularFile )
+                    item.size = static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
+                item.mtime = st.st_mtimespec.tv_sec;
+                if( item.kind == Kind::Symlink )
+                    item.symlink_target = ReadLinkAtSafe(dir_fd, name_c);
+                items.push_back(std::move(item));
+                continue;
+            }
+
+            if( name_sv.empty() || name_c == nullptr )
+                return std::nullopt;
+            if( name_sv == "." || name_sv == ".." )
+                continue;
+
+            fsobj_type_t obj_type = VNON;
+            bool has_obj_type = false;
+            if( entry.HasCommon(ATTR_CMN_OBJTYPE) ) {
+                if( !entry.Read(obj_type) )
+                    return std::nullopt;
+                has_obj_type = (obj_type != VNON);
+            }
+
+            std::optional<time_t> mtime;
+            if( entry.HasCommon(ATTR_CMN_MODTIME) ) {
+                struct timespec ts{};
+                if( !entry.Read(ts) )
+                    return std::nullopt;
+                mtime = ts.tv_sec;
+            }
+
+            std::optional<uint64_t> data_len;
+            if( entry.HasFile(ATTR_FILE_DATALENGTH) ) {
+                off_t len = 0;
+                if( !entry.Read(len) )
+                    return std::nullopt;
+                if( len >= 0 )
+                    data_len = static_cast<uint64_t>(len);
+            }
+
+            Kind kind = Kind::RegularFile;
+            bool need_fstat = !has_obj_type || !mtime.has_value();
+            if( has_obj_type ) {
+                switch( obj_type ) {
+                    case VDIR:
+                        kind = Kind::Folder;
+                        break;
+                    case VREG:
+                        kind = Kind::RegularFile;
+                        if( !data_len.has_value() )
+                            need_fstat = true;
+                        break;
+                    case VLNK:
+                        kind = Kind::Symlink;
+                        break;
+                    default:
+                        kind = Kind::Special;
+                        break;
+                }
+            }
+
+            if( need_fstat ) {
+                struct stat st{};
+                if( ::fstatat(dir_fd, name_c, &st, AT_SYMLINK_NOFOLLOW) != 0 ) {
+                    const int err = errno;
+                    if( err == ENOENT )
+                        continue; // vanished concurrently
+                    return std::unexpected(Error{Error::POSIX, err});
+                }
+                if( !has_obj_type )
+                    kind = KindFromStatMode(st.st_mode);
+                if( !mtime.has_value() )
+                    mtime = st.st_mtimespec.tv_sec;
+                if( kind == Kind::RegularFile && !data_len.has_value() )
+                    data_len = static_cast<uint64_t>(std::max<off_t>(st.st_size, 0));
+            }
+
+            Item item;
+            item.name.assign(name_sv);
+            item.kind = kind;
+            if( kind == Kind::RegularFile )
+                item.size = data_len;
+            item.mtime = mtime;
+            if( kind == Kind::Symlink )
+                item.symlink_target = ReadLinkAtSafe(dir_fd, name_c);
+            items.push_back(std::move(item));
+        }
+        if( batch.Malformed() )
+            return std::nullopt;
+    }
+
+    return items;
+}
+
 std::expected<std::vector<Item>, Error>
-ReadFolder(VFSHost &_host, const std::string &_dir, const VFSCancelChecker &_cancel)
+ReadFolderViaListing(VFSHost &_host, const std::string &_dir, const VFSCancelChecker &_cancel)
 {
     // A fresh listing: some hosts cache listings, and copies are about to be based on this result. The FTP cache
     // only recognizes folder paths that end with a slash.
@@ -401,6 +661,16 @@ ReadFolder(VFSHost &_host, const std::string &_dir, const VFSCancelChecker &_can
     return items;
 }
 
+std::expected<std::vector<Item>, Error>
+ReadFolder(VFSHost &_host, const std::string &_dir, const bool _is_root, const VFSCancelChecker &_cancel)
+{
+    if( CanUseNativeFastPath(_host) ) {
+        if( auto fast = TryReadFolderNativeBulk(_dir, _is_root, _cancel) )
+            return std::move(*fast);
+    }
+    return ReadFolderViaListing(_host, _dir, _cancel);
+}
+
 Side ToSide(const Item &_item, const std::string &_relative_dir)
 {
     return Side{.path = JoinRelative(_relative_dir, _item.name),
@@ -415,6 +685,73 @@ bool IsCancelled(const Error &_error) noexcept
     return _error == Error{Error::POSIX, ECANCELED};
 }
 
+struct DirNode {
+    struct Slot {
+        enum class Type : uint8_t {
+            Entry,
+            SubDir
+        };
+        Type type = Type::Entry;
+        Entry entry;
+        std::unique_ptr<DirNode> subdir;
+        bool has_common_folder_entry = false;
+    };
+    std::vector<Slot> slots;
+    bool unreadable = false;
+    Entry unreadable_entry;
+};
+
+struct PairedDirTask {
+    DirNode *node = nullptr;
+    std::string left_dir;
+    std::string right_dir;
+    std::string left_rel;
+    std::string right_rel;
+    bool is_root = false;
+};
+
+struct SingleSideDirTask {
+    DirNode *node = nullptr;
+    bool is_left = false;
+    std::string abs_dir;
+    std::string rel_dir;
+    std::string other_rel_dir;
+    std::string parent_other_rel_dir;
+    Item folder_item;
+};
+
+struct FileCompareTask {
+    DirNode *node = nullptr;
+    size_t slot_index = 0;
+    std::string left_path;
+    std::string right_path;
+    Item left_item;
+    Item right_item;
+};
+
+using CompareTask = std::variant<PairedDirTask, SingleSideDirTask, FileCompareTask>;
+
+void FlattenDirNode(DirNode &_node, std::vector<Entry> &_out)
+{
+    for( auto &slot : _node.slots ) {
+        if( slot.type == DirNode::Slot::Type::Entry ) {
+            _out.push_back(std::move(slot.entry));
+        }
+        else {
+            if( slot.subdir && slot.subdir->unreadable ) {
+                // With report_common_folders, an unreadable subfolder replaces its Same entry.
+                _out.push_back(std::move(slot.subdir->unreadable_entry));
+            }
+            else {
+                if( slot.has_common_folder_entry )
+                    _out.push_back(std::move(slot.entry));
+                if( slot.subdir )
+                    FlattenDirNode(*slot.subdir, _out);
+            }
+        }
+    }
+}
+
 struct Walker {
     VFSHost &left_host;
     VFSHost &right_host;
@@ -422,110 +759,42 @@ struct Walker {
     FilterSpec filter;
     std::unordered_set<std::string> selected_keys;
     VFSCancelChecker cancel;
-    std::vector<Entry> result;
-    // Read buffers reused for every content comparison.
-    std::vector<std::byte> left_buffer;
-    std::vector<std::byte> right_buffer;
+    mutable std::atomic_bool cancelled_flag{false};
+    mutable std::mutex cancel_mutex;
+    mutable std::mutex progress_mutex;
+    std::atomic_int inflight_side_reads{0};
+    int max_side_reads = 8;
 
-    [[nodiscard]] bool Cancelled() const { return cancel && cancel(); }
-
-    std::expected<void, Error> WalkSingleSide(bool _is_left,
-                                              const std::string &_abs_dir,
-                                              const std::string &_rel_dir,
-                                              const std::string &_other_rel_dir,
-                                              const std::string &_parent_other_rel_dir,
-                                              const Item &_folder_item)
+    [[nodiscard]] bool Cancelled() const
     {
-        if( Cancelled() )
-            return std::unexpected(Error{Error::POSIX, ECANCELED});
-        if( options.progress )
-            options.progress(_rel_dir);
-
-        VFSHost &host = _is_left ? left_host : right_host;
-        auto items = ReadFolder(host, _abs_dir, cancel);
-        if( !items ) {
-            if( IsCancelled(items.error()) )
-                return std::unexpected(items.error());
-            Entry entry{
-                .path = _rel_dir,
-                .difference = Difference::Unreadable,
-                .left = _is_left ? std::optional<Side>{Side{.path = _rel_dir, .kind = Kind::Folder}} : std::nullopt,
-                .right = !_is_left ? std::optional<Side>{Side{.path = _rel_dir, .kind = Kind::Folder}} : std::nullopt,
-                .error = items.error().LocalizedFailureReason(),
-                .other_side_dir = _parent_other_rel_dir};
-            result.push_back(std::move(entry));
-            return {};
-        }
-
-        std::vector<std::pair<std::string, size_t>> keyed;
-        keyed.reserve(items->size());
-        for( size_t i = 0; i < items->size(); ++i )
-            keyed.emplace_back(MatchingKey((*items)[i].name, options.case_insensitive), i);
-        std::ranges::sort(keyed, [&](const auto &_a, const auto &_b) {
-            if( _a.first != _b.first )
-                return _a.first < _b.first;
-            return (*items)[_a.second].name < (*items)[_b.second].name;
-        });
-        std::vector<Item> sorted;
-        sorted.reserve(items->size());
-        for( const auto &[key, idx] : keyed )
-            sorted.emplace_back(std::move((*items)[idx]));
-        *items = std::move(sorted);
-
-        bool has_any_non_excluded_child = false;
-        for( const Item &child : *items ) {
-            if( Cancelled() )
-                return std::unexpected(Error{Error::POSIX, ECANCELED});
-            if( child.kind == Kind::Folder ) {
-                if( filter.IsDirectoryExcluded(child.name) )
-                    continue;
-                has_any_non_excluded_child = true;
-                if( auto rc = WalkSingleSide(_is_left,
-                                             Join(_abs_dir, child.name),
-                                             JoinRelative(_rel_dir, child.name),
-                                             JoinRelative(_other_rel_dir, child.name),
-                                             _other_rel_dir,
-                                             child);
-                    !rc )
-                    return rc;
-            }
-            else {
-                if( !filter.MatchesFile(child.name) ) {
-                    // Track whether the directory is truly empty on disk (excluding explicitly excluded files).
-                    has_any_non_excluded_child = true;
-                    continue;
-                }
-                has_any_non_excluded_child = true;
-                Side side = ToSide(child, _rel_dir);
-                Entry entry{.path = side.path,
-                            .difference = _is_left ? Difference::LeftOnly : Difference::RightOnly,
-                            .left = _is_left ? std::optional<Side>{side} : std::nullopt,
-                            .right = !_is_left ? std::optional<Side>{side} : std::nullopt,
-                            .error = {},
-                            .other_side_dir = _other_rel_dir};
-                result.push_back(std::move(entry));
+        if( cancelled_flag.load(std::memory_order_acquire) )
+            return true;
+        if( options.cancel ) {
+            const std::lock_guard<std::mutex> lock(cancel_mutex);
+            if( cancelled_flag.load(std::memory_order_relaxed) )
+                return true;
+            if( options.cancel() ) {
+                cancelled_flag.store(true, std::memory_order_release);
+                return true;
             }
         }
-
-        if( !has_any_non_excluded_child && options.include_empty_dirs ) {
-            Side folder_side{.path = _rel_dir,
-                             .kind = Kind::Folder,
-                             .size = std::nullopt,
-                             .mtime = _folder_item.mtime,
-                             .symlink_target = std::nullopt};
-            result.push_back(Entry{.path = _rel_dir,
-                                   .difference = _is_left ? Difference::LeftOnly : Difference::RightOnly,
-                                   .left = _is_left ? std::optional<Side>{folder_side} : std::nullopt,
-                                   .right = !_is_left ? std::optional<Side>{folder_side} : std::nullopt,
-                                   .error = {},
-                                   .other_side_dir = _parent_other_rel_dir});
-        }
-        return {};
+        return false;
     }
 
-    std::expected<bool, Error> IsFolderEmptyOnDisk(VFSHost &_host, const std::string &_abs_dir) const
+    void MarkCancelled() const noexcept { cancelled_flag.store(true, std::memory_order_release); }
+
+    void ReportProgress(const std::string &_rel_dir) const
     {
-        auto items = ReadFolder(_host, _abs_dir, cancel);
+        if( !options.progress )
+            return;
+        const std::lock_guard<std::mutex> lock(progress_mutex);
+        if( !cancelled_flag.load(std::memory_order_relaxed) )
+            options.progress(_rel_dir);
+    }
+
+    [[nodiscard]] std::expected<bool, Error> IsFolderEmptyOnDisk(VFSHost &_host, const std::string &_abs_dir) const
+    {
+        auto items = ReadFolder(_host, _abs_dir, /*_is_root=*/false, cancel);
         if( !items )
             return std::unexpected(items.error());
         for( const Item &child : *items ) {
@@ -540,33 +809,449 @@ struct Walker {
         return true;
     }
 
-    std::expected<void, Error> Walk(const std::string &_left_dir,
-                                    const std::string &_right_dir,
-                                    const std::string &_left_rel,
-                                    const std::string &_right_rel,
-                                    bool _is_root)
+    [[nodiscard]] std::optional<Difference> NewerSide(const Item &_left, const Item &_right) const noexcept
+    {
+        if( options.ignore_date || !_left.mtime || !_right.mtime )
+            return std::nullopt;
+        // Widen before adding the tolerance, so that a bogus timestamp near the limits can't overflow.
+        const __int128 l = *_left.mtime;
+        const __int128 r = *_right.mtime;
+        const __int128 tolerance = options.time_tolerance;
+        if( l > r + tolerance )
+            return Difference::LeftNewer;
+        if( r > l + tolerance )
+            return Difference::RightNewer;
+        return std::nullopt;
+    }
+
+    // Native regular-file byte comparison:
+    // - Opens with O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC to stay symlink- and FIFO-safe.
+    // - Verifies S_ISREG() via fstat(); handles SF_DATALESS by reopening without O_NONBLOCK (keeping O_NOFOLLOW).
+    // - Short-circuits identical (st_dev, st_ino) pairs and empty files.
+    // - Uses adaptive 64 KiB mismatch probe -> 2 MiB overlapped left/right reads, applying F_NOCACHE only >= 4 MiB.
+    // Returns std::nullopt if caller should fall back to VFSFile (e.g. ENAMETOOLONG).
+    std::optional<std::expected<bool, Error>>
+    TrySameContentsNative(const std::string &_left_path, const std::string &_right_path, WorkerBuffers &_bufs) const
+    {
+        auto open_reg = [&](const std::string &_path, struct stat &_st) -> std::optional<std::expected<int, Error>> {
+            if( Cancelled() )
+                return std::unexpected(Error{Error::POSIX, ECANCELED});
+
+            int fd = -1;
+            do {
+                fd = ::open(_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+            } while( fd < 0 && errno == EINTR );
+            if( fd < 0 ) {
+                const int err = errno;
+                if( err == ENAMETOOLONG )
+                    return std::nullopt;
+                return std::unexpected(Error{Error::POSIX, err});
+            }
+
+            if( ::fstat(fd, &_st) != 0 ) {
+                const int err = errno;
+                ::close(fd);
+                return std::unexpected(Error{Error::POSIX, err});
+            }
+
+            if( !S_ISREG(_st.st_mode) ) {
+                ::close(fd);
+                return std::unexpected(Error{Error::POSIX, EINVAL});
+            }
+
+            if( (_st.st_flags & SF_DATALESS) != 0 ) {
+                ::close(fd);
+                if( Cancelled() )
+                    return std::unexpected(Error{Error::POSIX, ECANCELED});
+                do {
+                    fd = ::open(_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+                } while( fd < 0 && errno == EINTR );
+                if( fd < 0 ) {
+                    const int err = errno;
+                    if( err == ENAMETOOLONG )
+                        return std::nullopt;
+                    return std::unexpected(Error{Error::POSIX, err});
+                }
+                if( ::fstat(fd, &_st) != 0 ) {
+                    const int err = errno;
+                    ::close(fd);
+                    return std::unexpected(Error{Error::POSIX, err});
+                }
+                if( !S_ISREG(_st.st_mode) ) {
+                    ::close(fd);
+                    return std::unexpected(Error{Error::POSIX, EINVAL});
+                }
+                if( (_st.st_flags & SF_DATALESS) != 0 && _st.st_size == 0 ) {
+                    ::close(fd);
+                    return std::unexpected(Error{Error::POSIX, EIO});
+                }
+            }
+            else {
+                const int fl = ::fcntl(fd, F_GETFL);
+                if( fl >= 0 && (fl & O_NONBLOCK) != 0 )
+                    ::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+            }
+            return fd;
+        };
+
+        struct stat left_st{};
+        auto left_res = open_reg(_left_path, left_st);
+        if( !left_res )
+            return std::nullopt;
+        if( !*left_res )
+            return std::unexpected(left_res->error());
+        const int left_fd = **left_res;
+        const auto close_left = at_scope_end([left_fd] { ::close(left_fd); });
+
+        struct stat right_st{};
+        auto right_res = open_reg(_right_path, right_st);
+        if( !right_res )
+            return std::nullopt;
+        if( !*right_res )
+            return std::unexpected(right_res->error());
+        const int right_fd = **right_res;
+        const auto close_right = at_scope_end([right_fd] { ::close(right_fd); });
+
+        if( left_st.st_size != right_st.st_size )
+            return false;
+
+        // Hardlinks / identical file on the same volume are guaranteed byte-identical.
+        if( left_st.st_dev != 0 && left_st.st_ino != 0 && left_st.st_dev == right_st.st_dev &&
+            left_st.st_ino == right_st.st_ino )
+            return true;
+
+        if( left_st.st_size == 0 )
+            return true;
+
+        // Keep OS read-ahead active for small/medium files; bypass page cache for large files (>= 4 MiB).
+        if( left_st.st_size >= kNoCacheThreshold ) {
+            ::fcntl(left_fd, F_NOCACHE, 1);
+            ::fcntl(right_fd, F_NOCACHE, 1);
+        }
+
+        const auto read_full =
+            [this](const int _fd, std::byte *_buf, const size_t _to_read) -> std::expected<size_t, Error> {
+            size_t total = 0;
+            while( total < _to_read ) {
+                if( Cancelled() )
+                    return std::unexpected(Error{Error::POSIX, ECANCELED});
+                const ssize_t n = ::read(_fd, _buf + total, _to_read - total);
+                if( n < 0 ) {
+                    if( errno == EINTR )
+                        continue;
+                    return std::unexpected(Error{Error::POSIX, errno});
+                }
+                if( n == 0 )
+                    break;
+                total += static_cast<size_t>(n);
+            }
+            return total;
+        };
+
+        bool first_chunk = true;
+        while( true ) {
+            const size_t chunk = first_chunk ? kProbeChunkSize : kLargeChunkSize;
+            if( _bufs.left.size() < chunk )
+                _bufs.left.resize(chunk);
+            if( _bufs.right.size() < chunk )
+                _bufs.right.resize(chunk);
+
+            std::expected<size_t, Error> left_read;
+            std::expected<size_t, Error> right_read;
+            if( !first_chunk ) {
+                const nc::base::DispatchGroup group{nc::base::DispatchGroup::Default};
+                group.Run([&] { right_read = read_full(right_fd, _bufs.right.data(), chunk); });
+                left_read = read_full(left_fd, _bufs.left.data(), chunk);
+                group.Wait();
+            }
+            else {
+                left_read = read_full(left_fd, _bufs.left.data(), chunk);
+                if( left_read )
+                    right_read = read_full(right_fd, _bufs.right.data(), chunk);
+            }
+
+            if( !left_read )
+                return std::unexpected(left_read.error());
+            if( !right_read )
+                return std::unexpected(right_read.error());
+            if( *left_read != *right_read )
+                return false;
+            if( *left_read == 0 )
+                return true;
+            if( std::memcmp(_bufs.left.data(), _bufs.right.data(), *left_read) != 0 )
+                return false;
+            if( *left_read < chunk )
+                return true;
+            first_chunk = false;
+        }
+    }
+
+    // Generic VFSFile byte comparison fallback (non-native hosts, RoutedIO, or long paths).
+    std::expected<bool, Error> SameContentsVFS(const std::string &_left_path,
+                                               const std::string &_right_path,
+                                               const std::optional<uint64_t> _known_size,
+                                               WorkerBuffers &_bufs) const
+    {
+        const unsigned long cache_flag =
+            (!_known_size || *_known_size >= static_cast<uint64_t>(kNoCacheThreshold)) ? VFSFlags::OF_NoCache : 0UL;
+        const auto open = [&](VFSHost &_host, const std::string &_path) -> std::expected<VFSFilePtr, Error> {
+            auto file = _host.CreateFile(_path, cancel);
+            if( !file )
+                return std::unexpected(file.error());
+            if( auto rc = (*file)->Open(VFSFlags::OF_Read | cache_flag, cancel); !rc )
+                return std::unexpected(rc.error());
+            return *file;
+        };
+        auto left = open(left_host, _left_path);
+        if( !left )
+            return std::unexpected(left.error());
+        auto right = open(right_host, _right_path);
+        if( !right )
+            return std::unexpected(right.error());
+
+        const auto fill =
+            [this](VFSFile &_file, std::byte *_buf, const size_t _to_read) -> std::expected<size_t, Error> {
+            size_t total = 0;
+            while( total < _to_read ) {
+                if( Cancelled() )
+                    return std::unexpected(Error{Error::POSIX, ECANCELED});
+                const auto read = _file.Read(_buf + total, _to_read - total);
+                if( !read )
+                    return std::unexpected(read.error());
+                if( *read == 0 )
+                    break;
+                total += *read;
+            }
+            return total;
+        };
+
+        const bool can_overlap = (&left_host != &right_host) || (left_host.IsNativeFS() && right_host.IsNativeFS());
+        bool first_chunk = true;
+        while( true ) {
+            const size_t chunk = first_chunk ? kProbeChunkSize : kLargeChunkSize;
+            if( _bufs.left.size() < chunk )
+                _bufs.left.resize(chunk);
+            if( _bufs.right.size() < chunk )
+                _bufs.right.resize(chunk);
+
+            std::expected<size_t, Error> left_read;
+            std::expected<size_t, Error> right_read;
+            if( !first_chunk && can_overlap ) {
+                const nc::base::DispatchGroup group{nc::base::DispatchGroup::Default};
+                group.Run([&] { right_read = fill(**right, _bufs.right.data(), chunk); });
+                left_read = fill(**left, _bufs.left.data(), chunk);
+                group.Wait();
+            }
+            else {
+                left_read = fill(**left, _bufs.left.data(), chunk);
+                if( left_read )
+                    right_read = fill(**right, _bufs.right.data(), chunk);
+            }
+
+            if( !left_read )
+                return std::unexpected(left_read.error());
+            if( !right_read )
+                return std::unexpected(right_read.error());
+            if( *left_read != *right_read )
+                return false;
+            if( *left_read == 0 )
+                return true;
+            if( std::memcmp(_bufs.left.data(), _bufs.right.data(), *left_read) != 0 )
+                return false;
+            if( *left_read < chunk )
+                return true;
+            first_chunk = false;
+        }
+    }
+
+    std::expected<bool, Error> SameContents(const std::string &_left_path,
+                                            const std::string &_right_path,
+                                            const std::optional<uint64_t> _known_size,
+                                            WorkerBuffers &_bufs) const
+    {
+        if( CanUseNativeFastPath(left_host) && CanUseNativeFastPath(right_host) ) {
+            if( auto fast = TrySameContentsNative(_left_path, _right_path, _bufs) )
+                return std::move(*fast);
+        }
+        return SameContentsVFS(_left_path, _right_path, _known_size, _bufs);
+    }
+
+    void ProcessFileCompare(const FileCompareTask &_task, WorkerBuffers &_bufs) const
+    {
+        if( Cancelled() )
+            return;
+        Entry &entry = _task.node->slots[_task.slot_index].entry;
+        auto same = SameContents(_task.left_path, _task.right_path, _task.left_item.size, _bufs);
+        if( !same ) {
+            if( IsCancelled(same.error()) ) {
+                MarkCancelled();
+                return;
+            }
+            entry.difference = Difference::Unreadable;
+            entry.error = same.error().LocalizedFailureReason();
+            return;
+        }
+        if( *same ) {
+            entry.difference = Difference::Same;
+        }
+        else if( const auto newer = NewerSide(_task.left_item, _task.right_item) ) {
+            entry.difference = *newer;
+        }
+        else {
+            entry.difference = Difference::ContentDiffers;
+        }
+    }
+
+    void ProcessSingleSideDir(const SingleSideDirTask &_task, std::vector<CompareTask> &_new_tasks) const
+    {
+        if( Cancelled() )
+            return;
+        ReportProgress(_task.rel_dir);
+
+        VFSHost &host = _task.is_left ? left_host : right_host;
+        auto items = ReadFolder(host, _task.abs_dir, /*_is_root=*/false, cancel);
+        if( !items ) {
+            if( IsCancelled(items.error()) ) {
+                MarkCancelled();
+                return;
+            }
+            _task.node->unreadable = true;
+            _task.node->unreadable_entry =
+                Entry{.path = _task.rel_dir,
+                      .difference = Difference::Unreadable,
+                      .left = _task.is_left ? std::optional<Side>{Side{.path = _task.rel_dir, .kind = Kind::Folder}}
+                                            : std::nullopt,
+                      .right = !_task.is_left ? std::optional<Side>{Side{.path = _task.rel_dir, .kind = Kind::Folder}}
+                                              : std::nullopt,
+                      .error = items.error().LocalizedFailureReason(),
+                      .other_side_dir = _task.parent_other_rel_dir};
+            return;
+        }
+
+        std::vector<std::pair<std::string, size_t>> keyed;
+        keyed.reserve(items->size());
+        for( size_t i = 0; i < items->size(); ++i )
+            keyed.emplace_back(MatchingKey((*items)[i].name, options.case_insensitive), i);
+        std::ranges::sort(keyed, [&](const auto &_a, const auto &_b) {
+            if( _a.first != _b.first )
+                return _a.first < _b.first;
+            return (*items)[_a.second].name < (*items)[_b.second].name;
+        });
+
+        bool has_any_non_excluded_child = false;
+        std::vector<CompareTask> pending_children;
+        for( const auto &[key, idx] : keyed ) {
+            if( Cancelled() )
+                return;
+            const Item &child = (*items)[idx];
+            if( child.kind == Kind::Folder ) {
+                if( filter.IsDirectoryExcluded(child.name) )
+                    continue;
+                has_any_non_excluded_child = true;
+                auto child_node = std::make_unique<DirNode>();
+                DirNode *const child_ptr = child_node.get();
+                _task.node->slots.push_back(DirNode::Slot{.type = DirNode::Slot::Type::SubDir,
+                                                          .entry = {},
+                                                          .subdir = std::move(child_node),
+                                                          .has_common_folder_entry = false});
+                pending_children.emplace_back(
+                    SingleSideDirTask{.node = child_ptr,
+                                      .is_left = _task.is_left,
+                                      .abs_dir = Join(_task.abs_dir, child.name),
+                                      .rel_dir = JoinRelative(_task.rel_dir, child.name),
+                                      .other_rel_dir = JoinRelative(_task.other_rel_dir, child.name),
+                                      .parent_other_rel_dir = _task.other_rel_dir,
+                                      .folder_item = child});
+            }
+            else {
+                if( !filter.MatchesFile(child.name) ) {
+                    // Track whether the directory is truly empty on disk (excluding explicitly excluded files).
+                    has_any_non_excluded_child = true;
+                    continue;
+                }
+                has_any_non_excluded_child = true;
+                Side side = ToSide(child, _task.rel_dir);
+                Entry entry{.path = side.path,
+                            .difference = _task.is_left ? Difference::LeftOnly : Difference::RightOnly,
+                            .left = _task.is_left ? std::optional<Side>{side} : std::nullopt,
+                            .right = !_task.is_left ? std::optional<Side>{side} : std::nullopt,
+                            .error = {},
+                            .other_side_dir = _task.other_rel_dir};
+                _task.node->slots.push_back(DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                                          .entry = std::move(entry),
+                                                          .subdir = nullptr,
+                                                          .has_common_folder_entry = false});
+            }
+        }
+
+        if( !has_any_non_excluded_child && options.include_empty_dirs ) {
+            Side folder_side{.path = _task.rel_dir,
+                             .kind = Kind::Folder,
+                             .size = std::nullopt,
+                             .mtime = _task.folder_item.mtime,
+                             .symlink_target = std::nullopt};
+            _task.node->slots.push_back(
+                DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                              .entry = Entry{.path = _task.rel_dir,
+                                             .difference = _task.is_left ? Difference::LeftOnly : Difference::RightOnly,
+                                             .left = _task.is_left ? std::optional<Side>{folder_side} : std::nullopt,
+                                             .right = !_task.is_left ? std::optional<Side>{folder_side} : std::nullopt,
+                                             .error = {},
+                                             .other_side_dir = _task.parent_other_rel_dir},
+                              .subdir = nullptr,
+                              .has_common_folder_entry = false});
+        }
+
+        // Enqueue child tasks only after _task.node->slots is finalized so slot addresses never move.
+        for( auto &child_task : pending_children )
+            _new_tasks.push_back(std::move(child_task));
+    }
+
+    std::expected<void, Error> ProcessPairedDir(const PairedDirTask &_task, std::vector<CompareTask> &_new_tasks)
     {
         if( Cancelled() )
             return std::unexpected(Error{Error::POSIX, ECANCELED});
-        if( options.progress )
-            options.progress(_left_rel);
+        ReportProgress(_task.left_rel);
 
-        auto left = ReadFolder(left_host, _left_dir, cancel);
-        auto right = left ? ReadFolder(right_host, _right_dir, cancel) : std::expected<std::vector<Item>, Error>{};
+        std::expected<std::vector<Item>, Error> left;
+        std::expected<std::vector<Item>, Error> right;
+        const bool can_read_both_sides =
+            (&left_host != &right_host) || (left_host.IsNativeFS() && right_host.IsNativeFS());
+        bool ran_concurrent = false;
+        if( can_read_both_sides ) {
+            const int prev = inflight_side_reads.fetch_add(1, std::memory_order_relaxed);
+            const auto release_slot =
+                at_scope_end([&] { inflight_side_reads.fetch_sub(1, std::memory_order_relaxed); });
+            if( prev < max_side_reads ) {
+                ran_concurrent = true;
+                const nc::base::DispatchGroup group{nc::base::DispatchGroup::Default};
+                group.Run([&] { right = ReadFolder(right_host, _task.right_dir, _task.is_root, cancel); });
+                left = ReadFolder(left_host, _task.left_dir, _task.is_root, cancel);
+                group.Wait();
+            }
+        }
+        if( !ran_concurrent ) {
+            left = ReadFolder(left_host, _task.left_dir, _task.is_root, cancel);
+            if( left )
+                right = ReadFolder(right_host, _task.right_dir, _task.is_root, cancel);
+        }
+
         if( !left || !right ) {
-            const Error error = left ? right.error() : left.error();
-            if( _is_root || IsCancelled(error) )
+            Error error = left ? right.error() : left.error();
+            if( (!left && IsCancelled(left.error())) || (!right && IsCancelled(right.error())) )
+                error = Error{Error::POSIX, ECANCELED};
+            if( IsCancelled(error) ) {
+                MarkCancelled();
                 return std::unexpected(error);
-            // Report the unreadable folder and go on with the rest of the tree. With report_common_folders, the
-            // caller has just listed this folder as Same: turn that entry into this one instead of adding another.
-            if( !result.empty() && result.back().path == _left_rel && result.back().difference == Difference::Same )
-                result.pop_back();
-            Entry entry{.path = _left_rel,
-                        .difference = Difference::Unreadable,
-                        .left = Side{.path = _left_rel, .kind = Kind::Folder},
-                        .right = Side{.path = _right_rel, .kind = Kind::Folder},
-                        .error = error.LocalizedFailureReason()};
-            result.push_back(std::move(entry));
+            }
+            if( _task.is_root )
+                return std::unexpected(error);
+            _task.node->unreadable = true;
+            _task.node->unreadable_entry = Entry{.path = _task.left_rel,
+                                                 .difference = Difference::Unreadable,
+                                                 .left = Side{.path = _task.left_rel, .kind = Kind::Folder},
+                                                 .right = Side{.path = _task.right_rel, .kind = Kind::Folder},
+                                                 .error = error.LocalizedFailureReason()};
             return {};
         }
 
@@ -580,7 +1265,7 @@ struct Walker {
         std::vector<KeyedItem> keyed;
         keyed.reserve(left->size() + right->size());
         const auto accept_item = [&](const Item &_item, const std::string &_key) {
-            if( _is_root && !selected_keys.empty() && !selected_keys.contains(_key) )
+            if( _task.is_root && !selected_keys.empty() && !selected_keys.contains(_key) )
                 return false;
             if( _item.kind == Kind::Folder )
                 return !filter.IsDirectoryExcluded(_item.name);
@@ -600,6 +1285,7 @@ struct Walker {
             return std::tie(_a.key, _a.right, _a.item->name) < std::tie(_b.key, _b.right, _b.item->name);
         });
 
+        std::vector<CompareTask> pending_tasks;
         for( auto first = keyed.begin(); first != keyed.end(); ) {
             if( Cancelled() )
                 return std::unexpected(Error{Error::POSIX, ECANCELED});
@@ -609,116 +1295,152 @@ struct Walker {
             const std::span l(first, middle);
             const std::span r(middle, end);
             first = end;
+
             if( l.size() > 1 || r.size() > 1 ) {
                 // Names the other side can't tell apart: never pair them up or copy them.
                 for( const auto &item : l )
-                    result.push_back(Entry{.path = JoinRelative(_left_rel, item.item->name),
-                                           .difference = Difference::NameClash,
-                                           .left = ToSide(*item.item, _left_rel),
-                                           .right = std::nullopt});
+                    _task.node->slots.push_back(
+                        DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                      .entry = Entry{.path = JoinRelative(_task.left_rel, item.item->name),
+                                                     .difference = Difference::NameClash,
+                                                     .left = ToSide(*item.item, _task.left_rel),
+                                                     .right = std::nullopt}});
                 for( const auto &item : r )
-                    result.push_back(Entry{.path = JoinRelative(_right_rel, item.item->name),
-                                           .difference = Difference::NameClash,
-                                           .left = std::nullopt,
-                                           .right = ToSide(*item.item, _right_rel)});
+                    _task.node->slots.push_back(
+                        DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                      .entry = Entry{.path = JoinRelative(_task.right_rel, item.item->name),
+                                                     .difference = Difference::NameClash,
+                                                     .left = std::nullopt,
+                                                     .right = ToSide(*item.item, _task.right_rel)}});
                 continue;
             }
             if( r.empty() ) {
                 const Item &li = *l.front().item;
                 if( li.kind == Kind::Folder && options.expand_single_side_folders ) {
                     if( options.include_subfolders ) {
-                        if( auto rc = WalkSingleSide(true,
-                                                     Join(_left_dir, li.name),
-                                                     JoinRelative(_left_rel, li.name),
-                                                     JoinRelative(_right_rel, li.name),
-                                                     _right_rel,
-                                                     li);
-                            !rc )
-                            return rc;
+                        auto child_node = std::make_unique<DirNode>();
+                        DirNode *const child_ptr = child_node.get();
+                        _task.node->slots.push_back(DirNode::Slot{.type = DirNode::Slot::Type::SubDir,
+                                                                  .entry = {},
+                                                                  .subdir = std::move(child_node),
+                                                                  .has_common_folder_entry = false});
+                        pending_tasks.emplace_back(
+                            SingleSideDirTask{.node = child_ptr,
+                                              .is_left = true,
+                                              .abs_dir = Join(_task.left_dir, li.name),
+                                              .rel_dir = JoinRelative(_task.left_rel, li.name),
+                                              .other_rel_dir = JoinRelative(_task.right_rel, li.name),
+                                              .parent_other_rel_dir = _task.right_rel,
+                                              .folder_item = li});
                     }
                     else if( options.include_empty_dirs ) {
-                        auto empty = IsFolderEmptyOnDisk(left_host, Join(_left_dir, li.name));
-                        if( !empty && IsCancelled(empty.error()) )
+                        auto empty = IsFolderEmptyOnDisk(left_host, Join(_task.left_dir, li.name));
+                        if( !empty && IsCancelled(empty.error()) ) {
+                            MarkCancelled();
                             return std::unexpected(empty.error());
+                        }
                         if( empty && *empty ) {
-                            result.push_back(Entry{.path = JoinRelative(_left_rel, li.name),
-                                                   .difference = Difference::LeftOnly,
-                                                   .left = ToSide(li, _left_rel),
-                                                   .right = std::nullopt,
-                                                   .error = {},
-                                                   .other_side_dir = _right_rel});
+                            _task.node->slots.push_back(
+                                DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                              .entry = Entry{.path = JoinRelative(_task.left_rel, li.name),
+                                                             .difference = Difference::LeftOnly,
+                                                             .left = ToSide(li, _task.left_rel),
+                                                             .right = std::nullopt,
+                                                             .error = {},
+                                                             .other_side_dir = _task.right_rel}});
                         }
                     }
                     continue;
                 }
-                result.push_back(Entry{.path = JoinRelative(_left_rel, li.name),
-                                       .difference = Difference::LeftOnly,
-                                       .left = ToSide(li, _left_rel),
-                                       .right = std::nullopt,
-                                       .error = {},
-                                       .other_side_dir = _right_rel});
+                _task.node->slots.push_back(DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                                          .entry = Entry{.path = JoinRelative(_task.left_rel, li.name),
+                                                                         .difference = Difference::LeftOnly,
+                                                                         .left = ToSide(li, _task.left_rel),
+                                                                         .right = std::nullopt,
+                                                                         .error = {},
+                                                                         .other_side_dir = _task.right_rel}});
                 continue;
             }
             if( l.empty() ) {
                 const Item &ri = *r.front().item;
                 if( ri.kind == Kind::Folder && options.expand_single_side_folders ) {
                     if( options.include_subfolders ) {
-                        if( auto rc = WalkSingleSide(false,
-                                                     Join(_right_dir, ri.name),
-                                                     JoinRelative(_right_rel, ri.name),
-                                                     JoinRelative(_left_rel, ri.name),
-                                                     _left_rel,
-                                                     ri);
-                            !rc )
-                            return rc;
+                        auto child_node = std::make_unique<DirNode>();
+                        DirNode *const child_ptr = child_node.get();
+                        _task.node->slots.push_back(DirNode::Slot{.type = DirNode::Slot::Type::SubDir,
+                                                                  .entry = {},
+                                                                  .subdir = std::move(child_node),
+                                                                  .has_common_folder_entry = false});
+                        pending_tasks.emplace_back(
+                            SingleSideDirTask{.node = child_ptr,
+                                              .is_left = false,
+                                              .abs_dir = Join(_task.right_dir, ri.name),
+                                              .rel_dir = JoinRelative(_task.right_rel, ri.name),
+                                              .other_rel_dir = JoinRelative(_task.left_rel, ri.name),
+                                              .parent_other_rel_dir = _task.left_rel,
+                                              .folder_item = ri});
                     }
                     else if( options.include_empty_dirs ) {
-                        auto empty = IsFolderEmptyOnDisk(right_host, Join(_right_dir, ri.name));
-                        if( !empty && IsCancelled(empty.error()) )
+                        auto empty = IsFolderEmptyOnDisk(right_host, Join(_task.right_dir, ri.name));
+                        if( !empty && IsCancelled(empty.error()) ) {
+                            MarkCancelled();
                             return std::unexpected(empty.error());
+                        }
                         if( empty && *empty ) {
-                            result.push_back(Entry{.path = JoinRelative(_right_rel, ri.name),
-                                                   .difference = Difference::RightOnly,
-                                                   .left = std::nullopt,
-                                                   .right = ToSide(ri, _right_rel),
-                                                   .error = {},
-                                                   .other_side_dir = _left_rel});
+                            _task.node->slots.push_back(
+                                DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                              .entry = Entry{.path = JoinRelative(_task.right_rel, ri.name),
+                                                             .difference = Difference::RightOnly,
+                                                             .left = std::nullopt,
+                                                             .right = ToSide(ri, _task.right_rel),
+                                                             .error = {},
+                                                             .other_side_dir = _task.left_rel}});
                         }
                     }
                     continue;
                 }
-                result.push_back(Entry{.path = JoinRelative(_right_rel, ri.name),
-                                       .difference = Difference::RightOnly,
-                                       .left = std::nullopt,
-                                       .right = ToSide(ri, _right_rel),
-                                       .error = {},
-                                       .other_side_dir = _left_rel});
+                _task.node->slots.push_back(DirNode::Slot{.type = DirNode::Slot::Type::Entry,
+                                                          .entry = Entry{.path = JoinRelative(_task.right_rel, ri.name),
+                                                                         .difference = Difference::RightOnly,
+                                                                         .left = std::nullopt,
+                                                                         .right = ToSide(ri, _task.right_rel),
+                                                                         .error = {},
+                                                                         .other_side_dir = _task.left_rel}});
                 continue;
             }
 
             const Item &li = *l.front().item;
             const Item &ri = *r.front().item;
-            Entry entry{.path = JoinRelative(_left_rel, li.name),
+            Entry entry{.path = JoinRelative(_task.left_rel, li.name),
                         .difference = Difference::Same,
-                        .left = ToSide(li, _left_rel),
-                        .right = ToSide(ri, _right_rel)};
+                        .left = ToSide(li, _task.left_rel),
+                        .right = ToSide(ri, _task.right_rel)};
             if( li.kind != ri.kind ) {
                 entry.difference = Difference::TypeDiffers;
-                result.push_back(std::move(entry));
+                _task.node->slots.push_back(
+                    DirNode::Slot{.type = DirNode::Slot::Type::Entry, .entry = std::move(entry)});
                 continue;
             }
             switch( li.kind ) {
                 case Kind::Folder: {
-                    if( options.report_common_folders )
-                        result.push_back(std::move(entry));
                     if( options.include_subfolders ) {
-                        if( auto rc = Walk(Join(_left_dir, li.name),
-                                           Join(_right_dir, ri.name),
-                                           JoinRelative(_left_rel, li.name),
-                                           JoinRelative(_right_rel, ri.name),
-                                           false);
-                            !rc )
-                            return rc;
+                        auto child_node = std::make_unique<DirNode>();
+                        DirNode *const child_ptr = child_node.get();
+                        _task.node->slots.push_back(
+                            DirNode::Slot{.type = DirNode::Slot::Type::SubDir,
+                                          .entry = options.report_common_folders ? std::move(entry) : Entry{},
+                                          .subdir = std::move(child_node),
+                                          .has_common_folder_entry = options.report_common_folders});
+                        pending_tasks.emplace_back(PairedDirTask{.node = child_ptr,
+                                                                 .left_dir = Join(_task.left_dir, li.name),
+                                                                 .right_dir = Join(_task.right_dir, ri.name),
+                                                                 .left_rel = JoinRelative(_task.left_rel, li.name),
+                                                                 .right_rel = JoinRelative(_task.right_rel, ri.name),
+                                                                 .is_root = false});
+                    }
+                    else if( options.report_common_folders ) {
+                        _task.node->slots.push_back(
+                            DirNode::Slot{.type = DirNode::Slot::Type::Entry, .entry = std::move(entry)});
                     }
                     break;
                 }
@@ -730,126 +1452,185 @@ struct Walker {
                     else
                         entry.difference =
                             *li.symlink_target == *ri.symlink_target ? Difference::Same : Difference::LinkDiffers;
-                    result.push_back(std::move(entry));
+                    _task.node->slots.push_back(
+                        DirNode::Slot{.type = DirNode::Slot::Type::Entry, .entry = std::move(entry)});
                     break;
                 case Kind::Special:
                     // Never opened: a FIFO would block the reader forever.
-                    result.push_back(std::move(entry));
+                    _task.node->slots.push_back(
+                        DirNode::Slot{.type = DirNode::Slot::Type::Entry, .entry = std::move(entry)});
                     break;
                 case Kind::RegularFile: {
-                    auto difference = CompareFiles(Join(_left_dir, li.name), Join(_right_dir, ri.name), li, ri);
-                    if( !difference ) {
-                        if( IsCancelled(difference.error()) )
-                            return std::unexpected(difference.error());
-                        entry.difference = Difference::Unreadable;
-                        entry.error = difference.error().LocalizedFailureReason();
+                    const bool sizes_differ = li.size && ri.size && *li.size != *ri.size;
+                    if( options.compare_contents && !sizes_differ ) {
+                        const size_t slot_idx = _task.node->slots.size();
+                        _task.node->slots.push_back(
+                            DirNode::Slot{.type = DirNode::Slot::Type::Entry, .entry = std::move(entry)});
+                        pending_tasks.emplace_back(FileCompareTask{.node = _task.node,
+                                                                   .slot_index = slot_idx,
+                                                                   .left_path = Join(_task.left_dir, li.name),
+                                                                   .right_path = Join(_task.right_dir, ri.name),
+                                                                   .left_item = li,
+                                                                   .right_item = ri});
                     }
-                    else
-                        entry.difference = *difference;
-                    result.push_back(std::move(entry));
+                    else {
+                        if( const auto newer = NewerSide(li, ri) )
+                            entry.difference = *newer;
+                        else if( sizes_differ )
+                            entry.difference = Difference::SizeDiffers;
+                        else
+                            entry.difference = Difference::Same;
+                        _task.node->slots.push_back(
+                            DirNode::Slot{.type = DirNode::Slot::Type::Entry, .entry = std::move(entry)});
+                    }
                     break;
                 }
             }
         }
+
+        // Enqueue subtasks only after _task.node->slots is completely populated.
+        for( auto &t : pending_tasks )
+            _new_tasks.push_back(std::move(t));
         return {};
     }
 
-    [[nodiscard]] std::optional<Difference> NewerSide(const Item &_left, const Item &_right) const noexcept
+    std::expected<std::vector<Entry>, Error> Run(const std::string &_left_dir, const std::string &_right_dir)
     {
-        if( options.ignore_date || !_left.mtime || !_right.mtime )
-            return std::nullopt;
-        // Widen before adding the tolerance, so that a bogus timestamp near the limits can't overflow.
-        const __int128 l = *_left.mtime;
-        const __int128 r = *_right.mtime;
-        const __int128 tolerance = options.time_tolerance;
-        if( l > r + tolerance )
-            return Difference::LeftNewer;
-        if( r > l + tolerance )
-            return Difference::RightNewer;
-        return std::nullopt;
-    }
+        DirNode root_node;
+        std::vector<CompareTask> initial_tasks;
+        const PairedDirTask root_task{.node = &root_node,
+                                      .left_dir = _left_dir,
+                                      .right_dir = _right_dir,
+                                      .left_rel = {},
+                                      .right_rel = {},
+                                      .is_root = true};
+        if( auto rc = ProcessPairedDir(root_task, initial_tasks); !rc )
+            return std::unexpected(rc.error());
 
-    std::expected<Difference, Error>
-    CompareFiles(const std::string &_left_path, const std::string &_right_path, const Item &_left, const Item &_right)
-    {
-        const bool sizes_differ = _left.size && _right.size && *_left.size != *_right.size;
+        if( !initial_tasks.empty() ) {
+            const bool parallel_allowed = left_host.IsNativeFS() && right_host.IsNativeFS();
+            const unsigned max_workers = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
+            const bool has_dir_task = std::ranges::any_of(
+                initial_tasks, [](const CompareTask &_t) { return !std::holds_alternative<FileCompareTask>(_t); });
+            const unsigned helper_threads =
+                (parallel_allowed && (has_dir_task || initial_tasks.size() > 1))
+                    ? std::min<unsigned>(max_workers - 1,
+                                         has_dir_task ? (max_workers - 1)
+                                                      : static_cast<unsigned>(initial_tasks.size() - 1))
+                    : 0u;
 
-        if( options.compare_contents ) {
-            if( sizes_differ ) {
-                if( const auto newer = NewerSide(_left, _right) )
-                    return *newer;
-                return Difference::SizeDiffers;
+            if( helper_threads == 0 ) {
+                // Single-threaded drain (small compare or non-native VFS hosts).
+                WorkerBuffers bufs;
+                std::deque<CompareTask> queue;
+                for( auto &t : initial_tasks )
+                    queue.push_back(std::move(t));
+                while( !queue.empty() ) {
+                    if( Cancelled() )
+                        return std::unexpected(Error{Error::POSIX, ECANCELED});
+                    CompareTask task = std::move(queue.front());
+                    queue.pop_front();
+                    std::vector<CompareTask> new_tasks;
+                    if( auto *paired = std::get_if<PairedDirTask>(&task) ) {
+                        std::ignore = ProcessPairedDir(*paired, new_tasks);
+                    }
+                    else if( auto *single = std::get_if<SingleSideDirTask>(&task) ) {
+                        ProcessSingleSideDir(*single, new_tasks);
+                    }
+                    else if( auto *file = std::get_if<FileCompareTask>(&task) ) {
+                        ProcessFileCompare(*file, bufs);
+                    }
+                    for( auto &nt : new_tasks )
+                        queue.push_back(std::move(nt));
+                }
             }
-            auto same = SameContents(_left_path, _right_path);
-            if( !same )
-                return std::unexpected(same.error());
-            if( *same )
-                return Difference::Same;
-            if( const auto newer = NewerSide(_left, _right) )
-                return *newer;
-            return Difference::ContentDiffers;
+            else {
+                std::mutex queue_mutex;
+                std::condition_variable queue_cv;
+                std::deque<CompareTask> queue;
+                for( auto &t : initial_tasks )
+                    queue.push_back(std::move(t));
+                size_t active_tasks = 0;
+
+                auto worker_loop = [&] {
+                    WorkerBuffers bufs;
+                    while( true ) {
+                        CompareTask task;
+                        {
+                            std::unique_lock<std::mutex> lock(queue_mutex);
+                            queue_cv.wait(lock, [&] {
+                                return !queue.empty() || active_tasks == 0 ||
+                                       cancelled_flag.load(std::memory_order_acquire);
+                            });
+                            if( cancelled_flag.load(std::memory_order_acquire) ) {
+                                queue.clear();
+                                queue_cv.notify_all();
+                                return;
+                            }
+                            if( queue.empty() )
+                                return;
+                            task = std::move(queue.front());
+                            queue.pop_front();
+                            ++active_tasks;
+                        }
+
+                        const auto finish_task = at_scope_end([&] {
+                            const std::lock_guard<std::mutex> lock(queue_mutex);
+                            --active_tasks;
+                            if( (active_tasks == 0 && queue.empty()) || cancelled_flag.load(std::memory_order_acquire) )
+                                queue_cv.notify_all();
+                        });
+
+                        if( Cancelled() )
+                            continue;
+
+                        std::vector<CompareTask> new_tasks;
+                        if( auto *paired = std::get_if<PairedDirTask>(&task) ) {
+                            std::ignore = ProcessPairedDir(*paired, new_tasks);
+                        }
+                        else if( auto *single = std::get_if<SingleSideDirTask>(&task) ) {
+                            ProcessSingleSideDir(*single, new_tasks);
+                        }
+                        else if( auto *file = std::get_if<FileCompareTask>(&task) ) {
+                            ProcessFileCompare(*file, bufs);
+                        }
+
+                        if( !new_tasks.empty() && !cancelled_flag.load(std::memory_order_acquire) ) {
+                            const std::lock_guard<std::mutex> lock(queue_mutex);
+                            for( auto &nt : new_tasks )
+                                queue.push_back(std::move(nt));
+                            if( new_tasks.size() == 1 )
+                                queue_cv.notify_one();
+                            else
+                                queue_cv.notify_all();
+                        }
+                    }
+                };
+
+                std::vector<std::thread> workers;
+                workers.reserve(helper_threads);
+                const auto join_workers = at_scope_end([&] {
+                    for( auto &w : workers ) {
+                        if( w.joinable() )
+                            w.join();
+                    }
+                });
+                for( unsigned i = 0; i != helper_threads; ++i )
+                    workers.emplace_back(worker_loop);
+                worker_loop();
+            }
         }
 
-        if( const auto newer = NewerSide(_left, _right) )
-            return *newer;
-        if( sizes_differ )
-            return Difference::SizeDiffers;
-        return Difference::Same;
-    }
+        if( Cancelled() )
+            return std::unexpected(Error{Error::POSIX, ECANCELED});
 
-    // Compares the bytes of two regular files. Returns true if they are equal.
-    std::expected<bool, Error> SameContents(const std::string &_left_path, const std::string &_right_path)
-    {
-        const auto open = [&](VFSHost &_host, const std::string &_path) -> std::expected<VFSFilePtr, Error> {
-            auto file = _host.CreateFile(_path, cancel);
-            if( !file )
-                return std::unexpected(file.error());
-            if( auto rc = (*file)->Open(VFSFlags::OF_Read | VFSFlags::OF_NoCache, cancel); !rc )
-                return std::unexpected(rc.error());
-            return *file;
-        };
-        auto left = open(left_host, _left_path);
-        if( !left )
-            return std::unexpected(left.error());
-        auto right = open(right_host, _right_path);
-        if( !right )
-            return std::unexpected(right.error());
-
-        constexpr size_t chunk = 256uz * 1024;
-        left_buffer.resize(chunk);
-        right_buffer.resize(chunk);
-        // Fills the buffer as far as the file allows, as Read() may return less than asked for.
-        const auto fill = [this](VFSFile &_file, std::vector<std::byte> &_buf) -> std::expected<size_t, Error> {
-            size_t total = 0;
-            while( total < _buf.size() ) {
-                if( Cancelled() )
-                    return std::unexpected(Error{Error::POSIX, ECANCELED});
-                const auto read = _file.Read(_buf.data() + total, _buf.size() - total);
-                if( !read )
-                    return std::unexpected(read.error());
-                if( *read == 0 )
-                    break;
-                total += *read;
-            }
-            return total;
-        };
-        while( true ) {
-            const auto left_read = fill(**left, left_buffer);
-            if( !left_read )
-                return std::unexpected(left_read.error());
-            const auto right_read = fill(**right, right_buffer);
-            if( !right_read )
-                return std::unexpected(right_read.error());
-            if( *left_read != *right_read || !std::equal(left_buffer.begin(),
-                                                         left_buffer.begin() + static_cast<std::ptrdiff_t>(*left_read),
-                                                         right_buffer.begin()) )
-                return false;
-            if( *left_read == 0 )
-                return true;
-        }
+        std::vector<Entry> result;
+        FlattenDirNode(root_node, result);
+        return result;
     }
 };
 
+} // namespace deep_compare_detail
 } // namespace
 
 std::expected<std::vector<Entry>, Error> Compare(VFSHost &_left_host,
@@ -858,22 +1639,17 @@ std::expected<std::vector<Entry>, Error> Compare(VFSHost &_left_host,
                                                  const std::string &_right_dir,
                                                  const Options &_options)
 {
-    Walker walker{.left_host = _left_host,
-                  .right_host = _right_host,
-                  .options = _options,
-                  .filter = FilterSpec::Parse(_options.filter_mask),
-                  .selected_keys = {},
-                  .cancel = {},
-                  .result = {},
-                  .left_buffer = {},
-                  .right_buffer = {}};
+    deep_compare_detail::Walker walker{.left_host = _left_host,
+                                       .right_host = _right_host,
+                                       .options = _options,
+                                       .filter = FilterSpec::Parse(_options.filter_mask),
+                                       .selected_keys = {},
+                                       .cancel = {}};
     for( const std::string &name : _options.only_selected_names )
         walker.selected_keys.insert(MatchingKey(name, _options.case_insensitive));
     if( _options.cancel )
-        walker.cancel = [&_options] { return _options.cancel(); };
-    if( auto rc = walker.Walk(_left_dir, _right_dir, {}, {}, true); !rc )
-        return std::unexpected(rc.error());
-    return std::move(walker.result);
+        walker.cancel = [&walker] { return walker.Cancelled(); };
+    return walker.Run(_left_dir, _right_dir);
 }
 
 bool CopiesToRight(Difference _difference) noexcept

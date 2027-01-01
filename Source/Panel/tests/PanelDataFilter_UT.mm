@@ -387,6 +387,50 @@ TEST_CASE(PREFIX "PreparedTextualFilter IsValidName matches modes and Pinyin ini
     CHECK_FALSE(match_name("报告.pdf", true, @"zz", TextualFilter::Where::Anywhere, hl));
 }
 
+TEST_CASE(PREFIX "PreparedTextualFilter IsValidListingItem matches IsValidItem including custom display names")
+{
+    vfs::ListingInput input;
+    input.hosts.reset(base::variable_container<>::type::common);
+    input.hosts.insert(0, VFSHost::DummyHost());
+    input.directories.reset(base::variable_container<>::type::common);
+    input.directories.insert(0, "/");
+    input.display_filenames.reset(base::variable_container<>::type::sparse);
+
+    const std::vector<std::string> names = {"..", "plain_ascii.txt", "raw_name.bin", "下载.txt", "fire🔥2026.log"};
+    input.filenames = names;
+    input.unix_modes.assign(names.size(), S_IFREG | 0644);
+    input.unix_types.assign(names.size(), DT_REG);
+    input.display_filenames.insert(2, "LocalizedDisplay.bin");
+    const VFSListingPtr listing = VFSListing::Build(std::move(input));
+
+    const TextualFilter::Where modes[] = {
+        TextualFilter::Where::Anywhere,
+        TextualFilter::Where::Beginning,
+        TextualFilter::Where::Ending,
+        TextualFilter::Where::BeginningOrEnding,
+        TextualFilter::Where::Fuzzy,
+        TextualFilter::Where::Regex,
+    };
+    const NSArray<NSString *> *queries = @[@"", @"ascii", @"loc", @"xz", @"[0-9]{4}", @"bin"];
+
+    for( const auto mode : modes ) {
+        for( NSString *q in queries ) {
+            TextualFilter tf;
+            tf.type = mode;
+            tf.text = q;
+            const PreparedTextualFilter prepared{tf};
+            for( unsigned i = 0; i < listing->Count(); ++i ) {
+                QuickSearchHighlight hl_item;
+                QuickSearchHighlight hl_direct;
+                const bool m_item = prepared.IsValidItem(listing->Item(i), hl_item);
+                const bool m_direct = prepared.IsValidListingItem(*listing, i, hl_direct);
+                CHECK(m_item == m_direct);
+                CHECK(hl_item == hl_direct);
+            }
+        }
+    }
+}
+
 } // namespace
 
 #undef PREFIX

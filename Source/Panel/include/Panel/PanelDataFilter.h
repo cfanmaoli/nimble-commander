@@ -64,11 +64,13 @@ struct HardFilter {
 struct PreparedTextualFilter {
     explicit PreparedTextualFilter(const TextualFilter &_filter) noexcept;
     bool IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const;
+    bool IsValidListingItem(const VFSListing &_listing, unsigned _index, QuickSearchHighlight &_found_range) const;
     bool IsValidName(std::string_view _utf8_name, bool _has_extension, QuickSearchHighlight &_found_range) const;
 
     const TextualFilter &filter;
     char lower_needle[256] = {};
     size_t needle_len = 0;
+    size_t text_utf16_len = 0;
     bool has_ascii_needle = false;
     bool query_is_ascii_letters = false;
     std::shared_ptr<const nc_rg_regex> compiled_regex;

@@ -126,12 +126,22 @@ static NSString *RemoveLastCharacterWithNormalization(NSString *_s);
 {
     ++m_DebounceGeneration;
     m_PendingDebouncedText = nil;
-    const auto pers = CursorBackup{[m_Delegate quickSearchNeedsCursorPosition:self], *m_Data};
-    const auto any_changed = m_Data->ClearTextFiltering();
-    [self setPanelHeaderPrompt:nil withMatchesCount:0];
-    if( any_changed ) {
-        [m_Delegate quickSearchHasUpdatedData:self];
-        [m_Delegate quickSearch:self wantsToSetCursorPosition:pers.RestoredCursorPosition()];
+    const bool had_hard_filtering = m_Data->HardFiltering().text.text != nil;
+    if( had_hard_filtering ) {
+        const auto pers = CursorBackup{[m_Delegate quickSearchNeedsCursorPosition:self], *m_Data};
+        const auto any_changed = m_Data->ClearTextFiltering();
+        [self setPanelHeaderPrompt:nil withMatchesCount:0];
+        if( any_changed ) {
+            [m_Delegate quickSearchHasUpdatedData:self];
+            [m_Delegate quickSearch:self wantsToSetCursorPosition:pers.RestoredCursorPosition()];
+        }
+    }
+    else {
+        const auto any_changed = m_Data->ClearTextFiltering();
+        [self setPanelHeaderPrompt:nil withMatchesCount:0];
+        if( any_changed ) {
+            [m_Delegate quickSearchHasChangedVolatileData:self];
+        }
     }
 }
 

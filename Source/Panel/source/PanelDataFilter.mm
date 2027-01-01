@@ -281,7 +281,7 @@ bool IsPureAscii(std::string_view _sv) noexcept
 
 inline unsigned char AsciiLower(unsigned char _c) noexcept
 {
-    return (_c >= 'A' && _c <= 'Z') ? static_cast<unsigned char>(_c + ('a' - 'A')) : _c;
+    return (static_cast<unsigned>(_c - 'A') <= ('Z' - 'A')) ? static_cast<unsigned char>(_c | 0x20U) : _c;
 }
 
 bool TryExtractPureAsciiNeedle(NSString *_text, char *_out_buf, size_t _cap, size_t &_out_len) noexcept
@@ -479,17 +479,21 @@ std::optional<QuickSearchHighlight> RegexSearch(NSString *_name, NSString *_text
 
 PreparedTextualFilter::PreparedTextualFilter(const TextualFilter &_filter) noexcept : filter(_filter)
 {
-    if( filter.text != nil && filter.text.length > 0 ) {
-        if( filter.type == TextualFilter::Regex ) {
-            compiled_regex = CachedRegex(filter.text).expression;
-        }
-        else {
-            has_ascii_needle = TryExtractPureAsciiNeedle(filter.text, lower_needle, sizeof(lower_needle), needle_len);
-            if( has_ascii_needle ) {
-                query_is_ascii_letters = nc::utility::IsAsciiLetters(std::string_view{lower_needle, needle_len});
+    if( filter.text != nil ) {
+        text_utf16_len = filter.text.length;
+        if( text_utf16_len > 0 ) {
+            if( filter.type == TextualFilter::Regex ) {
+                compiled_regex = CachedRegex(filter.text).expression;
             }
             else {
-                query_is_ascii_letters = nc::utility::IsAsciiLetters(filter.text);
+                has_ascii_needle =
+                    TryExtractPureAsciiNeedle(filter.text, lower_needle, sizeof(lower_needle), needle_len);
+                if( has_ascii_needle ) {
+                    query_is_ascii_letters = nc::utility::IsAsciiLetters(std::string_view{lower_needle, needle_len});
+                }
+                else {
+                    query_is_ascii_letters = nc::utility::IsAsciiLetters(filter.text);
+                }
             }
         }
     }
@@ -498,11 +502,12 @@ PreparedTextualFilter::PreparedTextualFilter(const TextualFilter &_filter) noexc
 static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
                                        std::string_view _raw_disp,
                                        bool _has_extension,
-                                       NSString *_cached_ns_name,
+                                       const VFSListing *_listing,
+                                       unsigned _listing_index,
                                        QuickSearchHighlight &_found_range)
 {
     const auto &filter = _prepared.filter;
-    const auto textlen = filter.text.length;
+    const size_t textlen = _prepared.text_utf16_len;
     if( textlen == 0 )
         return true; // will return true on any item with @"" filter
 
@@ -517,7 +522,8 @@ static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
     }
 
     // Fast path for pure-ASCII filenames & queries (Anywhere / Beginning / Ending / BeginningOrEnding / Fuzzy):
-    // uses the pre-extracted lowercase needle directly on the UTF-8 string_view.
+    // uses the pre-extracted lowercase needle directly on the UTF-8 string_view without materializing
+    // CFString/NSString.
     if( _prepared.has_ascii_needle && IsPureAscii(_raw_disp) ) {
         const size_t needle_len = _prepared.needle_len;
         if( needle_len > _raw_disp.size() )
@@ -573,10 +579,12 @@ static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
         }
     }
 
-    NSString *const name = _cached_ns_name != nil ? _cached_ns_name
-                                                  : [[NSString alloc] initWithBytes:_raw_disp.data()
-                                                                             length:_raw_disp.size()
-                                                                           encoding:NSUTF8StringEncoding];
+    // Only materialize DisplayFilenameCF() on the non-ASCII slow path so pure-ASCII listings
+    // never permanently allocate CFStringRefs during QuickSearch.
+    NSString *const name = _listing != nullptr ? (__bridge NSString *)_listing->DisplayFilenameCF(_listing_index)
+                                               : [[NSString alloc] initWithBytes:_raw_disp.data()
+                                                                          length:_raw_disp.size()
+                                                                        encoding:NSUTF8StringEncoding];
     if( name == nil )
         return false;
     NSString *const text = filter.text;
@@ -678,21 +686,30 @@ static bool MatchPreparedTextualFilter(const PreparedTextualFilter &_prepared,
     return false;
 }
 
-bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const
+bool PreparedTextualFilter::IsValidListingItem(const VFSListing &_listing,
+                                               unsigned _index,
+                                               QuickSearchHighlight &_found_range) const
 {
     _found_range = {};
 
-    if( filter.text == nil )
+    if( text_utf16_len == 0 )
         return true; // nothing to filter with - just say yes
 
-    if( filter.ignore_dot_dot && _item.IsDotDot() )
+    if( filter.ignore_dot_dot && _listing.IsDotDot(_index) )
         return true; // never filter out the Holy Dot-Dot directory!
 
-    if( filter.text.length == 0 )
-        return true;
+    const std::string_view disp =
+        _listing.HasAnyDisplayFilenames() ? _listing.DisplayFilename(_index) : _listing.Filename(_index);
+    return MatchPreparedTextualFilter(*this, disp, _listing.HasExtension(_index), &_listing, _index, _found_range);
+}
 
-    return MatchPreparedTextualFilter(
-        *this, _item.DisplayName(), _item.HasExtension(), _item.DisplayNameNS(), _found_range);
+bool PreparedTextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const
+{
+    if( !_item ) {
+        _found_range = {};
+        return filter.text == nil || text_utf16_len == 0;
+    }
+    return IsValidListingItem(*_item.Listing(), _item.Index(), _found_range);
 }
 
 bool PreparedTextualFilter::IsValidName(std::string_view _utf8_name,
@@ -701,10 +718,10 @@ bool PreparedTextualFilter::IsValidName(std::string_view _utf8_name,
 {
     _found_range = {};
 
-    if( filter.text == nil || filter.text.length == 0 )
+    if( text_utf16_len == 0 )
         return true;
 
-    return MatchPreparedTextualFilter(*this, _utf8_name, _has_extension, nil, _found_range);
+    return MatchPreparedTextualFilter(*this, _utf8_name, _has_extension, nullptr, 0, _found_range);
 }
 
 bool TextualFilter::IsValidItem(const VFSListingItem &_item, QuickSearchHighlight &_found_range) const

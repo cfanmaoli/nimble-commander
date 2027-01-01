@@ -31,8 +31,18 @@ void PerfLog(fmt::format_string<Args...> _fmt, Args &&..._args) noexcept
 
 // Don't bother with parallelism unless we have at least 10'000 items in a listing
 constexpr inline size_t g_ParallelSortThresh = 10'000;
+constexpr inline size_t g_FilterChunkSize = 4'096;
 
 static void DoRawSort(const VFSListing &_from, std::vector<unsigned> &_to);
+
+static void BuildSoftFilteringData(const VFSListing &_listing,
+                                   std::span<const unsigned> _entries_by_custom_sort,
+                                   const TextualFilter &_soft_filtering,
+                                   bool _has_hard_text_filtering,
+                                   std::vector<unsigned> &_out_soft,
+                                   std::vector<QuickSearchHighlight> &_out_highlights);
+
+static void InitAppendedVolatileData(ItemVolatileData &_vd, const VFSListing &_listing, unsigned _index);
 
 static inline SortMode DefaultSortMode()
 {
@@ -141,6 +151,7 @@ Model::PreparedLoad Model::PrepareLoad(const VFSListingPtr &_listing,
     const auto perf_sorted = std::chrono::steady_clock::now();
     scratch.BuildSoftFilteringIndeces();
     const auto perf_filtered = std::chrono::steady_clock::now();
+    scratch.RecomputeRawListingStats();
     scratch.UpdateStatictics();
     if( std::getenv("NC_PERF_LOG") != nullptr ) {
         using namespace std::chrono;
@@ -283,6 +294,8 @@ void Model::InstallLoad(PreparedLoad &&_prepared)
     m_EntriesBySoftFiltering = std::move(_prepared.entries_by_soft_filtering);
     m_Highlights = std::move(_prepared.highlights);
     m_Stats = _prepared.statistics;
+    m_CachedRawRegFilesAmount = m_Stats.raw_reg_files_amount;
+    m_CachedBytesInRawRegFiles = m_Stats.bytes_in_raw_reg_files;
 
     // Re-apply sort/hard-filter BEFORE re-applying live selection so newly unhidden items get
     // is_shown() == true before live selections are mapped onto them.
@@ -355,6 +368,259 @@ void Model::Load(const VFSListingPtr &_listing, PanelType _type)
     InstallLoad(PrepareLoad(_listing, _type, m_CustomSortMode, m_HardFiltering, m_SoftFiltering));
 }
 
+namespace {
+
+void BuildPatchedData(const VFSListing &_old_listing,
+                      std::span<const ItemVolatileData> _old_vd,
+                      std::span<const unsigned> _old_by_raw_name,
+                      std::span<const unsigned> _old_by_custom_sort,
+                      std::span<const QuickSearchHighlight> _old_highlights,
+                      const VFSListing &_new_listing,
+                      std::span<const unsigned> _removed_old_indices,
+                      const unsigned _appended_count,
+                      const SortMode _sort_mode,
+                      const HardFilter &_hard_filtering,
+                      const TextualFilter &_soft_filtering,
+                      std::optional<std::pair<int32_t, int64_t>> _old_raw_reg_stats,
+                      std::vector<ItemVolatileData> &_out_vd,
+                      std::vector<unsigned> &_out_by_raw_name,
+                      std::vector<unsigned> &_out_by_custom_sort,
+                      std::vector<unsigned> &_out_reverse_to_custom_sort,
+                      std::vector<unsigned> &_out_by_soft_filtering,
+                      std::vector<QuickSearchHighlight> &_out_highlights,
+                      Statistics &_out_stats,
+                      int32_t &_out_cached_raw_reg_files,
+                      int64_t &_out_cached_bytes_in_raw_reg_files)
+{
+    const unsigned old_count = _old_listing.Count();
+    const unsigned new_count = _new_listing.Count();
+    assert(new_count == old_count - static_cast<unsigned>(_removed_old_indices.size()) + _appended_count);
+    if( new_count != old_count - static_cast<unsigned>(_removed_old_indices.size()) + _appended_count )
+        throw std::logic_error("Model::ApplyPatchedListing: listing doesn't match the patch");
+
+    // old raw index -> new raw index, or 'invalid' for the dropped entries
+    constexpr unsigned invalid = std::numeric_limits<unsigned>::max();
+    std::vector<unsigned> old_to_new(old_count, invalid);
+    {
+        size_t removed_pos = 0;
+        unsigned new_index = 0;
+        for( unsigned old_index = 0; old_index != old_count; ++old_index ) {
+            if( removed_pos < _removed_old_indices.size() && _removed_old_indices[removed_pos] == old_index ) {
+                ++removed_pos;
+                continue;
+            }
+            old_to_new[old_index] = new_index++;
+        }
+        assert(new_index + _appended_count == new_count);
+    }
+
+    // volatile data: keep everything that survives and add fresh entries for the appended ones
+    _out_vd.resize(new_count);
+    for( unsigned old_index = 0; old_index != old_count; ++old_index ) {
+        const unsigned new_index = old_to_new[old_index];
+        if( new_index != invalid )
+            _out_vd[new_index] = _old_vd[old_index];
+    }
+    for( unsigned i = new_count - _appended_count; i != new_count; ++i )
+        InitAppendedVolatileData(_out_vd[i], _new_listing, i);
+
+    const auto build_raw_name = [&] {
+        std::vector<unsigned> retained;
+        retained.reserve(new_count);
+        for( const unsigned old_index : _old_by_raw_name ) {
+            const unsigned new_index = old_to_new[old_index];
+            if( new_index != invalid )
+                retained.emplace_back(new_index);
+        }
+        const auto name_less = [&](unsigned _lhs, unsigned _rhs) {
+            return _new_listing.Filename(_lhs) < _new_listing.Filename(_rhs);
+        };
+        std::vector<unsigned> appended_by_name;
+        appended_by_name.reserve(_appended_count);
+        for( unsigned i = new_count - _appended_count; i != new_count; ++i )
+            appended_by_name.emplace_back(i);
+        SortListingEntriesByRawName(appended_by_name, _new_listing, appended_by_name.size() >= g_ParallelSortThresh);
+
+        std::vector<unsigned> merged;
+        merged.reserve(new_count);
+        size_t existing_pos = 0;
+        size_t appended_pos = 0;
+        while( existing_pos < retained.size() && appended_pos < appended_by_name.size() ) {
+            const unsigned existing = retained[existing_pos];
+            const unsigned appended = appended_by_name[appended_pos];
+            if( name_less(existing, appended) )
+                merged.emplace_back(retained[existing_pos++]);
+            else
+                merged.emplace_back(appended_by_name[appended_pos++]);
+        }
+        merged.insert(merged.end(), retained.begin() + existing_pos, retained.end());
+        merged.insert(merged.end(), appended_by_name.begin() + appended_pos, appended_by_name.end());
+        _out_by_raw_name = std::move(merged);
+    };
+
+    const auto build_custom_and_reverse = [&] {
+        std::vector<unsigned> retained;
+        retained.reserve(new_count);
+        for( const unsigned old_index : _old_by_custom_sort ) {
+            const unsigned new_index = old_to_new[old_index];
+            if( new_index != invalid )
+                retained.emplace_back(new_index);
+        }
+
+        const bool show_hidden = _hard_filtering.show_hidden;
+        const bool has_hard_text = _hard_filtering.text.IsFiltering();
+        const bool preserve_hard_highlights = has_hard_text && _hard_filtering.text.hightlight_results &&
+                                              !(_soft_filtering.IsFiltering() && _soft_filtering.hightlight_results);
+        _out_highlights.clear();
+        if( preserve_hard_highlights ) {
+            for( unsigned old_index = 0; old_index != old_count && old_index < _old_highlights.size(); ++old_index ) {
+                const unsigned new_index = old_to_new[old_index];
+                if( new_index != invalid && !_old_highlights[old_index].empty() ) {
+                    if( _out_highlights.size() != new_count )
+                        _out_highlights.resize(new_count);
+                    _out_highlights[new_index] = _old_highlights[old_index];
+                }
+            }
+        }
+        const PreparedTextualFilter prepared_hard{_hard_filtering.text};
+        const auto visible = [&](unsigned _i) {
+            if( !show_hidden && _new_listing.IsHidden(_i) )
+                return false;
+            if( !has_hard_text )
+                return true;
+            QuickSearchHighlight hl;
+            if( !prepared_hard.IsValidListingItem(_new_listing, _i, hl) )
+                return false;
+            if( preserve_hard_highlights && !hl.empty() ) {
+                if( _out_highlights.size() != new_count )
+                    _out_highlights.resize(new_count);
+                _out_highlights[_i] = hl;
+            }
+            return true;
+        };
+
+        if( _sort_mode.sort != SortMode::SortNoSort ) {
+            const size_t dotdot_prefix = (!retained.empty() && _new_listing.IsDotDot(retained.front())) ? 1 : 0;
+            std::vector<unsigned> appended_sorted;
+            appended_sorted.reserve(_appended_count);
+            for( unsigned i = new_count - _appended_count; i != new_count; ++i ) {
+                const bool vis = visible(i);
+                _out_vd[i].toggle_shown(vis);
+                if( vis )
+                    appended_sorted.emplace_back(i);
+            }
+            SortListingEntries(
+                appended_sorted, _new_listing, _out_vd, _sort_mode, appended_sorted.size() >= g_ParallelSortThresh);
+
+            const IndirectListingComparator cmp{_new_listing, _out_vd, _sort_mode};
+            std::vector<unsigned> merged;
+            merged.reserve(retained.size() + appended_sorted.size());
+            merged.insert(merged.end(), retained.begin(), retained.begin() + dotdot_prefix);
+            size_t existing_pos = dotdot_prefix;
+            size_t appended_pos = 0;
+            while( existing_pos < retained.size() && appended_pos < appended_sorted.size() ) {
+                const unsigned existing = retained[existing_pos];
+                const unsigned appended = appended_sorted[appended_pos];
+                if( cmp(existing, appended) )
+                    merged.emplace_back(retained[existing_pos++]);
+                else
+                    merged.emplace_back(appended_sorted[appended_pos++]);
+            }
+            merged.insert(merged.end(), retained.begin() + existing_pos, retained.end());
+            merged.insert(merged.end(), appended_sorted.begin() + appended_pos, appended_sorted.end());
+            _out_by_custom_sort = std::move(merged);
+        }
+        else {
+            for( unsigned i = new_count - _appended_count; i != new_count; ++i ) {
+                const bool vis = visible(i);
+                _out_vd[i].toggle_shown(vis);
+                if( vis )
+                    retained.emplace_back(i);
+            }
+            _out_by_custom_sort = std::move(retained);
+        }
+
+        _out_reverse_to_custom_sort.resize(new_count);
+        std::ranges::fill(_out_reverse_to_custom_sort, invalid);
+        for( unsigned i = 0, e = static_cast<unsigned>(_out_by_custom_sort.size()); i != e; ++i ) {
+            const unsigned raw_index = _out_by_custom_sort[i];
+            assert(raw_index < new_count);
+            _out_reverse_to_custom_sort[raw_index] = i;
+        }
+    };
+
+    if( new_count >= g_ParallelSortThresh ) {
+        const base::DispatchGroup exec_group{base::DispatchGroup::High};
+        exec_group.Run(build_raw_name);
+        exec_group.Run(build_custom_and_reverse);
+        exec_group.Wait();
+    }
+    else {
+        build_raw_name();
+        build_custom_and_reverse();
+    }
+
+    BuildSoftFilteringData(_new_listing,
+                           _out_by_custom_sort,
+                           _soft_filtering,
+                           _hard_filtering.text.IsFiltering() && _hard_filtering.text.hightlight_results,
+                           _out_by_soft_filtering,
+                           _out_highlights);
+
+    // Statistics: update raw file counts incrementally when cached base stats are provided.
+    _out_stats = Statistics{};
+    _out_stats.total_entries_amount = static_cast<int32_t>(new_count);
+    if( new_count > 0 && _new_listing.IsDotDot(0) )
+        _out_stats.total_entries_amount--;
+
+    if( _old_raw_reg_stats ) {
+        int32_t raw_reg_count = _old_raw_reg_stats->first;
+        int64_t raw_reg_bytes = _old_raw_reg_stats->second;
+        for( const unsigned old_idx : _removed_old_indices ) {
+            if( _old_listing.IsReg(old_idx) ) {
+                --raw_reg_count;
+                raw_reg_bytes -= static_cast<int64_t>(_old_listing.Size(old_idx));
+            }
+        }
+        for( unsigned i = new_count - _appended_count; i != new_count; ++i ) {
+            if( _new_listing.IsReg(i) ) {
+                ++raw_reg_count;
+                raw_reg_bytes += static_cast<int64_t>(_new_listing.Size(i));
+            }
+        }
+        _out_cached_raw_reg_files = std::max<int32_t>(0, raw_reg_count);
+        _out_cached_bytes_in_raw_reg_files = std::max<int64_t>(0, raw_reg_bytes);
+    }
+    else {
+        int32_t raw_reg_count = 0;
+        int64_t raw_reg_bytes = 0;
+        for( unsigned i = 0; i != new_count; ++i ) {
+            if( _new_listing.IsReg(i) ) {
+                ++raw_reg_count;
+                raw_reg_bytes += static_cast<int64_t>(_new_listing.Size(i));
+            }
+        }
+        _out_cached_raw_reg_files = raw_reg_count;
+        _out_cached_bytes_in_raw_reg_files = raw_reg_bytes;
+    }
+    _out_stats.raw_reg_files_amount = _out_cached_raw_reg_files;
+    _out_stats.bytes_in_raw_reg_files = _out_cached_bytes_in_raw_reg_files;
+
+    for( const unsigned n : _out_by_custom_sort ) {
+        const auto &vd = _out_vd[n];
+        if( vd.is_selected() ) {
+            _out_stats.bytes_in_selected_entries += vd.is_size_calculated() ? static_cast<int64_t>(vd.size) : 0;
+            _out_stats.selected_entries_amount++;
+            if( _new_listing.IsDir(n) )
+                _out_stats.selected_dirs_amount++;
+            else
+                _out_stats.selected_reg_amount++;
+        }
+    }
+}
+
+} // namespace
+
 void Model::ApplyPatchedListing(const VFSListingPtr &_listing,
                                 std::span<const unsigned> _removed_old_indices,
                                 unsigned _appended_count)
@@ -377,168 +643,230 @@ void Model::ApplyPatchedListing(const VFSListingPtr &_listing,
         return;
     }
 
-    // old raw index -> new raw index, or 'invalid' for the dropped entries
-    constexpr unsigned invalid = std::numeric_limits<unsigned>::max();
-    std::vector<unsigned> old_to_new(old_count, invalid);
-    {
-        size_t removed_pos = 0;
-        unsigned new_index = 0;
-        for( unsigned old_index = 0; old_index != old_count; ++old_index ) {
-            if( removed_pos < _removed_old_indices.size() && _removed_old_indices[removed_pos] == old_index ) {
-                ++removed_pos;
-                continue;
-            }
-            old_to_new[old_index] = new_index++;
-        }
-        assert(new_index + _appended_count == new_count);
-    }
-
-    const auto init_volatile_data = [&](ItemVolatileData &_vd, unsigned _index) {
-        _vd = ItemVolatileData{};
-        if( _listing->IsDir(_index) ) {
-            if( _listing->HasSize(_index) ) {
-                const auto sz = _listing->Size(_index);
-                if( sz != std::numeric_limits<uint64_t>::max() )
-                    _vd.size = sz;
-            }
-        }
-        else {
-            _vd.size = _listing->Size(_index);
-        }
-    };
-
-    // volatile data: keep everything that survives and add fresh entries for the appended ones
-    std::vector<ItemVolatileData> new_vd(new_count);
-    for( unsigned old_index = 0; old_index != old_count; ++old_index ) {
-        const unsigned new_index = old_to_new[old_index];
-        if( new_index != invalid )
-            new_vd[new_index] = m_VolatileData[old_index];
-    }
-    for( unsigned i = new_count - _appended_count; i != new_count; ++i )
-        init_volatile_data(new_vd[i], i);
-
-    // raw-name order: the retained entries keep their relative order, the appended ones are
-    // inserted at their alphabetical positions
+    std::vector<ItemVolatileData> new_vd;
     std::vector<unsigned> new_by_raw_name;
-    new_by_raw_name.reserve(new_count);
-    for( const unsigned old_index : m_EntriesByRawName ) {
-        const unsigned new_index = old_to_new[old_index];
-        if( new_index != invalid )
-            new_by_raw_name.emplace_back(new_index);
-    }
-    const auto name_less = [&](unsigned _lhs, unsigned _rhs) {
-        return _listing->Filename(_lhs) < _listing->Filename(_rhs);
-    };
-    // Merge the appended entries into the existing order instead of inserting them one by one: an
-    // incremental directory load can append tens of thousands of entries at once, and a per-entry
-    // vector insertion is quadratic. Equal names keep the order that the insertion used to give -
-    // the newly appended one goes first.
-    std::vector<unsigned> appended_by_name;
-    appended_by_name.reserve(_appended_count);
-    for( unsigned i = new_count - _appended_count; i != new_count; ++i )
-        appended_by_name.emplace_back(i);
-    if( appended_by_name.size() < g_ParallelSortThresh )
-        std::ranges::sort(appended_by_name, name_less);
-    else
-        pstld::sort(appended_by_name.begin(), appended_by_name.end(), name_less);
-    {
-        std::vector<unsigned> merged;
-        merged.reserve(new_count);
-        size_t existing_pos = 0;
-        size_t appended_pos = 0;
-        while( existing_pos < new_by_raw_name.size() && appended_pos < appended_by_name.size() ) {
-            const unsigned existing = new_by_raw_name[existing_pos];
-            const unsigned appended = appended_by_name[appended_pos];
-            if( name_less(existing, appended) )
-                merged.emplace_back(new_by_raw_name[existing_pos++]);
-            else
-                merged.emplace_back(appended_by_name[appended_pos++]);
-        }
-        merged.insert(merged.end(), new_by_raw_name.begin() + existing_pos, new_by_raw_name.end());
-        merged.insert(merged.end(), appended_by_name.begin() + appended_pos, appended_by_name.end());
-        new_by_raw_name = std::move(merged);
-    }
-
-    // custom sort order: same story - the retained entries are already ordered correctly, the
-    // appended ones have to be placed according to the current sort mode
     std::vector<unsigned> new_by_custom_sort;
-    new_by_custom_sort.reserve(new_count);
-    for( const unsigned old_index : m_EntriesByCustomSort ) {
-        const unsigned new_index = old_to_new[old_index];
-        if( new_index != invalid )
-            new_by_custom_sort.emplace_back(new_index);
-    }
+    std::vector<unsigned> new_reverse_to_custom_sort;
+    std::vector<unsigned> new_by_soft_filtering;
+    std::vector<QuickSearchHighlight> new_highlights;
+    Statistics new_stats;
+    int32_t new_cached_raw_reg_files = 0;
+    int64_t new_cached_bytes_in_raw_reg_files = 0;
 
-    // The custom-sort array holds the *visible* entries only, so an appended entry that the hard
-    // filter rejects (e.g. a dotfile while the hidden ones are not shown) must not land there.
-    const auto visible = [&](unsigned _i) {
-        if( !m_HardFiltering.IsFiltering() )
-            return true;
-        QuickSearchHighlight unused_highlight;
-        return m_HardFiltering.IsValidItem(_listing->Item(_i), unused_highlight);
-    };
-
-    if( m_CustomSortMode.sort != SortMode::SortNoSort ) {
-        const IndirectListingComparator cmp{*_listing, new_vd, m_CustomSortMode};
-        // The dot-dot entry stays pinned at the top and is not part of the merge. It is only
-        // there if the filter kept it, so look at the actual array instead of assuming index 0.
-        const size_t dotdot_prefix =
-            (!new_by_custom_sort.empty() && _listing->IsDotDot(new_by_custom_sort.front())) ? 1 : 0;
-        std::vector<unsigned> appended_sorted;
-        appended_sorted.reserve(_appended_count);
-        for( unsigned i = new_count - _appended_count; i != new_count; ++i ) {
-            const bool vis = visible(i);
-            new_vd[i].toggle_shown(vis);
-            if( vis )
-                appended_sorted.emplace_back(i);
-        }
-        const auto appended_less = [&](unsigned _lhs, unsigned _rhs) { return cmp(_lhs, _rhs); };
-        if( appended_sorted.size() < g_ParallelSortThresh )
-            std::ranges::sort(appended_sorted, appended_less);
-        else
-            pstld::sort(appended_sorted.begin(), appended_sorted.end(), appended_less);
-        std::vector<unsigned> merged;
-        merged.reserve(new_by_custom_sort.size() + appended_sorted.size());
-        merged.insert(merged.end(), new_by_custom_sort.begin(), new_by_custom_sort.begin() + dotdot_prefix);
-        size_t existing_pos = dotdot_prefix;
-        size_t appended_pos = 0;
-        while( existing_pos < new_by_custom_sort.size() && appended_pos < appended_sorted.size() ) {
-            const unsigned existing = new_by_custom_sort[existing_pos];
-            const unsigned appended = appended_sorted[appended_pos];
-            if( cmp(existing, appended) )
-                merged.emplace_back(new_by_custom_sort[existing_pos++]);
-            else
-                merged.emplace_back(appended_sorted[appended_pos++]);
-        }
-        merged.insert(merged.end(), new_by_custom_sort.begin() + existing_pos, new_by_custom_sort.end());
-        merged.insert(merged.end(), appended_sorted.begin() + appended_pos, appended_sorted.end());
-        new_by_custom_sort = std::move(merged);
-    }
-    else {
-        for( unsigned i = new_count - _appended_count; i != new_count; ++i ) {
-            const bool vis = visible(i);
-            new_vd[i].toggle_shown(vis);
-            if( vis )
-                new_by_custom_sort.emplace_back(i);
-        }
-    }
+    BuildPatchedData(*m_Listing,
+                     m_VolatileData,
+                     m_EntriesByRawName,
+                     m_EntriesByCustomSort,
+                     m_Highlights,
+                     *_listing,
+                     _removed_old_indices,
+                     _appended_count,
+                     m_CustomSortMode,
+                     m_HardFiltering,
+                     m_SoftFiltering,
+                     std::pair{m_CachedRawRegFilesAmount, m_CachedBytesInRawRegFiles},
+                     new_vd,
+                     new_by_raw_name,
+                     new_by_custom_sort,
+                     new_reverse_to_custom_sort,
+                     new_by_soft_filtering,
+                     new_highlights,
+                     new_stats,
+                     new_cached_raw_reg_files,
+                     new_cached_bytes_in_raw_reg_files);
 
     m_Listing = _listing;
     m_VolatileData = std::move(new_vd);
     m_EntriesByRawName = std::move(new_by_raw_name);
     m_EntriesByCustomSort = std::move(new_by_custom_sort);
-    // the raw indices changed, the fetched times can't be mapped anymore
+    m_ReverseToCustomSort = std::move(new_reverse_to_custom_sort);
+    m_EntriesBySoftFiltering = std::move(new_by_soft_filtering);
+    m_Highlights = std::move(new_highlights);
+    m_Stats = new_stats;
+    m_CachedRawRegFilesAmount = new_cached_raw_reg_files;
+    m_CachedBytesInRawRegFiles = new_cached_bytes_in_raw_reg_files;
+}
 
-    m_ReverseToCustomSort.resize(new_count);
-    std::ranges::fill(m_ReverseToCustomSort, invalid);
-    for( unsigned i = 0, e = static_cast<unsigned>(m_EntriesByCustomSort.size()); i != e; ++i ) {
-        const unsigned raw_index = m_EntriesByCustomSort[i];
-        assert(raw_index < new_count);
-        m_ReverseToCustomSort[raw_index] = i;
+Model::PatchSnapshot Model::SnapshotForPatch() const
+{
+    PatchSnapshot snapshot;
+    snapshot.listing = m_Listing;
+    snapshot.type = m_Type;
+    snapshot.sort_mode = m_CustomSortMode;
+    snapshot.hard_filtering = m_HardFiltering;
+    snapshot.soft_filtering = m_SoftFiltering;
+    snapshot.volatile_data = m_VolatileData;
+    snapshot.entries_by_raw_name = m_EntriesByRawName;
+    snapshot.entries_by_custom_sort = m_EntriesByCustomSort;
+    snapshot.highlights = m_Highlights;
+    snapshot.cached_raw_reg_files_amount = m_CachedRawRegFilesAmount;
+    snapshot.cached_bytes_in_raw_reg_files = m_CachedBytesInRawRegFiles;
+    snapshot.has_cached_raw_stats = true;
+    snapshot.selection_generation = m_SelectionMutationCounter;
+    snapshot.calculated_sizes_generation = m_CalculatedSizesGeneration;
+    return snapshot;
+}
+
+Model::PreparedPatch Model::PreparePatch(const VFSListingPtr &_listing,
+                                         std::span<const unsigned> _removed_old_indices,
+                                         unsigned _appended_count,
+                                         PatchSnapshot &&_snapshot)
+{
+    if( !_listing || !_snapshot.listing )
+        throw std::logic_error("Model::PreparePatch: listing can't be nullptr");
+    if( !_listing->IsUniform() || !_snapshot.listing->IsUniform() )
+        throw std::logic_error("Model::PreparePatch: listings must be uniform");
+
+    PreparedPatch prepared;
+    prepared.base_listing = _snapshot.listing;
+    prepared.listing = _listing;
+    prepared.removed_old_indices.assign(_removed_old_indices.begin(), _removed_old_indices.end());
+    prepared.appended_count = _appended_count;
+    prepared.type = _snapshot.type;
+    prepared.sort_mode = _snapshot.sort_mode;
+    prepared.hard_filtering = _snapshot.hard_filtering;
+    prepared.soft_filtering = _snapshot.soft_filtering;
+    prepared.base_selection_generation = _snapshot.selection_generation;
+    prepared.base_calculated_sizes_generation = _snapshot.calculated_sizes_generation;
+
+    const std::optional<std::pair<int32_t, int64_t>> old_raw_stats =
+        _snapshot.has_cached_raw_stats
+            ? std::optional<std::pair<int32_t, int64_t>>{std::pair{_snapshot.cached_raw_reg_files_amount,
+                                                                   _snapshot.cached_bytes_in_raw_reg_files}}
+            : std::nullopt;
+
+    BuildPatchedData(*_snapshot.listing,
+                     _snapshot.volatile_data,
+                     _snapshot.entries_by_raw_name,
+                     _snapshot.entries_by_custom_sort,
+                     _snapshot.highlights,
+                     *_listing,
+                     _removed_old_indices,
+                     _appended_count,
+                     _snapshot.sort_mode,
+                     _snapshot.hard_filtering,
+                     _snapshot.soft_filtering,
+                     old_raw_stats,
+                     prepared.volatile_data,
+                     prepared.entries_by_raw_name,
+                     prepared.entries_by_custom_sort,
+                     prepared.reverse_to_custom_sort,
+                     prepared.entries_by_soft_filtering,
+                     prepared.highlights,
+                     prepared.statistics,
+                     prepared.cached_raw_reg_files_amount,
+                     prepared.cached_bytes_in_raw_reg_files);
+
+    return prepared;
+}
+
+bool Model::InstallPreparedPatch(PreparedPatch &&_prepared)
+{
+    assert(dispatch_is_main_queue());
+    if( !_prepared.listing || m_Listing != _prepared.base_listing || m_Type != _prepared.type )
+        return false;
+
+    const unsigned old_count = m_Listing->Count();
+    const unsigned new_count = _prepared.listing->Count();
+    if( _prepared.removed_old_indices.size() > old_count ||
+        new_count !=
+            old_count - static_cast<unsigned>(_prepared.removed_old_indices.size()) + _prepared.appended_count ||
+        m_VolatileData.size() != old_count || _prepared.volatile_data.size() != new_count )
+        return false;
+
+    // Validate removed indices before compacting live volatile data.
+    unsigned prev_rem = 0;
+    for( size_t i = 0; i != _prepared.removed_old_indices.size(); ++i ) {
+        const unsigned rem = _prepared.removed_old_indices[i];
+        if( rem >= old_count || (i > 0 && rem <= prev_rem) )
+            return false;
+        prev_rem = rem;
     }
 
-    BuildSoftFilteringIndeces();
-    UpdateStatictics();
+    const bool selection_or_sizes_changed = m_SelectionMutationCounter != _prepared.base_selection_generation ||
+                                            m_CalculatedSizesGeneration != _prepared.base_calculated_sizes_generation;
+    const bool sizes_changed = m_CalculatedSizesGeneration != _prepared.base_calculated_sizes_generation;
+    const bool hard_filter_changed = (m_HardFiltering != _prepared.hard_filtering);
+    const bool sort_mode_changed = (m_CustomSortMode != _prepared.sort_mode);
+    const bool soft_filter_changed = (m_SoftFiltering != _prepared.soft_filtering);
+
+    // Always compact surviving entries from the live m_VolatileData so main-thread mutations to
+    // icon slots, drag highlights, selections, or calculated sizes made while PreparePatch ran
+    // off-thread are never lost. BuildPatchedData preserves is_shown() for surviving entries, and
+    // if hard_filter_changed is true DoSortWithHardFiltering() recomputes it below.
+    {
+        unsigned old_cursor = 0;
+        unsigned new_cursor = 0;
+        for( const unsigned rem : _prepared.removed_old_indices ) {
+            if( rem > old_cursor ) {
+                const unsigned span_len = rem - old_cursor;
+                std::copy(m_VolatileData.begin() + old_cursor,
+                          m_VolatileData.begin() + rem,
+                          _prepared.volatile_data.begin() + new_cursor);
+                new_cursor += span_len;
+            }
+            old_cursor = rem + 1;
+        }
+        if( old_cursor < old_count ) {
+            std::copy(m_VolatileData.begin() + old_cursor,
+                      m_VolatileData.end(),
+                      _prepared.volatile_data.begin() + new_cursor);
+        }
+    }
+
+    m_Listing = std::move(_prepared.listing);
+    m_VolatileData = std::move(_prepared.volatile_data);
+    m_EntriesByRawName = std::move(_prepared.entries_by_raw_name);
+    m_EntriesByCustomSort = std::move(_prepared.entries_by_custom_sort);
+    m_ReverseToCustomSort = std::move(_prepared.reverse_to_custom_sort);
+    m_EntriesBySoftFiltering = std::move(_prepared.entries_by_soft_filtering);
+    m_Highlights = std::move(_prepared.highlights);
+    m_Stats = _prepared.statistics;
+    m_CachedRawRegFilesAmount = _prepared.cached_raw_reg_files_amount;
+    m_CachedBytesInRawRegFiles = _prepared.cached_bytes_in_raw_reg_files;
+
+    if( hard_filter_changed ) {
+        DoSortWithHardFiltering();
+        ClearSelectedFlagsFromHiddenElements();
+        BuildSoftFilteringIndeces();
+        UpdateStatictics();
+    }
+    else {
+        const bool need_resort =
+            sort_mode_changed || (sizes_changed && (m_CustomSortMode.sort == SortMode::SortBySize ||
+                                                    m_CustomSortMode.sort == SortMode::SortBySizeRev));
+        if( need_resort ) {
+            if( m_CustomSortMode.sort == SortMode::SortNoSort ) {
+                if( m_EntriesByCustomSort.size() > 1 ) {
+                    if( m_EntriesByCustomSort.size() >= g_ParallelSortThresh )
+                        pstld::sort(m_EntriesByCustomSort.begin(), m_EntriesByCustomSort.end());
+                    else
+                        std::ranges::sort(m_EntriesByCustomSort);
+                }
+                m_ReverseToCustomSort.clear();
+            }
+            else {
+                SortCustomEntries();
+            }
+        }
+        if( soft_filter_changed && !(m_SoftFiltering.IsFiltering() && m_SoftFiltering.hightlight_results) &&
+            (_prepared.soft_filtering.IsFiltering() && _prepared.soft_filtering.hightlight_results) &&
+            m_HardFiltering.text.IsFiltering() && m_HardFiltering.text.hightlight_results ) {
+            ResetHighlights();
+            const PreparedTextualFilter prepared_hard{m_HardFiltering.text};
+            for( const unsigned raw_index : m_EntriesByCustomSort ) {
+                QuickSearchHighlight hl;
+                if( prepared_hard.IsValidListingItem(*m_Listing, raw_index, hl) && !hl.empty() )
+                    SetHighlightForRawIndex(raw_index, hl);
+            }
+        }
+        if( need_resort || soft_filter_changed )
+            BuildSoftFilteringIndeces();
+        if( selection_or_sizes_changed )
+            UpdateStatictics();
+    }
+
+    return true;
 }
 
 static void UpdateWithExisingVD(ItemVolatileData &_new_vd, const ItemVolatileData &_ex_vd)
@@ -661,6 +989,7 @@ Model::PreparedLoad Model::PrepareReload(const VFSListingPtr &_listing, ReloadSn
     scratch.DoSortWithHardFiltering();
     const auto perf_sorted = std::chrono::steady_clock::now();
     scratch.BuildSoftFilteringIndeces();
+    scratch.RecomputeRawListingStats();
     scratch.UpdateStatictics();
     if( std::getenv("NC_PERF_LOG") != nullptr ) {
         using namespace std::chrono;
@@ -874,11 +1203,7 @@ static void DoRawSort(const VFSListing &_from, std::vector<unsigned> &_to)
 {
     _to.resize(_from.Count());
     std::ranges::iota(_to, 0);
-    const auto less = [&_from](unsigned _1, unsigned _2) { return _from.Filename(_1) < _from.Filename(_2); };
-    if( _to.size() < g_ParallelSortThresh )
-        std::ranges::sort(_to, less);
-    else
-        pstld::sort(_to.begin(), _to.end(), less);
+    SortListingEntriesByRawName(_to, _from, _to.size() >= g_ParallelSortThresh);
 }
 
 void Model::SetSortMode(struct SortMode _mode)
@@ -886,10 +1211,21 @@ void Model::SetSortMode(struct SortMode _mode)
     if( m_CustomSortMode == _mode )
         return;
 
+    const bool was_no_sort = (m_CustomSortMode.sort == SortMode::SortNoSort);
     m_CustomSortMode = _mode;
-    DoSortWithHardFiltering();
+    if( m_CustomSortMode.sort == SortMode::SortNoSort ) {
+        if( !was_no_sort && m_EntriesByCustomSort.size() > 1 ) {
+            if( m_EntriesByCustomSort.size() >= g_ParallelSortThresh )
+                pstld::sort(m_EntriesByCustomSort.begin(), m_EntriesByCustomSort.end());
+            else
+                std::ranges::sort(m_EntriesByCustomSort);
+        }
+        m_ReverseToCustomSort.clear();
+    }
+    else {
+        SortCustomEntries();
+    }
     BuildSoftFilteringIndeces();
-    UpdateStatictics();
 }
 
 // need to call UpdateStatictics() after this method since we alter selected set
@@ -911,6 +1247,21 @@ SortMode Model::SortMode() const
     return m_CustomSortMode;
 }
 
+void Model::RecomputeRawListingStats()
+{
+    m_CachedRawRegFilesAmount = 0;
+    m_CachedBytesInRawRegFiles = 0;
+    if( m_Listing.get() == nullptr )
+        return;
+    const auto &listing = *m_Listing;
+    for( unsigned i = 0, e = listing.Count(); i != e; ++i ) {
+        if( listing.IsReg(i) ) {
+            m_CachedBytesInRawRegFiles += static_cast<int64_t>(listing.Size(i));
+            m_CachedRawRegFilesAmount++;
+        }
+    }
+}
+
 void Model::UpdateStatictics()
 {
     m_Stats = Statistics{};
@@ -922,12 +1273,8 @@ void Model::UpdateStatictics()
     if( !m_Listing->Empty() && m_Listing->IsDotDot(0) )
         m_Stats.total_entries_amount--;
 
-    // calculate totals for directory
-    for( const auto &i : *m_Listing )
-        if( i.IsReg() ) {
-            m_Stats.bytes_in_raw_reg_files += i.Size();
-            m_Stats.raw_reg_files_amount++;
-        }
+    m_Stats.raw_reg_files_amount = m_CachedRawRegFilesAmount;
+    m_Stats.bytes_in_raw_reg_files = m_CachedBytesInRawRegFiles;
 
     // calculate totals for selected. look only for entries which is visible (sorted/filtered ones)
     for( const auto n : m_EntriesByCustomSort ) {
@@ -1040,24 +1387,53 @@ void Model::CustomFlagsSelectSorted(int _at_sorted_pos, bool _is_selected)
 
 bool Model::CustomFlagsSelectSorted(const std::vector<bool> &_is_selected)
 {
+    const auto &listing = *m_Listing;
+    const size_t n = std::min(_is_selected.size(), m_EntriesByCustomSort.size());
     bool changed = false;
-    for( int i = 0, e = static_cast<int>(std::min(_is_selected.size(), m_EntriesByCustomSort.size())); i != e; ++i ) {
-        const auto raw_pos = m_EntriesByCustomSort[i];
-        if( !m_Listing->IsDotDot(raw_pos) ) {
-            if( !changed ) {
-                if( m_VolatileData[raw_pos].is_selected() != _is_selected[i] ) {
-                    m_VolatileData[raw_pos].toggle_selected(_is_selected[i]);
-                    changed = true;
-                }
-            }
-            else {
-                m_VolatileData[raw_pos].toggle_selected(_is_selected[i]);
-            }
+    int64_t bytes_delta = 0;
+    int32_t entries_delta = 0;
+    int32_t dirs_delta = 0;
+    int32_t reg_delta = 0;
+
+    for( size_t i = 0; i != n; ++i ) {
+        const unsigned raw_pos = m_EntriesByCustomSort[i];
+        if( listing.IsDotDot(raw_pos) )
+            continue;
+        auto &vd = m_VolatileData[raw_pos];
+        const bool old_sel = vd.is_selected();
+        const bool new_sel = _is_selected[i];
+        if( old_sel == new_sel )
+            continue;
+
+        changed = true;
+        vd.toggle_selected(new_sel);
+        const int64_t sz = vd.is_size_calculated() ? static_cast<int64_t>(vd.size) : 0;
+        if( new_sel ) {
+            bytes_delta += sz;
+            ++entries_delta;
+            if( listing.IsDir(raw_pos) )
+                ++dirs_delta;
+            else
+                ++reg_delta;
+        }
+        else {
+            bytes_delta -= sz;
+            --entries_delta;
+            if( listing.IsDir(raw_pos) )
+                --dirs_delta;
+            else
+                --reg_delta;
         }
     }
     if( changed ) {
+        m_Stats.bytes_in_selected_entries = std::max<int64_t>(0, m_Stats.bytes_in_selected_entries + bytes_delta);
+        m_Stats.selected_entries_amount += entries_delta;
+        m_Stats.selected_dirs_amount += dirs_delta;
+        m_Stats.selected_reg_amount += reg_delta;
+        assert(m_Stats.selected_entries_amount >= 0);
+        assert(m_Stats.selected_dirs_amount >= 0);
+        assert(m_Stats.selected_reg_amount >= 0);
         ++m_SelectionMutationCounter;
-        UpdateStatictics();
     }
     return changed;
 }
@@ -1215,15 +1591,13 @@ size_t Model::SetCalculatedSizesForDirectories(std::span<const unsigned> _raw_it
 void Model::FinalizeSettingCalculatedSizes(int64_t _selected_size_delta)
 {
     ++m_CalculatedSizesGeneration;
-    if( m_CustomSortMode.sort == SortMode::SortBySize || m_CustomSortMode.sort == SortMode::SortBySizeRev ) {
-        DoSortWithHardFiltering();
-        ClearSelectedFlagsFromHiddenElements();
-        BuildSoftFilteringIndeces();
-        UpdateStatictics();
-    }
-    else if( _selected_size_delta != 0 ) {
+    if( _selected_size_delta != 0 ) {
         m_Stats.bytes_in_selected_entries =
             std::max<int64_t>(0, m_Stats.bytes_in_selected_entries + _selected_size_delta);
+    }
+    if( m_CustomSortMode.sort == SortMode::SortBySize || m_CustomSortMode.sort == SortMode::SortBySizeRev ) {
+        SortCustomEntries();
+        BuildSoftFilteringIndeces();
     }
 }
 
@@ -1249,15 +1623,22 @@ bool Model::ClearTextFiltering()
     if( m_SoftFiltering.text == nil && m_HardFiltering.text.text == nil )
         return false;
 
+    const bool had_hard_text = m_HardFiltering.text.text != nil;
     m_SoftFiltering.text = nil;
     m_HardFiltering.text.text = nil;
 
     ResetHighlights();
 
-    DoSortWithHardFiltering();
-    ClearSelectedFlagsFromHiddenElements(); // not sure if this is needed here
-    BuildSoftFilteringIndeces();
-    UpdateStatictics();
+    if( had_hard_text ) {
+        DoSortWithHardFiltering();
+        ClearSelectedFlagsFromHiddenElements(); // not sure if this is needed here
+        BuildSoftFilteringIndeces();
+        UpdateStatictics();
+    }
+    else {
+        m_EntriesBySoftFiltering.clear();
+        m_EntriesBySoftFiltering.shrink_to_fit();
+    }
     return true;
 }
 
@@ -1277,6 +1658,28 @@ void Model::SetHardFiltering(const HardFilter &_filter)
 HardFilter Model::HardFiltering() const
 {
     return m_HardFiltering;
+}
+
+void Model::SortCustomEntries()
+{
+    m_ReverseToCustomSort.clear();
+
+    const unsigned size = m_Listing->Count();
+    if( size == 0 || m_EntriesByCustomSort.empty() || m_CustomSortMode.sort == SortMode::SortNoSort )
+        return;
+
+    const size_t dotdot_prefix = m_Listing->IsDotDot(m_EntriesByCustomSort.front()) ? 1 : 0;
+    const std::span<unsigned> to_sort{m_EntriesByCustomSort.data() + dotdot_prefix,
+                                      m_EntriesByCustomSort.size() - dotdot_prefix};
+    SortListingEntries(to_sort, *m_Listing, m_VolatileData, m_CustomSortMode, to_sort.size() >= g_ParallelSortThresh);
+
+    m_ReverseToCustomSort.resize(size);
+    std::ranges::fill(m_ReverseToCustomSort, std::numeric_limits<unsigned>::max());
+    for( unsigned i = 0, e = static_cast<unsigned>(m_EntriesByCustomSort.size()); i != e; ++i ) {
+        const unsigned forward_index = m_EntriesByCustomSort[i];
+        assert(forward_index < size);
+        m_ReverseToCustomSort[forward_index] = i;
+    }
 }
 
 void Model::DoSortWithHardFiltering()
@@ -1305,16 +1708,25 @@ void Model::DoSortWithHardFiltering()
                 uint8_t matched = 0;
             };
             std::vector<MatchResult> results(size);
-            pstld::transform(
-                m_Listing->begin(), m_Listing->end(), results.begin(), [&](const VFSListingItem &_item) -> MatchResult {
-                    @autoreleasepool {
-                        MatchResult r;
-                        if( !show_hidden && _item.IsHidden() )
-                            return r;
-                        if( prepared_text.IsValidItem(_item, r.highlight) )
-                            r.matched = 1;
-                        return r;
-                    }
+            const size_t num_chunks = (size + g_FilterChunkSize - 1) / g_FilterChunkSize;
+            const VFSListing *const listing_ptr = m_Listing.get();
+            const PreparedTextualFilter *const prepared_ptr = &prepared_text;
+            MatchResult *const results_ptr = results.data();
+            dispatch_apply(
+                num_chunks, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^(size_t _chunk_idx) {
+                  @autoreleasepool {
+                      const unsigned begin = static_cast<unsigned>(_chunk_idx * g_FilterChunkSize);
+                      const unsigned end = static_cast<unsigned>(std::min<size_t>(size, begin + g_FilterChunkSize));
+                      for( unsigned i = begin; i != end; ++i ) {
+                          if( !show_hidden && listing_ptr->IsHidden(i) )
+                              continue;
+                          QuickSearchHighlight hl;
+                          if( prepared_ptr->IsValidListingItem(*listing_ptr, i, hl) ) {
+                              results_ptr[i].highlight = hl;
+                              results_ptr[i].matched = 1;
+                          }
+                      }
+                  }
                 });
             for( unsigned i = 0; i != size; ++i ) {
                 if( results[i].matched == 0 ) {
@@ -1328,14 +1740,14 @@ void Model::DoSortWithHardFiltering()
             }
         }
         else {
+            const VFSListing &listing = *m_Listing;
             for( unsigned i = 0; i != size; ++i ) {
-                const VFSListingItem item = m_Listing->Item(i);
-                if( !show_hidden && item.IsHidden() ) {
+                if( !show_hidden && listing.IsHidden(i) ) {
                     m_VolatileData[i].toggle_shown(false);
                     continue;
                 }
                 QuickSearchHighlight found_range;
-                if( !prepared_text.IsValidItem(item, found_range) ) {
+                if( !prepared_text.IsValidListingItem(listing, i, found_range) ) {
                     m_VolatileData[i].toggle_shown(false);
                 }
                 else {
@@ -1351,26 +1763,7 @@ void Model::DoSortWithHardFiltering()
         std::ranges::iota(m_EntriesByCustomSort, 0);
     }
 
-    if( m_EntriesByCustomSort.empty() || m_CustomSortMode.sort == SortMode::SortNoSort )
-        return; // we're already done
-
-    // do not touch dotdot directory. however, in some cases (root dir for example) there will be
-    // no dotdot dir. also assumes that no filtering will exclude dotdot dir
-    const auto first = std::next(m_EntriesByCustomSort.begin(), m_Listing->IsDotDot(0) ? 1 : 0);
-    const auto last = std::end(m_EntriesByCustomSort);
-
-    if( m_EntriesByCustomSort.size() < g_ParallelSortThresh )
-        std::sort(first, last, IndirectListingComparator{*m_Listing, m_VolatileData, m_CustomSortMode});
-    else
-        pstld::sort(first, last, IndirectListingComparator{*m_Listing, m_VolatileData, m_CustomSortMode});
-
-    m_ReverseToCustomSort.resize(size);
-    std::ranges::fill(m_ReverseToCustomSort, std::numeric_limits<unsigned>::max());
-    for( unsigned i = 0, e = static_cast<unsigned>(m_EntriesByCustomSort.size()); i != e; ++i ) {
-        const unsigned forward_index = m_EntriesByCustomSort[i];
-        assert(forward_index < size);
-        m_ReverseToCustomSort[forward_index] = i;
-    }
+    SortCustomEntries();
 }
 
 void Model::SetSoftFiltering(const TextualFilter &_filter)
@@ -1389,61 +1782,99 @@ const std::vector<unsigned> &Model::EntriesBySoftFiltering() const noexcept
     return m_EntriesBySoftFiltering;
 }
 
-void Model::BuildSoftFilteringIndeces()
+static void BuildSoftFilteringData(const VFSListing &_listing,
+                                   std::span<const unsigned> _entries_by_custom_sort,
+                                   const TextualFilter &_soft_filtering,
+                                   const bool _has_hard_text_filtering,
+                                   std::vector<unsigned> &_out_soft,
+                                   std::vector<QuickSearchHighlight> &_out_highlights)
 {
-    if( m_SoftFiltering.IsFiltering() ) {
-        m_EntriesBySoftFiltering.clear();
-        const size_t n = m_EntriesByCustomSort.size();
-        m_EntriesBySoftFiltering.reserve(std::min<size_t>(n, 4096));
-        if( m_SoftFiltering.hightlight_results )
-            ResetHighlights();
+    if( _soft_filtering.IsFiltering() ) {
+        _out_soft.clear();
+        const size_t n = _entries_by_custom_sort.size();
+        _out_soft.reserve(std::min<size_t>(n, 4096));
+        if( _soft_filtering.hightlight_results ) {
+            _out_highlights.clear();
+            _out_highlights.shrink_to_fit();
+        }
 
-        const PreparedTextualFilter prepared_text{m_SoftFiltering};
+        const PreparedTextualFilter prepared_text{_soft_filtering};
+        const unsigned listing_count = _listing.Count();
+        const auto set_highlight = [&](unsigned _raw_index, const QuickSearchHighlight &_hl) {
+            if( _raw_index >= listing_count )
+                return;
+            if( _hl.empty() && _out_highlights.empty() )
+                return;
+            if( _out_highlights.size() != listing_count )
+                _out_highlights.resize(listing_count);
+            _out_highlights[_raw_index] = _hl;
+        };
+
         if( n >= g_ParallelSortThresh ) {
             struct MatchResult {
                 QuickSearchHighlight highlight;
                 uint8_t matched = 0;
             };
             std::vector<MatchResult> results(n);
-            pstld::transform(m_EntriesByCustomSort.begin(),
-                             m_EntriesByCustomSort.end(),
-                             results.begin(),
-                             [&](unsigned _raw_index) -> MatchResult {
-                                 @autoreleasepool {
-                                     MatchResult r;
-                                     if( prepared_text.IsValidItem(m_Listing->Item(_raw_index), r.highlight) )
-                                         r.matched = 1;
-                                     return r;
-                                 }
-                             });
+            const size_t num_chunks = (n + g_FilterChunkSize - 1) / g_FilterChunkSize;
+            const VFSListing *const listing_ptr = &_listing;
+            const unsigned *const sorted_ptr = _entries_by_custom_sort.data();
+            const PreparedTextualFilter *const prepared_ptr = &prepared_text;
+            MatchResult *const results_ptr = results.data();
+            dispatch_apply(
+                num_chunks, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^(size_t _chunk_idx) {
+                  @autoreleasepool {
+                      const size_t begin = _chunk_idx * g_FilterChunkSize;
+                      const size_t end = std::min(n, begin + g_FilterChunkSize);
+                      for( size_t i = begin; i != end; ++i ) {
+                          QuickSearchHighlight hl;
+                          if( prepared_ptr->IsValidListingItem(*listing_ptr, sorted_ptr[i], hl) ) {
+                              results_ptr[i].highlight = hl;
+                              results_ptr[i].matched = 1;
+                          }
+                      }
+                  }
+                });
             for( size_t i = 0; i != n; ++i ) {
                 if( results[i].matched == 0 )
                     continue;
-                m_EntriesBySoftFiltering.push_back(static_cast<unsigned>(i));
-                if( m_SoftFiltering.hightlight_results && !results[i].highlight.empty() )
-                    SetHighlightForRawIndex(m_EntriesByCustomSort[i], results[i].highlight);
+                _out_soft.push_back(static_cast<unsigned>(i));
+                if( _soft_filtering.hightlight_results && !results[i].highlight.empty() )
+                    set_highlight(_entries_by_custom_sort[i], results[i].highlight);
             }
         }
         else {
             for( size_t i = 0; i != n; ++i ) {
                 QuickSearchHighlight found_range;
-                const unsigned raw_index = m_EntriesByCustomSort[i];
-                if( prepared_text.IsValidItem(m_Listing->Item(raw_index), found_range) ) {
-                    m_EntriesBySoftFiltering.push_back(static_cast<unsigned>(i));
-                    if( m_SoftFiltering.hightlight_results && !found_range.empty() )
-                        SetHighlightForRawIndex(raw_index, found_range);
+                const unsigned raw_index = _entries_by_custom_sort[i];
+                if( prepared_text.IsValidListingItem(_listing, raw_index, found_range) ) {
+                    _out_soft.push_back(static_cast<unsigned>(i));
+                    if( _soft_filtering.hightlight_results && !found_range.empty() )
+                        set_highlight(raw_index, found_range);
                 }
             }
         }
     }
     else {
-        if( !m_HardFiltering.text.IsFiltering() )
-            ResetHighlights();
+        if( !_has_hard_text_filtering ) {
+            _out_highlights.clear();
+            _out_highlights.shrink_to_fit();
+        }
         // An empty array means "identity": every sorted entry is visible in its own position.
         // Not materialising the whole iota saves 4MB on a million-entry listing.
-        m_EntriesBySoftFiltering.clear();
-        m_EntriesBySoftFiltering.shrink_to_fit();
+        _out_soft.clear();
+        _out_soft.shrink_to_fit();
     }
+}
+
+void Model::BuildSoftFilteringIndeces()
+{
+    BuildSoftFilteringData(*m_Listing,
+                           m_EntriesByCustomSort,
+                           m_SoftFiltering,
+                           m_HardFiltering.text.IsFiltering() && m_HardFiltering.text.hightlight_results,
+                           m_EntriesBySoftFiltering,
+                           m_Highlights);
 }
 
 QuickSearchHighlight Model::HighlightForRawIndex(unsigned _raw_index) const noexcept
@@ -1483,7 +1914,8 @@ static void MergeAppendedIndices(const VFSListing &_listing,
                                  const HardFilter &_hard_filtering,
                                  std::vector<unsigned> &_entries_by_raw_name,
                                  std::vector<unsigned> &_entries_by_custom_sort,
-                                 std::vector<unsigned> &_reverse_to_custom_sort)
+                                 std::vector<unsigned> &_reverse_to_custom_sort,
+                                 std::vector<QuickSearchHighlight> *_out_highlights)
 {
     const unsigned new_count = _old_count + _appended_count;
     constexpr unsigned invalid = std::numeric_limits<unsigned>::max();
@@ -1496,10 +1928,7 @@ static void MergeAppendedIndices(const VFSListing &_listing,
         appended_by_name.reserve(_appended_count);
         for( unsigned i = _old_count; i != new_count; ++i )
             appended_by_name.emplace_back(i);
-        if( appended_by_name.size() >= g_ParallelSortThresh )
-            pstld::sort(appended_by_name.begin(), appended_by_name.end(), name_less);
-        else
-            std::ranges::sort(appended_by_name, name_less);
+        SortListingEntriesByRawName(appended_by_name, _listing, appended_by_name.size() >= g_ParallelSortThresh);
         if( _entries_by_raw_name.size() == _old_count ) {
             _entries_by_raw_name.insert(_entries_by_raw_name.end(), appended_by_name.begin(), appended_by_name.end());
             std::ranges::inplace_merge(_entries_by_raw_name.begin(),
@@ -1512,19 +1941,33 @@ static void MergeAppendedIndices(const VFSListing &_listing,
             // range whose bounds do not make sense.
             _entries_by_raw_name.resize(new_count);
             std::ranges::iota(_entries_by_raw_name, 0u);
-            if( _entries_by_raw_name.size() >= g_ParallelSortThresh )
-                pstld::sort(_entries_by_raw_name.begin(), _entries_by_raw_name.end(), name_less);
-            else
-                std::ranges::sort(_entries_by_raw_name, name_less);
+            SortListingEntriesByRawName(
+                _entries_by_raw_name, _listing, _entries_by_raw_name.size() >= g_ParallelSortThresh);
         }
     };
 
     const auto merge_custom_and_reverse = [&] {
+        const bool show_hidden = _hard_filtering.show_hidden;
+        const bool has_hard_text = _hard_filtering.text.IsFiltering();
+        const bool collect_hard_highlights =
+            _out_highlights != nullptr && has_hard_text && _hard_filtering.text.hightlight_results;
+        if( collect_hard_highlights && !_out_highlights->empty() && _out_highlights->size() < new_count )
+            _out_highlights->resize(new_count);
+        const PreparedTextualFilter prepared_hard{_hard_filtering.text};
         const auto visible = [&](unsigned _i) {
-            if( !_hard_filtering.IsFiltering() )
+            if( !show_hidden && _listing.IsHidden(_i) )
+                return false;
+            if( !has_hard_text )
                 return true;
-            QuickSearchHighlight unused_highlight;
-            return _hard_filtering.IsValidItem(_listing.Item(_i), unused_highlight);
+            QuickSearchHighlight hl;
+            if( !prepared_hard.IsValidListingItem(_listing, _i, hl) )
+                return false;
+            if( collect_hard_highlights && !hl.empty() ) {
+                if( _out_highlights->size() != new_count )
+                    _out_highlights->resize(new_count);
+                (*_out_highlights)[_i] = hl;
+            }
+            return true;
         };
         // dot-dot is pinned to the top and is not part of the merge; it may also be filtered out,
         // so the actual array decides rather than the listing.
@@ -1532,8 +1975,6 @@ static void MergeAppendedIndices(const VFSListing &_listing,
             (!_entries_by_custom_sort.empty() && _listing.IsDotDot(_entries_by_custom_sort.front())) ? 1 : 0;
         const size_t old_visible = _entries_by_custom_sort.size();
         if( _sort_mode.sort != SortMode::SortNoSort ) {
-            const IndirectListingComparator cmp{_listing, _vd, _sort_mode};
-            const auto appended_less = [&](unsigned _lhs, unsigned _rhs) { return cmp(_lhs, _rhs); };
             std::vector<unsigned> appended_sorted;
             appended_sorted.reserve(_appended_count);
             for( unsigned i = _old_count; i != new_count; ++i ) {
@@ -1542,11 +1983,11 @@ static void MergeAppendedIndices(const VFSListing &_listing,
                 if( vis )
                     appended_sorted.emplace_back(i);
             }
-            if( appended_sorted.size() >= g_ParallelSortThresh )
-                pstld::sort(appended_sorted.begin(), appended_sorted.end(), appended_less);
-            else
-                std::ranges::sort(appended_sorted, appended_less);
+            SortListingEntries(
+                appended_sorted, _listing, _vd, _sort_mode, appended_sorted.size() >= g_ParallelSortThresh);
             if( !appended_sorted.empty() ) {
+                const IndirectListingComparator cmp{_listing, _vd, _sort_mode};
+                const auto appended_less = [&](unsigned _lhs, unsigned _rhs) { return cmp(_lhs, _rhs); };
                 _entries_by_custom_sort.insert(
                     _entries_by_custom_sort.end(), appended_sorted.begin(), appended_sorted.end());
                 std::ranges::inplace_merge(_entries_by_custom_sort.begin() + dotdot_prefix,
@@ -1602,6 +2043,10 @@ void Model::ApplyAppendedListing(const VFSListingPtr &_listing, const unsigned _
     for( unsigned i = old_count; i != new_count; ++i )
         InitAppendedVolatileData(m_VolatileData[i], *_listing, i);
 
+    const bool preserve_hard_highlights = m_HardFiltering.text.IsFiltering() &&
+                                          m_HardFiltering.text.hightlight_results &&
+                                          !(m_SoftFiltering.IsFiltering() && m_SoftFiltering.hightlight_results);
+
     MergeAppendedIndices(*_listing,
                          old_count,
                          _appended_count,
@@ -1610,7 +2055,8 @@ void Model::ApplyAppendedListing(const VFSListingPtr &_listing, const unsigned _
                          m_HardFiltering,
                          m_EntriesByRawName,
                          m_EntriesByCustomSort,
-                         m_ReverseToCustomSort);
+                         m_ReverseToCustomSort,
+                         preserve_hard_highlights ? &m_Highlights : nullptr);
 
     m_Listing = _listing;
 
@@ -1625,6 +2071,8 @@ void Model::ApplyAppendedListing(const VFSListingPtr &_listing, const unsigned _
             m_Stats.bytes_in_raw_reg_files += m_Listing->Size(i);
             m_Stats.raw_reg_files_amount++;
         }
+    m_CachedRawRegFilesAmount = m_Stats.raw_reg_files_amount;
+    m_CachedBytesInRawRegFiles = m_Stats.bytes_in_raw_reg_files;
 }
 
 Model::AppendState Model::MakeAppendState(const PreparedLoad &_prepared, struct SortMode _sort_mode)
@@ -1638,6 +2086,7 @@ Model::AppendState Model::MakeAppendState(const PreparedLoad &_prepared, struct 
     state.volatile_data = _prepared.volatile_data;
     state.entries_by_raw_name = _prepared.entries_by_raw_name;
     state.entries_by_custom_sort = _prepared.entries_by_custom_sort;
+    state.highlights = _prepared.highlights;
     return state;
 }
 
@@ -1664,6 +2113,10 @@ Model::PrepareAppend(const VFSListingPtr &_listing, const unsigned _appended_cou
     for( unsigned i = old_count; i != new_count; ++i )
         InitAppendedVolatileData(_state.volatile_data[i], *_listing, i);
 
+    const bool preserve_hard_highlights =
+        _state.hard_filtering.text.IsFiltering() && _state.hard_filtering.text.hightlight_results &&
+        !(_state.soft_filtering.IsFiltering() && _state.soft_filtering.hightlight_results);
+
     MergeAppendedIndices(*_listing,
                          old_count,
                          _appended_count,
@@ -1672,7 +2125,8 @@ Model::PrepareAppend(const VFSListingPtr &_listing, const unsigned _appended_cou
                          _state.hard_filtering,
                          _state.entries_by_raw_name,
                          _state.entries_by_custom_sort,
-                         prepared.reverse_to_custom_sort);
+                         prepared.reverse_to_custom_sort,
+                         preserve_hard_highlights ? &_state.highlights : nullptr);
 
     // Copy appended_volatile_data AFTER MergeAppendedIndices sets toggle_shown() on each new entry.
     prepared.appended_volatile_data.assign(_state.volatile_data.begin() + old_count, _state.volatile_data.end());
@@ -1680,28 +2134,15 @@ Model::PrepareAppend(const VFSListingPtr &_listing, const unsigned _appended_cou
     _state.listing = _listing;
     prepared.entries_by_raw_name = _state.entries_by_raw_name;
     prepared.entries_by_custom_sort = _state.entries_by_custom_sort;
+    if( preserve_hard_highlights )
+        prepared.highlights = _state.highlights;
 
-    if( _state.soft_filtering.IsFiltering() ) {
-        const PreparedTextualFilter prepared_soft{_state.soft_filtering};
-        prepared.entries_by_soft_filtering.reserve(_state.entries_by_custom_sort.size());
-        if( _state.soft_filtering.hightlight_results )
-            prepared.highlights.resize(new_count);
-        int i = 0;
-        if( _state.soft_filtering.ignore_dot_dot && !_state.entries_by_custom_sort.empty() &&
-            _listing->IsDotDot(_state.entries_by_custom_sort.front()) ) {
-            prepared.entries_by_soft_filtering.push_back(0);
-            i = 1;
-        }
-        const int e = static_cast<int>(_state.entries_by_custom_sort.size());
-        for( ; i != e; ++i ) {
-            QuickSearchHighlight found_range;
-            const unsigned raw_index = _state.entries_by_custom_sort[i];
-            if( prepared_soft.IsValidItem(_listing->Item(raw_index), found_range) )
-                prepared.entries_by_soft_filtering.push_back(i);
-            if( _state.soft_filtering.hightlight_results )
-                prepared.highlights[raw_index] = found_range;
-        }
-    }
+    BuildSoftFilteringData(*_listing,
+                           _state.entries_by_custom_sort,
+                           _state.soft_filtering,
+                           _state.hard_filtering.text.IsFiltering() && _state.hard_filtering.text.hightlight_results,
+                           prepared.entries_by_soft_filtering,
+                           prepared.highlights);
 
     for( unsigned i = old_count; i != new_count; ++i ) {
         if( _listing->IsReg(i) ) {
@@ -1743,6 +2184,8 @@ bool Model::TryInstallPreparedAppend(PreparedAppend &&_prepared)
         m_Stats.total_entries_amount--;
     m_Stats.bytes_in_raw_reg_files += _prepared.added_reg_bytes;
     m_Stats.raw_reg_files_amount += _prepared.added_reg_files;
+    m_CachedRawRegFilesAmount = m_Stats.raw_reg_files_amount;
+    m_CachedBytesInRawRegFiles = m_Stats.bytes_in_raw_reg_files;
     return true;
 }
 
