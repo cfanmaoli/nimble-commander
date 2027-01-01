@@ -442,6 +442,42 @@
         }
       }
     },
+    "%@ (Default)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (Default)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（默认）"
+          }
+        }
+      },
+      "comment": "Terminal preferences: default external terminal option"
+    },
+    "%@ (Missing)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (Missing)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（未找到）"
+          }
+        }
+      },
+      "comment": "Terminal preferences: missing external terminal option"
+    },
     "%@ of them are identical to the text of the current language and probably aren’t translated yet.": {
       "comment": "Language preferences tab import result",
       "localizations": {
@@ -1862,6 +1898,24 @@
         }
       }
     },
+    "Choose External Terminal Application": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose External Terminal Application"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择外部终端应用"
+          }
+        }
+      },
+      "comment": "Terminal preferences: open panel message"
+    },
     "Choose operations…": {
       "localizations": {
         "en": {
@@ -1927,6 +1981,24 @@
           }
         }
       }
+    },
+    "Choose…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择…"
+          }
+        }
+      },
+      "comment": "Terminal preferences: choose custom external terminal app"
     },
     "Clear Shortcut": {
       "extractionState": "manual",
@@ -2196,22 +2268,23 @@
         }
       }
     },
-    "Configure the integrated terminal shell and display behavior.": {
-      "comment": "Terminal settings page description",
+    "Configure the integrated terminal and external terminal application.": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configure the integrated terminal shell and display behavior."
+            "value": "Configure the integrated terminal and external terminal application."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配置内置终端 Shell 与显示行为。"
+            "value": "配置内置终端与外部终端应用。"
           }
         }
-      }
+      },
+      "comment": "Terminal settings page description"
     },
     "Conflicts": {
       "extractionState": "manual",
@@ -3002,6 +3075,24 @@
           }
         }
       }
+    },
+    "External Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部终端"
+          }
+        }
+      },
+      "comment": "Terminal preferences: external terminal section title"
     },
     "External editor": {
       "extractionState": "manual",
@@ -6867,6 +6958,24 @@
         }
       }
     },
+    "Terminal application": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal application"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端应用"
+          }
+        }
+      },
+      "comment": "Terminal preferences: external terminal app label"
+    },
     "Terminal in opposite panel follows the panel's folder": {
       "localizations": {
         "en": {
@@ -7225,6 +7334,24 @@
           }
         }
       }
+    },
+    "Used by “Open in Terminal” in context menus, the path bar, and commands.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used by “Open in Terminal” in context menus, the path bar, and commands."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于右键菜单、路径栏和命令中的“在终端中打开”。"
+          }
+        }
+      },
+      "comment": "Terminal preferences: external terminal app subtitle"
     },
     "Verify copied files": {
       "localizations": {

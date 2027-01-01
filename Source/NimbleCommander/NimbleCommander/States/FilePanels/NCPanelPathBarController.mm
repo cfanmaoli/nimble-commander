@@ -55,12 +55,14 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     unsigned m_HoverCornerRadius;
     double m_SeparatorVerticalNudgeCoefficient;
     uint64_t m_EditSession;
+    bool m_IsNativeFS;
 }
 
 @synthesize defaultResponder;
 @synthesize directoryContextProvider = _directoryContextProvider;
 @synthesize navigateToVFSPathCallback = _navigateToVFSPathCallback;
 @synthesize contextMenuAction = _contextMenuAction;
+@synthesize externalTerminalMenuTitleProvider = _externalTerminalMenuTitleProvider;
 @synthesize editContextProvider = _editContextProvider;
 @synthesize editNavigationHandler = _editNavigationHandler;
 @synthesize fullPathSelectionActive = _fullPathSelectionActive;
@@ -80,6 +82,7 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
         m_HoverPadY = 0;
         m_HoverCornerRadius = 0;
         m_SeparatorVerticalNudgeCoefficient = 0.;
+        m_IsNativeFS = false;
 
         __weak NCPanelPathBarController *weak_self = self;
         m_View.onCancelFullPathSelection = ^{
@@ -194,6 +197,7 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     m_FullPathForSelection = nil;
     m_POSIXPathForActions = nil;
     m_PlainPath = [displayPath copy] ?: @"";
+    m_IsNativeFS = false;
     [self refreshPathBarContent];
 }
 
@@ -211,6 +215,7 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
     const auto posix_path = NormalizePanelHeaderPOSIXPathForActions(directoryContext.posix_path);
     m_POSIXPathForActions = [NSString stringWithUTF8StdString:posix_path];
     m_PlainPath = nil;
+    m_IsNativeFS = directoryContext.is_native_fs;
     [self refreshPathBarContent];
 }
 
@@ -462,6 +467,15 @@ static NSString *NCPathDisplayStringForSelection(NSString *display_path)
         nc::panel::NCPanelPathBarContextCommand::Open);
     add(NSLocalizedString(@"Open in New Tab", @"Path bar context: open directory in a new tab"),
         nc::panel::NCPanelPathBarContextCommand::OpenInNewTab);
+    if( m_IsNativeFS ) {
+        NSString *const term_title =
+            self.externalTerminalMenuTitleProvider
+                ? self.externalTerminalMenuTitleProvider()
+                : NSLocalizedStringFromTable(@"Open in Terminal",
+                                             @"FilePanelsContextMenu",
+                                             "Menu item title for opening a folder in the default external terminal");
+        add(term_title, nc::panel::NCPanelPathBarContextCommand::OpenInTerminal);
+    }
     [menu addItem:[NSMenuItem separatorItem]];
     add(NSLocalizedString(@"Copy Path", @"Path bar context: copy POSIX path"),
         nc::panel::NCPanelPathBarContextCommand::CopyPath);

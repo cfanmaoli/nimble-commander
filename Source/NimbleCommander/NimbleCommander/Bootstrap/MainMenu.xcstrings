@@ -1815,6 +1815,23 @@
         }
       }
     },
+    "Open in Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在终端中打开"
+          }
+        }
+      }
+    },
     "Parent Folders": {
       "extractionState": "manual",
       "localizations": {

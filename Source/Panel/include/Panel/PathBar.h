@@ -24,6 +24,7 @@ struct PanelPathContext {
     std::string verbose_full_path; // may include a "junction" prefix (e.g. VFS origin)
     std::string directory_path;    // should end with '/'
     std::string posix_path;        // directory path without a trailing slash, e.g. "/Users/me"
+    bool is_native_fs = false;     // true when the displayed directory resides on the local native filesystem
 };
 
 // Builds path bar breadcrumbs from the path strings produced by the panel model.

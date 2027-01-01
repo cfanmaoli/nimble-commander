@@ -8,6 +8,10 @@
 
 @class NCPaletteFolderSearch;
 
+namespace nc::config {
+class Config;
+}
+
 namespace nc::utility {
 class ActionsShortcutsManager;
 }
@@ -26,6 +30,7 @@ class NetworkConnectionsManager;
            targetsPanelFolder:(bool)_targets_panel_folder
                    fileOpener:(nc::panel::FileOpener &)_file_opener
              shortcutsManager:(const nc::utility::ActionsShortcutsManager &)_shortcuts_manager
+                       config:(const nc::config::Config &)_config
           requestApplications:(nc::panel::actions::OpenWithApplicationsRequest)_request_applications;
 
 - (void)showRelativeToRect:(NSRect)_rect ofView:(NSView *)_view;
@@ -45,6 +50,7 @@ struct ShowCommandPalette final : StateAction {
     ShowCommandPalette(const nc::utility::ActionsShortcutsManager &_shortcuts_manager,
                        FileOpener &_file_opener,
                        NetworkConnectionsManager &_network_manager,
+                       const nc::config::Config &_config,
                        bool _targets_panel_folder = false);
     [[nodiscard]] bool Predicate(MainWindowFilePanelState *_target) const override;
     void Perform(MainWindowFilePanelState *_target, id _sender) const override;
@@ -53,6 +59,7 @@ private:
     const nc::utility::ActionsShortcutsManager &m_ShortcutsManager;
     FileOpener &m_FileOpener;
     NetworkConnectionsManager &m_NetworkManager;
+    const nc::config::Config &m_Config;
     bool m_TargetsPanelFolder;
 };
 

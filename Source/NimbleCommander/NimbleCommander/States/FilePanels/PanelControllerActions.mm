@@ -32,6 +32,7 @@
 #include "Actions/OpenWithPicker.h"
 #include "Actions/Enter.h"
 #include "Actions/ExecuteInTerminal.h"
+#include "Actions/OpenInTerminal.h"
 #include "Actions/Link.h"
 #include "Actions/ViewFile.h"
 #include "Actions/RefreshPanel.h"
@@ -61,6 +62,7 @@ PanelActionsMap BuildPanelActionsMap(nc::config::Config &_global_config,
     add(@selector(onOpenFileWith:), new OpenFileWithSubmenu{_open_with_menu_delegate});
     add(@selector(OnOpen:), new Enter { *m[@selector(OnOpenNatively:)] });
     add(@selector(onExecuteInTerminal:), new ExecuteInTerminal);
+    add(@selector(onOpenInTerminal:), new OpenInTerminal{_global_config});
     add(@selector(onAlwaysOpenFileWith:), new AlwaysOpenFileWithSubmenu{_open_with_menu_delegate});
     add(@selector(onOpenFileWithAppPicker:), new OpenFilesWithAppPicker);
     add(@selector(onMainMenuPerformFindAction:), new FindFiles{_make_viewer, _make_viewer_controller});

@@ -258,6 +258,42 @@
         }
       }
     },
+    "Open in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 中打开"
+          }
+        }
+      },
+      "comment": "Menu item title for opening a folder in a specific external terminal app"
+    },
+    "Open in Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在终端中打开"
+          }
+        }
+      },
+      "comment": "Menu item title for opening a folder in the default external terminal"
+    },
     "Other...": {
       "comment": "Menu item to choose other app to open with, for English is 'Other...'",
       "extractionState": "manual",

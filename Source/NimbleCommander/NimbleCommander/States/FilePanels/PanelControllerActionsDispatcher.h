@@ -35,6 +35,7 @@ using PanelActionsMap = ankerl::unordered_dense::map<SEL, std::unique_ptr<const 
 - (IBAction)OnGoToUpperDirectory:(id)sender;
 - (IBAction)OnOpenNatively:(id)sender;
 - (IBAction)onExecuteInTerminal:(id)sender;
+- (IBAction)onOpenInTerminal:(id)sender;
 - (IBAction)onOpenFileWithAppPicker:(id)sender;
 - (IBAction)onOpenFileWith:(id)sender;
 - (IBAction)onAlwaysOpenFileWith:(id)sender;

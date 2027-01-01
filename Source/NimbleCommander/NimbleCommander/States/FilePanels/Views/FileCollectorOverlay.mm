@@ -22,6 +22,7 @@
 #include <NimbleCommander/Bootstrap/AppDelegate.h>
 #include <NimbleCommander/Bootstrap/Config.h>
 #include <NimbleCommander/Core/Alert.h>
+#include <NimbleCommander/Core/ExternalTerminal.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/GeneralUI/AskForPasswordWindowController.h>
@@ -2976,6 +2977,10 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     };
     add(Loc(@"Open"), @selector(onContextOpen:));
     add(Loc(@"Reveal in Opposite Panel"), @selector(onContextReveal:));
+    add(NSLocalizedStringFromTable(@"Open in Terminal",
+                                   @"FilePanelsContextMenu",
+                                   "Menu item title for opening a folder in the default external terminal"),
+        @selector(onContextOpenInTerminal:));
     [menu addItem:NSMenuItem.separatorItem];
     add(Loc(@"Copy to Opposite Panel"), @selector(onCopyToOpposite:));
     add(Loc(@"Move to Opposite Panel"), @selector(onMoveToOpposite:));
@@ -4347,6 +4352,31 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
     [self openModelIndices:[self contextActionModelIndices]];
 }
 
+- (std::optional<std::string>)openableTerminalFolderPathForContext
+{
+    const CollectionTab *const tab = [self currentTab];
+    if( !tab )
+        return std::nullopt;
+    const auto indices = [self contextActionModelIndices];
+    if( indices.size() != 1 )
+        return std::nullopt;
+    const size_t idx = indices.front();
+    if( idx >= tab->items.size() )
+        return std::nullopt;
+    const auto &item = tab->items[idx];
+    if( item.status == CollectedItemStatus::Missing || item.status == CollectedItemStatus::Unmounted )
+        return std::nullopt;
+    if( !nc::core::IsOpenableTerminalFolderPath(item.path) )
+        return std::nullopt;
+    return item.path;
+}
+
+- (void)onContextOpenInTerminal:(id) [[maybe_unused]] _sender
+{
+    if( const auto folder = [self openableTerminalFolderPathForContext]; folder && m_Config != nullptr )
+        nc::core::OpenDirectoryInExternalTerminal(*folder, *m_Config, self.window);
+}
+
 - (void)onContextCopyPaths:(id) [[maybe_unused]] _sender
 {
     const CollectionTab *const tab = [self currentTab];
@@ -4447,6 +4477,14 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         return [self hasValidContextActionItems];
     if( _item.action == @selector(onContextReveal:) )
         return m_TableView.clickedRow >= 0 || m_TableView.selectedRow >= 0;
+    if( _item.action == @selector(onContextOpenInTerminal:) ) {
+        const auto folder = [self openableTerminalFolderPathForContext];
+        const bool can_open = folder.has_value() && m_Config != nullptr;
+        _item.hidden = !can_open;
+        if( can_open )
+            _item.title = nc::core::OpenInExternalTerminalMenuTitle(*m_Config);
+        return can_open;
+    }
     if( _item.action == @selector(onContextCopyPaths:) || _item.action == @selector(onContextRemove:) )
         return ![self contextActionModelIndices].empty();
     if( _item.action == @selector(onMainMenuPerformFindAction:) )

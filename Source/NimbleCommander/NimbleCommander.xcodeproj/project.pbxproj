@@ -14,6 +14,7 @@
 		DA5F1C0000000000000000A1 /* VFSInstanceManagerImpl_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */; };
 		DA5C0000000000000000A002 /* WindowRestorationPolicy_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */; };
 		DA5E7E000000000000000005 /* ExternalReveal_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5E7E000000000000000004 /* ExternalReveal_UT.mm */; };
+		E7E120260000000000000008 /* ExternalTerminal_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = E7E120260000000000000007 /* ExternalTerminal_UT.mm */; };
 		A17E20260000000000000025 /* SystemIntegration_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = A17E20260000000000000024 /* SystemIntegration_UT.mm */; };
 		CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */; };
 		CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFA120000000000000000013 /* PanelDataPersistency_UT.mm */; };
@@ -72,6 +73,7 @@
 		CF0A47FD2BDD9EB800833160 /* VFSInit.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF3E2F651F5FA7C8001BFFCE /* VFSInit.mm */; };
 		CF0A47FE2BDD9F2200833160 /* ServicesHandler.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF46C23520317FD700A91E2F /* ServicesHandler.mm */; };
 		DA5E7E000000000000000003 /* ExternalReveal.mm in Sources */ = {isa = PBXBuildFile; fileRef = DA5E7E000000000000000002 /* ExternalReveal.mm */; };
+		E7E120260000000000000003 /* ExternalTerminal.mm in Sources */ = {isa = PBXBuildFile; fileRef = E7E120260000000000000002 /* ExternalTerminal.mm */; };
 		A17E20260000000000000023 /* SystemIntegration.mm in Sources */ = {isa = PBXBuildFile; fileRef = A17E20260000000000000022 /* SystemIntegration.mm */; };
 		CF0A47FF2BDD9F2600833160 /* ActionsShortcutsManager.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2401DFBE18C0039A104 /* ActionsShortcutsManager.cpp */; };
 		CF0A48002BDD9F3200833160 /* SimpleComboBoxPersistentDataSource.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFDAC2B11DFD0ABC0039A104 /* SimpleComboBoxPersistentDataSource.mm */; };
@@ -142,6 +144,7 @@
 		CF0A48372BDDA17C00833160 /* Enter.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF9F4AF21ECC114F00E0AF82 /* Enter.mm */; };
 		CF0A48382BDDA18200833160 /* ExecuteExternalTool.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF44D32A202D63100083FAF5 /* ExecuteExternalTool.mm */; };
 		CF0A48392BDDA19100833160 /* ExecuteInTerminal.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF9F4AEF1ECC015700E0AF82 /* ExecuteInTerminal.mm */; };
+		E7E120260000000000000006 /* OpenInTerminal.mm in Sources */ = {isa = PBXBuildFile; fileRef = E7E120260000000000000005 /* OpenInTerminal.mm */; };
 		CF0A483A2BDDA19600833160 /* FindFiles.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF0139B41E99F7C200E44F2D /* FindFiles.mm */; };
 		CF0A483B2BDDA19E00833160 /* FocusPanel.mm in Sources */ = {isa = PBXBuildFile; fileRef = CF824F9B27AE9E4300C4F29C /* FocusPanel.mm */; };
 		CF0A483C2BDDA1BA00833160 /* GoToFolder.mm in Sources */ = {isa = PBXBuildFile; fileRef = CFD8CDB11E8CCD0A00E4DC53 /* GoToFolder.mm */; };
@@ -867,6 +870,7 @@
 		DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = VFSInstanceManagerImpl_UT.mm; path = NimbleCommander/Tests/VFSInstanceManagerImpl_UT.mm; sourceTree = SOURCE_ROOT; };
 		DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = WindowRestorationPolicy_UT.mm; path = NimbleCommander/Tests/WindowRestorationPolicy_UT.mm; sourceTree = SOURCE_ROOT; };
 		DA5E7E000000000000000004 /* ExternalReveal_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExternalReveal_UT.mm; path = NimbleCommander/Tests/ExternalReveal_UT.mm; sourceTree = SOURCE_ROOT; };
+		E7E120260000000000000007 /* ExternalTerminal_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExternalTerminal_UT.mm; path = NimbleCommander/Tests/ExternalTerminal_UT.mm; sourceTree = SOURCE_ROOT; };
 		A17E20260000000000000024 /* SystemIntegration_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SystemIntegration_UT.mm; path = NimbleCommander/Tests/SystemIntegration_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ConfigBackedNetworkConnectionsManager_UT.mm; path = NimbleCommander/Tests/ConfigBackedNetworkConnectionsManager_UT.mm; sourceTree = SOURCE_ROOT; };
 		CFA120000000000000000013 /* PanelDataPersistency_UT.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = PanelDataPersistency_UT.mm; path = NimbleCommander/Tests/PanelDataPersistency_UT.mm; sourceTree = SOURCE_ROOT; };
@@ -1025,6 +1029,8 @@
 		CF46C23520317FD700A91E2F /* ServicesHandler.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ServicesHandler.mm; path = NimbleCommander/Core/ServicesHandler.mm; sourceTree = SOURCE_ROOT; };
 		DA5E7E000000000000000001 /* ExternalReveal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ExternalReveal.h; path = NimbleCommander/Core/ExternalReveal.h; sourceTree = SOURCE_ROOT; };
 		DA5E7E000000000000000002 /* ExternalReveal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExternalReveal.mm; path = NimbleCommander/Core/ExternalReveal.mm; sourceTree = SOURCE_ROOT; };
+		E7E120260000000000000001 /* ExternalTerminal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ExternalTerminal.h; path = NimbleCommander/Core/ExternalTerminal.h; sourceTree = SOURCE_ROOT; };
+		E7E120260000000000000002 /* ExternalTerminal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExternalTerminal.mm; path = NimbleCommander/Core/ExternalTerminal.mm; sourceTree = SOURCE_ROOT; };
 		A17E20260000000000000021 /* SystemIntegration.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = SystemIntegration.h; path = NimbleCommander/Core/SystemIntegration.h; sourceTree = SOURCE_ROOT; };
 		A17E20260000000000000022 /* SystemIntegration.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = SystemIntegration.mm; path = NimbleCommander/Core/SystemIntegration.mm; sourceTree = SOURCE_ROOT; };
 		CF4840C71927C8E10066A235 /* FTPConnectionSheetController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FTPConnectionSheetController.h; path = NimbleCommander/States/FilePanels/Views/FTPConnectionSheetController.h; sourceTree = SOURCE_ROOT; };
@@ -1201,6 +1207,8 @@
 		CF9F4AEC1ECADEDB00E0AF82 /* OpenFile.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = OpenFile.mm; path = NimbleCommander/States/FilePanels/Actions/OpenFile.mm; sourceTree = SOURCE_ROOT; };
 		CF9F4AEE1ECC015700E0AF82 /* ExecuteInTerminal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = ExecuteInTerminal.h; path = NimbleCommander/States/FilePanels/Actions/ExecuteInTerminal.h; sourceTree = SOURCE_ROOT; };
 		CF9F4AEF1ECC015700E0AF82 /* ExecuteInTerminal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = ExecuteInTerminal.mm; path = NimbleCommander/States/FilePanels/Actions/ExecuteInTerminal.mm; sourceTree = SOURCE_ROOT; };
+		E7E120260000000000000004 /* OpenInTerminal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = OpenInTerminal.h; path = NimbleCommander/States/FilePanels/Actions/OpenInTerminal.h; sourceTree = SOURCE_ROOT; };
+		E7E120260000000000000005 /* OpenInTerminal.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = OpenInTerminal.mm; path = NimbleCommander/States/FilePanels/Actions/OpenInTerminal.mm; sourceTree = SOURCE_ROOT; };
 		CF9F4AF11ECC114F00E0AF82 /* Enter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = Enter.h; path = NimbleCommander/States/FilePanels/Actions/Enter.h; sourceTree = SOURCE_ROOT; };
 		CF9F4AF21ECC114F00E0AF82 /* Enter.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; name = Enter.mm; path = NimbleCommander/States/FilePanels/Actions/Enter.mm; sourceTree = SOURCE_ROOT; };
 		CFA0B23318693F1100501C35 /* GoToFolderSheetController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GoToFolderSheetController.h; path = NimbleCommander/States/FilePanels/Views/GoToFolderSheetController.h; sourceTree = SOURCE_ROOT; };
@@ -1801,6 +1809,7 @@
 				DA5F1C0000000000000000B1 /* VFSInstanceManagerImpl_UT.mm */,
 				DA5C0000000000000000A001 /* WindowRestorationPolicy_UT.mm */,
 				DA5E7E000000000000000004 /* ExternalReveal_UT.mm */,
+				E7E120260000000000000007 /* ExternalTerminal_UT.mm */,
 				A17E20260000000000000024 /* SystemIntegration_UT.mm */,
 				CFA120000000000000000012 /* ConfigBackedNetworkConnectionsManager_UT.mm */,
 				CFA120000000000000000013 /* PanelDataPersistency_UT.mm */,
@@ -1844,6 +1853,8 @@
 				CF44D32A202D63100083FAF5 /* ExecuteExternalTool.mm */,
 				CF9F4AEE1ECC015700E0AF82 /* ExecuteInTerminal.h */,
 				CF9F4AEF1ECC015700E0AF82 /* ExecuteInTerminal.mm */,
+				E7E120260000000000000004 /* OpenInTerminal.h */,
+				E7E120260000000000000005 /* OpenInTerminal.mm */,
 				CF0139B31E99F7C200E44F2D /* FindFiles.h */,
 				CF0139B41E99F7C200E44F2D /* FindFiles.mm */,
 				CF824F9A27AE9E4300C4F29C /* FocusPanel.h */,
@@ -2103,6 +2114,8 @@
 				CF46C23520317FD700A91E2F /* ServicesHandler.mm */,
 				DA5E7E000000000000000001 /* ExternalReveal.h */,
 				DA5E7E000000000000000002 /* ExternalReveal.mm */,
+				E7E120260000000000000001 /* ExternalTerminal.h */,
+				E7E120260000000000000002 /* ExternalTerminal.mm */,
 				A17E20260000000000000021 /* SystemIntegration.h */,
 				A17E20260000000000000022 /* SystemIntegration.mm */,
 				CFDAC23F1DFBE18C0039A104 /* ActionsShortcutsManager.h */,
@@ -3100,6 +3113,7 @@
 				CF0A487D2BDDA52500833160 /* FTPConnectionSheetController.mm in Sources */,
 				CF0A47FE2BDD9F2200833160 /* ServicesHandler.mm in Sources */,
 				DA5E7E000000000000000003 /* ExternalReveal.mm in Sources */,
+				E7E120260000000000000003 /* ExternalTerminal.mm in Sources */,
 				A17E20260000000000000023 /* SystemIntegration.mm in Sources */,
 				CF0A48382BDDA18200833160 /* ExecuteExternalTool.mm in Sources */,
 				CF0A48522BDDA2B900833160 /* TabsManagement.mm in Sources */,
@@ -3149,6 +3163,7 @@
 				CF0A48702BDDA41A00833160 /* PanelViewFooterThemeImpl.mm in Sources */,
 				CF0A48272BDDA06400833160 /* StateActions.mm in Sources */,
 				CF0A48392BDDA19100833160 /* ExecuteInTerminal.mm in Sources */,
+				E7E120260000000000000006 /* OpenInTerminal.mm in Sources */,
 				CF0A486B2BDDA3FF00833160 /* PanelListViewTableView.mm in Sources */,
 				CF764CE2258765E600D7ED17 /* DragReceiver.mm in Sources */,
 				CF0A48362BDDA17300833160 /* EjectVolume.mm in Sources */,
@@ -3336,6 +3351,7 @@
 				DA5F1C0000000000000000A1 /* VFSInstanceManagerImpl_UT.mm in Sources */,
 				DA5C0000000000000000A002 /* WindowRestorationPolicy_UT.mm in Sources */,
 				DA5E7E000000000000000005 /* ExternalReveal_UT.mm in Sources */,
+				E7E120260000000000000008 /* ExternalTerminal_UT.mm in Sources */,
 				A17E20260000000000000025 /* SystemIntegration_UT.mm in Sources */,
 				CFA120000000000000000022 /* ConfigBackedNetworkConnectionsManager_UT.mm in Sources */,
 				CFA120000000000000000023 /* PanelDataPersistency_UT.mm in Sources */,

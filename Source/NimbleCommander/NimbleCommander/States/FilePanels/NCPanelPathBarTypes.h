@@ -13,6 +13,7 @@ namespace nc::panel {
 enum class NCPanelPathBarContextCommand : uint8_t {
     Open = 0,
     OpenInNewTab,
+    OpenInTerminal,
     CopyPath,
     EditPath,
 };

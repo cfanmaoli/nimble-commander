@@ -52,8 +52,10 @@ StateActionsMap BuildStateActionsMap(nc::config::Config &_global_config,
     add(@selector(onExecuteExternalTool:), new ExecuteExternalTool{_temp_file_storage});
     add(@selector(onFocusLeftPanel:), new FocusLeftPanel);
     add(@selector(onFocusRightPanel:), new FocusRightPanel);
-    add(@selector(onShowCommandPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr});
-    add(@selector(onShowPanelFolderPalette:), new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr, true});
+    add(@selector(onShowCommandPalette:),
+        new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr, _global_config});
+    add(@selector(onShowPanelFolderPalette:),
+        new ShowCommandPalette{_shortcuts_manager, _file_opener, _net_mgr, _global_config, true});
     return m;
 }
 

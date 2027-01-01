@@ -2471,6 +2471,17 @@
         }
       }
     },
+    "External terminal application not found.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到外部终端应用。"
+          }
+        }
+      },
+      "comment": "Alert title when the configured external terminal app is missing"
+    },
     "FTP Server": {
       "extractionState": "manual",
       "localizations": {
@@ -5788,17 +5799,6 @@
         }
       }
     },
-    "Selected item is missing or unmounted.": {
-      "comment": "Notice in File Collector when opening or previewing a missing or unmounted item",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所选条目已缺失或所在宗卷已卸载。"
-          }
-        }
-      }
-    },
     "Selected %@ in %@ files": {
       "comment": "Informative text for a bottom information bar in panels, showing size of selection",
       "localizations": {
@@ -5905,6 +5905,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已选择 %@，共 9 个文件"
+          }
+        }
+      }
+    },
+    "Selected item is missing or unmounted.": {
+      "comment": "Notice in File Collector when opening or previewing a missing or unmounted item",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选条目已缺失或所在宗卷已卸载。"
           }
         }
       }
@@ -6884,6 +6895,28 @@
         }
       }
     },
+    "The system Terminal application could not be found. Choose an external terminal in Settings → Terminal.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能找到系统“终端”应用。请在“设置 → 终端”中选择外部终端。"
+          }
+        }
+      },
+      "comment": "Alert detail when system Terminal.app cannot be found"
+    },
+    "The terminal application could not be launched.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动该终端应用。"
+          }
+        }
+      },
+      "comment": "Fallback alert detail when external terminal launch fails"
+    },
     "The window has %@ tabs. Are you sure you want to close this window?": {
       "comment": "Asking user to close window with additional tabs",
       "localizations": {
@@ -7132,6 +7165,17 @@
           }
         }
       }
+    },
+    "Unable to open folder in “%@”.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在“%@”中打开文件夹。"
+          }
+        }
+      },
+      "comment": "Alert title when opening a folder in external terminal fails"
     },
     "Unable to run the external tool \"%s\"": {
       "comment": "Message text alerting the inability to run an external tool",
@@ -7472,17 +7516,6 @@
         }
       }
     },
-    "Volume is unmounted.": {
-      "comment": "Preview status in File Collector when the selected item's volume is unmounted",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所在宗卷已卸载。"
-          }
-        }
-      }
-    },
     "Volume Name:": {
       "comment": "Brief System Information volume name label title",
       "localizations": {
@@ -7490,6 +7523,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "宗卷名称："
+          }
+        }
+      }
+    },
+    "Volume is unmounted.": {
+      "comment": "Preview status in File Collector when the selected item's volume is unmounted",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所在宗卷已卸载。"
           }
         }
       }
@@ -8076,6 +8120,17 @@
           }
         }
       }
+    },
+    "“%@” does not exist. Choose another external terminal in Settings → Terminal.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”不存在。请在“设置 → 终端”中选择其他外部终端。"
+          }
+        }
+      },
+      "comment": "Alert detail when a custom external terminal app is missing"
     },
     "“%@” is %@ in size.\nAre you sure you want to open it?": {
       "localizations": {

@@ -8,11 +8,13 @@
 #include "Actions/Duplicate.h"
 #include "Actions/ExecuteInTerminal.h"
 #include "Actions/OpenFile.h"
+#include "Actions/OpenInTerminal.h"
 #include "NCPanelOpenWithMenuDelegate.h"
 #include "MainWindowFilePanelState.h"
 #include "PanelController.h"
 #include "PanelAux.h"
 #include "FinderReveal.h"
+#include <NimbleCommander/Core/ExternalTerminal.h>
 #include <Panel/TagsStorage.h>
 #include <Panel/UI/TagsPresentation.h>
 #include <Utility/ObjCpp.h>
@@ -199,6 +201,15 @@ static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
                 [self addItem:reveal];
 
             if( !is_parent ) {
+                if( items.size() == 1 && actions::OpenInTerminal::CanOpenItemInTerminal(items.front()) ) {
+                    NSMenuItem *const open_term = [[NSMenuItem alloc]
+                        initWithTitle:nc::core::OpenInExternalTerminalMenuTitle(NCAppDelegate.me.globalConfig)
+                               action:@selector(OnOpenInTerminal:)
+                        keyEquivalent:@""];
+                    open_term.target = self;
+                    [self addItem:open_term];
+                }
+
                 NSMenuItem *const collect = [[NSMenuItem alloc]
                     initWithTitle:NSLocalizedStringFromTable(@"Add to File Collector",
                                                              @"FilePanelsContextMenu",
@@ -408,6 +419,9 @@ static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
 {
     if( item.action == @selector(OnRevealInFinder:) )
         return m_AllAreNative && m_Items->size() <= kMaxRevealInFinderItems && CanRevealInFinder(*m_Items);
+    if( item.action == @selector(OnOpenInTerminal:) )
+        return m_AllAreNative && m_Items->size() == 1 &&
+               actions::OpenInTerminal::CanOpenItemInTerminal(m_Items->front());
     if( item.action == @selector(OnAddToFileCollector:) )
         return m_AllAreNative;
     if( item.action == @selector(OnShare:) )
@@ -448,6 +462,14 @@ static bool AllItemsAreNativeFS(const std::vector<VFSListingItem> &_items)
 - (void)OnRevealInFinder:(id) [[maybe_unused]] _sender
 {
     RevealInFinder(*m_Items);
+}
+
+- (void)OnOpenInTerminal:(id) [[maybe_unused]] _sender
+{
+    if( m_Items->size() == 1 && actions::OpenInTerminal::CanOpenItemInTerminal(m_Items->front()) ) {
+        nc::core::OpenDirectoryInExternalTerminal(
+            m_Items->front().Path(), NCAppDelegate.me.globalConfig, m_Panel.window);
+    }
 }
 
 - (void)OnAddToFileCollector:(id) [[maybe_unused]] _sender
