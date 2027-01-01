@@ -131,6 +131,11 @@ nc::config::Config &GlobalConfig() noexcept
     return *g_Config;
 }
 
+nc::config::Config *TryGlobalConfig() noexcept
+{
+    return g_Config;
+}
+
 nc::config::Config &StateConfig() noexcept
 {
     assert(g_State);

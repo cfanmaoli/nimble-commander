@@ -522,12 +522,10 @@ void RunSearch(SearchContext &_ctx)
                 for( auto &s : subdirs )
                     queue.emplace_back(std::move(s));
                 --working;
-                if( queue.empty() && working == 0 )
+                if( (queue.empty() && working == 0) || added > 1 )
                     queue_cv.notify_all();
                 else if( added == 1 )
                     queue_cv.notify_one();
-                else if( added > 1 )
-                    queue_cv.notify_all();
             }
         }
     };

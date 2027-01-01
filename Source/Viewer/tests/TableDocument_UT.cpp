@@ -241,7 +241,7 @@ TEST_CASE(PREFIX "Two-phase background indexing, sparse 64-row checkpoints, sort
         csv += std::to_string(i);
         csv += ",item_";
         csv += std::to_string(2999 - i);
-        csv += ",";
+        csv += ',';
         if( i % 500 == 0 ) {
             // empty amount to verify empty cells sort last
         }
@@ -434,8 +434,8 @@ TEST_CASE(PREFIX "Emits single-column empty quoted rows in UTF-8 and UTF-16 whil
 TEST_CASE(PREFIX "Reads final row without trailing newline when block exceeds 4 MiB")
 {
     std::string payload = "k,v\n";
-    const std::string big_val(1024 * 1024, 'a'); // 1 MiB per row
-    payload.reserve(5 * 1024 * 1024 + 256);
+    const std::string big_val(size_t{1024} * 1024, 'a'); // 1 MiB per row
+    payload.reserve((size_t{5} * 1024 * 1024) + 256);
     for( int i = 0; i < 5; ++i ) {
         payload += "r" + std::to_string(i) + ",";
         payload += big_val;

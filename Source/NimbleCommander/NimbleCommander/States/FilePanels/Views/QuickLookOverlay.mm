@@ -500,9 +500,8 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
     __weak NCPanelQLOverlay *weak_self = self;
     const auto closed = m_Closed;
     const auto ticket_ref = m_FolderTicket;
-    const std::string path = _path;
     const VFSHostWeakPtr host_weak = _host;
-    auto load_contents = [weak_self, closed, ticket_ref, host_weak, path, show_hidden, ticket] {
+    auto load_contents = [weak_self, closed, ticket_ref, host_weak, path = _path, show_hidden, ticket] {
         const auto is_cancelled = [&] {
             return closed->load(std::memory_order_acquire) || ticket != ticket_ref->load(std::memory_order_acquire);
         };
@@ -894,119 +893,124 @@ static const auto g_HazardousExtensionsList = "filePanel.presentation.quickLookH
         const auto closed = m_Closed;
         const auto ticket_ref = m_NativeProbeTicket;
         const VFSHostWeakPtr host_weak = _path.Host();
-        const std::string path = _path.Path();
-        dispatch_async(
-            dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-            [weak_self, closed, ticket_ref, probe_ticket, host_weak, path, rapid_navigation, rapid_native_scrub] {
-                const auto is_cancelled = [&] {
-                    return closed->load(std::memory_order_acquire) ||
-                           probe_ticket != ticket_ref->load(std::memory_order_acquire);
-                };
-                if( is_cancelled() )
-                    return;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                       [weak_self,
+                        closed,
+                        ticket_ref,
+                        probe_ticket,
+                        host_weak,
+                        path = _path.Path(),
+                        rapid_navigation,
+                        rapid_native_scrub] {
+                           const auto is_cancelled = [&] {
+                               return closed->load(std::memory_order_acquire) ||
+                                      probe_ticket != ticket_ref->load(std::memory_order_acquire);
+                           };
+                           if( is_cancelled() )
+                               return;
 
-                struct NativeProbeResult {
-                    uint32_t unix_flags = 0;
-                    bool has_flags = false;
-                    bool use_ql_directly = false;
-                    bool show_folder_brief = false;
-                    std::string folder_path;
-                    std::string folder_name;
-                    time_t folder_mtime = 0;
-                    time_t folder_btime = 0;
-                    mode_t folder_mode = 0;
-                    std::string folder_symlink_target;
-                };
+                           struct NativeProbeResult {
+                               uint32_t unix_flags = 0;
+                               bool has_flags = false;
+                               bool use_ql_directly = false;
+                               bool show_folder_brief = false;
+                               std::string folder_path;
+                               std::string folder_name;
+                               time_t folder_mtime = 0;
+                               time_t folder_btime = 0;
+                               mode_t folder_mode = 0;
+                               std::string folder_symlink_target;
+                           };
 
-                NativeProbeResult result;
-                {
-                    const auto host = host_weak.lock();
-                    if( !host )
-                        return;
+                           NativeProbeResult result;
+                           {
+                               const auto host = host_weak.lock();
+                               if( !host )
+                                   return;
 
-                    auto listing = host->FetchSingleItemListing(path, 0, is_cancelled);
-                    if( is_cancelled() )
-                        return;
+                               auto listing = host->FetchSingleItemListing(path, 0, is_cancelled);
+                               if( is_cancelled() )
+                                   return;
 
-                    if( listing ) {
-                        const auto item = (*listing)->Item(0);
-                        result.unix_flags = item.UnixFlags();
-                        result.has_flags = true;
-                        if( item.IsDir() ) {
-                            const bool is_package = nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item);
-                            if( nc::panel::ShouldShowFolderBriefInfo(item, is_package) ) {
-                                result.show_folder_brief = true;
-                                result.folder_path = item.Path();
-                                result.folder_name = item.Filename();
-                                result.folder_mtime = item.MTime();
-                                result.folder_btime = item.BTime();
-                                result.folder_mode = item.UnixMode();
-                                if( item.HasSymlink() )
-                                    result.folder_symlink_target = std::string{item.Symlink()};
-                            }
-                            else {
-                                result.use_ql_directly = true;
-                            }
-                        }
-                    }
-                    else if( path == "/" ) {
-                        struct stat root_st{};
-                        if( ::stat("/", &root_st) == 0 && S_ISDIR(root_st.st_mode) ) {
-                            result.show_folder_brief = true;
-                            result.folder_path = "/";
-                            result.folder_name = "/";
-                            result.folder_mtime = root_st.st_mtimespec.tv_sec;
-                            result.folder_btime = root_st.st_birthtimespec.tv_sec;
-                            result.folder_mode = root_st.st_mode;
-                        }
-                    }
-                }
+                               if( listing ) {
+                                   const auto item = (*listing)->Item(0);
+                                   result.unix_flags = item.UnixFlags();
+                                   result.has_flags = true;
+                                   if( item.IsDir() ) {
+                                       const bool is_package = nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item);
+                                       if( nc::panel::ShouldShowFolderBriefInfo(item, is_package) ) {
+                                           result.show_folder_brief = true;
+                                           result.folder_path = item.Path();
+                                           result.folder_name = item.Filename();
+                                           result.folder_mtime = item.MTime();
+                                           result.folder_btime = item.BTime();
+                                           result.folder_mode = item.UnixMode();
+                                           if( item.HasSymlink() )
+                                               result.folder_symlink_target = std::string{item.Symlink()};
+                                       }
+                                       else {
+                                           result.use_ql_directly = true;
+                                       }
+                                   }
+                               }
+                               else if( path == "/" ) {
+                                   struct stat root_st{};
+                                   if( ::stat("/", &root_st) == 0 && S_ISDIR(root_st.st_mode) ) {
+                                       result.show_folder_brief = true;
+                                       result.folder_path = "/";
+                                       result.folder_name = "/";
+                                       result.folder_mtime = root_st.st_mtimespec.tv_sec;
+                                       result.folder_btime = root_st.st_birthtimespec.tv_sec;
+                                       result.folder_mode = root_st.st_mode;
+                                   }
+                               }
+                           }
 
-                if( is_cancelled() )
-                    return;
+                           if( is_cancelled() )
+                               return;
 
-                dispatch_to_main_queue([weak_self,
-                                        closed,
-                                        ticket_ref,
-                                        probe_ticket,
-                                        host_weak,
-                                        path,
-                                        result = std::move(result),
-                                        rapid_navigation,
-                                        rapid_native_scrub] {
-                    if( closed->load(std::memory_order_acquire) ||
-                        probe_ticket != ticket_ref->load(std::memory_order_acquire) )
-                        return;
-                    NCPanelQLOverlay *const overlay = weak_self;
-                    if( overlay == nil )
-                        return;
-                    const auto host = host_weak.lock();
-                    if( !host )
-                        return;
+                           dispatch_to_main_queue([weak_self,
+                                                   closed,
+                                                   ticket_ref,
+                                                   probe_ticket,
+                                                   host_weak,
+                                                   path,
+                                                   result = std::move(result),
+                                                   rapid_navigation,
+                                                   rapid_native_scrub] {
+                               if( closed->load(std::memory_order_acquire) ||
+                                   probe_ticket != ticket_ref->load(std::memory_order_acquire) )
+                                   return;
+                               NCPanelQLOverlay *const overlay = weak_self;
+                               if( overlay == nil )
+                                   return;
+                               const auto host = host_weak.lock();
+                               if( !host )
+                                   return;
 
-                    if( result.show_folder_brief ) {
-                        [overlay showFolderBriefInfoForPath:result.folder_path
+                               if( result.show_folder_brief ) {
+                                   [overlay showFolderBriefInfoForPath:result.folder_path
+                                                                  host:host
+                                                                  name:result.folder_name
+                                                                 mtime:result.folder_mtime
+                                                                 btime:result.folder_btime
+                                                                  mode:result.folder_mode
+                                                         symlinkTarget:result.folder_symlink_target
+                                                        calculatedSize:std::nullopt
+                                                       calculatingSize:false
+                                                                 panel:nil
+                                                       rapidNavigation:rapid_navigation];
+                                   return;
+                               }
+
+                               [overlay presentResolvedPath:path
                                                        host:host
-                                                       name:result.folder_name
-                                                      mtime:result.folder_mtime
-                                                      btime:result.folder_btime
-                                                       mode:result.folder_mode
-                                              symlinkTarget:result.folder_symlink_target
-                                             calculatedSize:std::nullopt
-                                            calculatingSize:false
-                                                      panel:nil
-                                            rapidNavigation:rapid_navigation];
-                        return;
-                    }
-
-                    [overlay presentResolvedPath:path
-                                            host:host
-                                       unixFlags:result.unix_flags
-                                        hasFlags:result.has_flags
-                                   useQLDirectly:result.use_ql_directly
-                                rapidNativeScrub:rapid_native_scrub];
-                });
-            });
+                                                  unixFlags:result.unix_flags
+                                                   hasFlags:result.has_flags
+                                              useQLDirectly:result.use_ql_directly
+                                           rapidNativeScrub:rapid_native_scrub];
+                           });
+                       });
         return;
     }
 

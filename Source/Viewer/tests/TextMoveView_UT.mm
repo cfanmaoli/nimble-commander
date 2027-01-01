@@ -615,8 +615,8 @@ TEST_CASE(PREFIX "backendContentHasChanged cancels in-flight async window move a
     [view lineWrappingHasChanged]; // Unwrapped mode so 1 visual line == 64 bytes.
 
     // Position at exact bottom boundary of window 0 without triggering prefetch, then attach delegate and pageDown.
-    const int64_t one_before_bottom =
-        static_cast<int64_t>(ctx.backend->RawSize()) - ((view.numberOfLinesFittingInView + 1) * 64);
+    const int64_t one_before_bottom = static_cast<int64_t>(ctx.backend->RawSize()) -
+                                      ((static_cast<int64_t>(view.numberOfLinesFittingInView) + 1) * 64);
     view.delegate = nil;
     REQUIRE([view scrollToGlobalBytesOffset:one_before_bottom]);
     [view moveDown:nil];
@@ -624,7 +624,8 @@ TEST_CASE(PREFIX "backendContentHasChanged cancels in-flight async window move a
     view.delegate = delegate;
     [view lineWrappingHasChanged];
     const int64_t pos_before = delegate.lastReportedBytePos;
-    REQUIRE(pos_before == static_cast<int64_t>(ctx.backend->RawSize()) - (view.numberOfLinesFittingInView * 64));
+    REQUIRE(pos_before == static_cast<int64_t>(ctx.backend->RawSize()) -
+                              (static_cast<int64_t>(view.numberOfLinesFittingInView) * 64));
 
     [view pageDown:nil];
     REQUIRE(requested_positions.size() == 1);
@@ -1451,7 +1452,7 @@ TEST_CASE(PREFIX "Batched ASCII glyph rendering in flipped TextModeView matches 
                                                                                 hasAlpha:YES
                                                                                 isPlanar:NO
                                                                           colorSpaceName:NSCalibratedRGBColorSpace
-                                                                             bytesPerRow:width * 4
+                                                                             bytesPerRow:NSInteger{width} * 4
                                                                             bitsPerPixel:32];
         REQUIRE(rep != nil);
         return rep;
@@ -1523,8 +1524,9 @@ TEST_CASE(PREFIX "Batched ASCII glyph rendering in flipped TextModeView matches 
     size_t dark_ref = 0;
     size_t differing_px = 0;
     for( int i = 0; i < width * height; ++i ) {
-        const uint8_t r_ref = ref_px[i * 4];
-        const uint8_t r_fast = fast_px[i * 4];
+        const ptrdiff_t px_off = ptrdiff_t{i} * 4;
+        const uint8_t r_ref = ref_px[px_off];
+        const uint8_t r_fast = fast_px[px_off];
         if( r_ref < 200 )
             ++dark_ref;
         if( std::abs(static_cast<int>(r_ref) - static_cast<int>(r_fast)) > 8 )

@@ -462,7 +462,7 @@ TEST_CASE(PREFIX "CTFontDrawGlyphs in flipped context matches CTLineDraw baselin
                                                                                 hasAlpha:YES
                                                                                 isPlanar:NO
                                                                           colorSpaceName:NSCalibratedRGBColorSpace
-                                                                             bytesPerRow:width * 4
+                                                                             bytesPerRow:NSInteger{width} * 4
                                                                             bitsPerPixel:32];
         REQUIRE(rep != nil);
         return rep;
@@ -519,8 +519,9 @@ TEST_CASE(PREFIX "CTFontDrawGlyphs in flipped context matches CTLineDraw baselin
     size_t dark_ref = 0;
     size_t differing_px = 0;
     for( int i = 0; i < width * height; ++i ) {
-        const uint8_t r_ref = ref_px[i * 4];
-        const uint8_t r_fast = fast_px[i * 4];
+        const ptrdiff_t px_off = ptrdiff_t{i} * 4;
+        const uint8_t r_ref = ref_px[px_off];
+        const uint8_t r_fast = fast_px[px_off];
         if( r_ref < 200 )
             ++dark_ref;
         if( std::abs(static_cast<int>(r_ref) - static_cast<int>(r_fast)) > 8 )
@@ -533,11 +534,11 @@ TEST_CASE(PREFIX "CTFontDrawGlyphs in flipped context matches CTLineDraw baselin
 TEST_CASE(PREFIX "Proactive cross-window prefetch preserves live scroll progress and cancels on reversal")
 {
     // 128 KiB file with 32 KiB window (2048 rows at 16 B/row)
-    std::string data(128 * 1024, '\0');
+    std::string data(size_t{128} * 1024, '\0');
     for( size_t i = 0; i < data.size(); ++i )
         data[i] = static_cast<char>('A' + (i % 26));
 
-    HexContext ctx{data, 32 * 1024};
+    HexContext ctx{data, size_t{32} * 1024};
     auto *const delegate = [[NCHexModeAsyncTestDelegate alloc] initWithBackend:ctx.backend];
     auto *const view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0., 0., 700., 260.)
                                                           backend:ctx.backend
@@ -549,7 +550,7 @@ TEST_CASE(PREFIX "Proactive cross-window prefetch preserves live scroll progress
     {
         // Window [0, 32K) has 2048 rows; prefetch margin is 64 rows below MaxTopRow (~2038).
         // Jump into the lower prefetch margin (row 1980) and scroll down.
-        REQUIRE([view scrollToGlobalBytesOffset:1980 * 16]);
+        REQUIRE([view scrollToGlobalBytesOffset:int64_t{1980} * 16]);
         CHECK_FALSE(delegate.hasPendingMove);
 
         // One line down triggers proactive prefetch before reaching MaxTopRow
@@ -570,7 +571,7 @@ TEST_CASE(PREFIX "Proactive cross-window prefetch preserves live scroll progress
 
     SECTION("Reversing scroll direction cancels in-flight directional prefetch")
     {
-        REQUIRE([view scrollToGlobalBytesOffset:1980 * 16]);
+        REQUIRE([view scrollToGlobalBytesOffset:int64_t{1980} * 16]);
         [view moveDown:nil];
         REQUIRE(delegate.hasPendingMove);
         const size_t reqs_before = delegate.asyncRequestCount;
@@ -608,7 +609,7 @@ TEST_CASE(PREFIX "Boundary scroll coalesces pending rows while async window move
     [view moveDown:nil];
 
     [delegate completePendingMove];
-    CHECK(delegate.lastReportedBytePos == pos_at_boundary + (3 * 16));
+    CHECK(delegate.lastReportedBytePos == pos_at_boundary + (int64_t{3} * 16));
 }
 
 namespace {
@@ -912,11 +913,11 @@ TEST_CASE(PREFIX "Synchronous async-delegate completion advances rows and pages 
 {
     @autoreleasepool {
         // 32 KiB file with 4 KiB window forces multiple window crossings in 16-byte rows.
-        std::string payload(32 * 1024, '\0');
+        std::string payload(size_t{32} * 1024, '\0');
         for( size_t i = 0; i < payload.size(); ++i )
             payload[i] = static_cast<char>('A' + (i % 26));
 
-        HexContext ctx{payload, 4 * 1024};
+        HexContext ctx{payload, size_t{4} * 1024};
         auto *const delegate = [[NCHexModeSyncAsyncDelegate alloc] initWithBackend:ctx.backend];
         auto *const view = [[NCViewerHexModeView alloc] initWithFrame:NSMakeRect(0., 0., 760., 260.)
                                                               backend:ctx.backend

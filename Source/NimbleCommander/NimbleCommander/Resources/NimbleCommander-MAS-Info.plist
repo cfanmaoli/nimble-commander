@@ -71,7 +71,7 @@
 	<string>The access is needed in order to allow you to browse and manage the items in this folder with NC Fork. This application will not use any of your personal data without your actions.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2013-2026 Michael Kazakov.
-Copyright © 2026 The NC Fork contributors.
+Copyright © 2026-2027 The NC Fork contributors.
 All rights reserved.</string>
 	<key>NSPrincipalClass</key>
 	<string>Application</string>

@@ -147,19 +147,6 @@ bool HasFilenameExtension(std::string_view _filename) noexcept
     return !FilenameExtension(_filename).empty();
 }
 
-bool IsArchiveFilename(std::string_view _filename, const nc::config::Config *_config) noexcept
-{
-    const auto ext = FilenameExtension(_filename);
-    if( ext.empty() )
-        return false;
-    if( _config != nullptr && _config->Has("filePanel.general.archivesExtensionsWhitelist") ) {
-        const nc::utility::ExtensionsLowercaseList archive_extensions(
-            _config->GetString("filePanel.general.archivesExtensionsWhitelist"));
-        return archive_extensions.contains(ext);
-    }
-    return nc::panel::IsExtensionInArchivesWhitelist(ext);
-}
-
 NSString *Loc(NSString *_key)
 {
     return [NSBundle.mainBundle localizedStringForKey:_key value:@"" table:nil];
@@ -4322,7 +4309,7 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
                     return;
                 }
             }
-            else if( IsArchiveFilename(item.filename, m_Config) ) {
+            else if( nc::panel::IsArchiveFilenameInWhitelist(item.filename, m_Config) ) {
                 [self openArchiveInOwnerPanel:item];
                 return;
             }

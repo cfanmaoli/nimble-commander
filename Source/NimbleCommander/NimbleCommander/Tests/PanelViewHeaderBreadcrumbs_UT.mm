@@ -396,8 +396,9 @@ CTLineRef InspectCFPtrLineIvar(id _obj, const char *_ivar_name)
 {
     const Ivar ivar = class_getInstanceVariable(object_getClass(_obj), _ivar_name);
     REQUIRE(ivar != nullptr);
-    const auto *ptr = reinterpret_cast<const nc::base::CFPtr<CTLineRef> *>(
-        reinterpret_cast<const char *>((__bridge const void *)_obj) + ivar_getOffset(ivar));
+    const void *const raw = (__bridge const void *)_obj;
+    const auto *ptr =
+        reinterpret_cast<const nc::base::CFPtr<CTLineRef> *>(static_cast<const char *>(raw) + ivar_getOffset(ivar));
     return ptr->get();
 }
 

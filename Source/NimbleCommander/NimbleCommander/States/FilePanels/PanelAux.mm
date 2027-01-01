@@ -18,7 +18,9 @@
 #include "ExternalEditorInfo.h"
 #include <Operations/Copying.h>
 #include <Base/dispatch_cpp.h>
+#include <Base/spinlock.h>
 #include <Utility/StringExtras.h>
+#include <memory>
 #include <ranges>
 
 // TODO: remove this, DI stuff instead
@@ -569,13 +571,79 @@ ops::CopyingOptions MakeDefaultFileMoveOptions()
     return options;
 }
 
+namespace {
+
+struct LiveArchivesWhitelistCache {
+    LiveArchivesWhitelistCache()
+    {
+        Reload();
+        GlobalConfig().ObserveForever(g_ConfigArchivesExtensionsWhiteList, [this] { Reload(); });
+    }
+
+    void Reload() noexcept
+    {
+        try {
+            auto updated = std::make_shared<const utility::ExtensionsLowercaseList>(
+                GlobalConfig().GetString(g_ConfigArchivesExtensionsWhiteList));
+            const std::lock_guard lock{m_Lock};
+            m_List = std::move(updated);
+        } catch( ... ) {
+        }
+    }
+
+    [[nodiscard]] bool Contains(std::string_view _ext) const noexcept
+    {
+        std::shared_ptr<const utility::ExtensionsLowercaseList> snapshot;
+        {
+            const std::lock_guard lock{m_Lock};
+            snapshot = m_List;
+        }
+        return snapshot != nullptr && snapshot->contains(_ext);
+    }
+
+    mutable nc::spinlock m_Lock;
+    std::shared_ptr<const utility::ExtensionsLowercaseList> m_List;
+};
+
+LiveArchivesWhitelistCache &GlobalArchivesWhitelistCache()
+{
+    [[clang::no_destroy]] static LiveArchivesWhitelistCache cache;
+    return cache;
+}
+
+} // namespace
+
 bool IsExtensionInArchivesWhitelist(std::string_view _ext) noexcept
 {
     if( _ext.empty() )
         return false;
-    [[clang::no_destroy]] static const utility::ExtensionsLowercaseList archive_extensions(
-        GlobalConfig().GetString(g_ConfigArchivesExtensionsWhiteList));
-    return archive_extensions.contains(_ext);
+    return GlobalArchivesWhitelistCache().Contains(_ext);
+}
+
+bool IsExtensionInArchivesWhitelist(std::string_view _ext, const nc::config::Config &_config) noexcept
+{
+    if( _ext.empty() )
+        return false;
+    if( &_config == TryGlobalConfig() )
+        return GlobalArchivesWhitelistCache().Contains(_ext);
+    try {
+        if( _config.Has(g_ConfigArchivesExtensionsWhiteList) ) {
+            const utility::ExtensionsLowercaseList list(_config.GetString(g_ConfigArchivesExtensionsWhiteList));
+            return list.contains(_ext);
+        }
+        if( TryGlobalConfig() != nullptr )
+            return GlobalArchivesWhitelistCache().Contains(_ext);
+    } catch( ... ) {
+    }
+    return false;
+}
+
+bool IsArchiveFilenameInWhitelist(std::string_view _filename, const nc::config::Config *_config) noexcept
+{
+    const auto ext = utility::PathManip::Extension(_filename);
+    if( ext.empty() )
+        return false;
+    return _config != nullptr ? IsExtensionInArchivesWhitelist(ext, *_config) : IsExtensionInArchivesWhitelist(ext);
 }
 
 bool ShowQuickLookAsFloatingPanel() noexcept

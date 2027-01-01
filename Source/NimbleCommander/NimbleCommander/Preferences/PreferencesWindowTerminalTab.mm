@@ -325,7 +325,12 @@ NSImage *SmallAppIconForPath(NSString *_path)
           return;
       const std::string normalized = nc::core::NormalizeExternalTerminalPath(fsr);
       const auto inspected = nc::core::InspectExternalTerminalApp(normalized);
-      const std::string target_value = (inspected && inspected->is_system_default) ? std::string{} : normalized;
+      if( !inspected ) {
+          NSBeep();
+          [strong rebuildExternalTerminalPopup];
+          return;
+      }
+      const std::string target_value = inspected->is_system_default ? std::string{} : normalized;
       const std::string prev = strong->m_Config->GetString(nc::core::g_ConfigExternalTerminalPath);
       strong->m_Config->Set(nc::core::g_ConfigExternalTerminalPath, target_value);
       if( prev == target_value )

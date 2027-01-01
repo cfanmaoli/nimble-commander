@@ -211,8 +211,9 @@ CFIndex UTF8ByteOffsetToUTF16Index(std::string_view _utf8, size_t _byte_offset) 
         if( b0 < 0x80 ) {
             ++utf16;
             ++i;
+            continue;
         }
-        else if( (b0 & 0xE0) == 0xC0 ) {
+        if( (b0 & 0xE0) == 0xC0 ) {
             ++utf16;
             i += 2;
         }

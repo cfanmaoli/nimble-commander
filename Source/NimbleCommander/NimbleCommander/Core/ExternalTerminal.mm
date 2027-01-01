@@ -231,7 +231,8 @@ void LaunchAlacritty(const ExternalTerminalApp &_app,
     }
 
     NSURL *const app_url = FileURLForDirectoryPath(_app.bundle_path);
-    NSBundle *const bundle = app_url != nil ? [NSBundle bundleWithURL:app_url] : nil;
+    NSURL *const resolved_url = app_url != nil ? (app_url.URLByResolvingSymlinksInPath ?: app_url) : nil;
+    NSBundle *const bundle = resolved_url != nil ? [NSBundle bundleWithURL:resolved_url] : nil;
     NSURL *const exec_url = bundle.executableURL;
     if( exec_url == nil ) {
         LaunchWithArguments(_app, @[@"--working-directory", dir_ns], true, _parent_window);
@@ -244,6 +245,7 @@ void LaunchAlacritty(const ExternalTerminalApp &_app,
         NSTask *const task = [[NSTask alloc] init];
         task.executableURL = exec_url;
         task.arguments = @[@"msg", @"create-window", @"--working-directory", dir_ns];
+        task.standardInput = [NSFileHandle fileHandleWithNullDevice];
         task.standardOutput = [NSFileHandle fileHandleWithNullDevice];
         task.standardError = [NSFileHandle fileHandleWithNullDevice];
 
@@ -385,9 +387,9 @@ std::string ResolveExternalTerminalPath(std::string_view _configured_path,
                                         std::string_view _system_default_path,
                                         const std::function<bool(std::string_view)> &_exists_fn)
 {
-    const std::string configured = NormalizeExternalTerminalPath(_configured_path);
+    std::string configured = NormalizeExternalTerminalPath(_configured_path);
     if( configured.empty() ) {
-        const std::string fallback = NormalizeExternalTerminalPath(_system_default_path);
+        std::string fallback = NormalizeExternalTerminalPath(_system_default_path);
         if( !fallback.empty() && _exists_fn && _exists_fn(fallback) )
             return fallback;
         return {};
@@ -399,7 +401,7 @@ std::string ResolveExternalTerminalPath(std::string_view _configured_path,
 
 std::string CanonicalExternalTerminalPathKey(std::string_view _path)
 {
-    const std::string normalized = NormalizeExternalTerminalPath(_path);
+    std::string normalized = NormalizeExternalTerminalPath(_path);
     NSURL *const url = FileURLForDirectoryPath(normalized);
     if( url == nil )
         return normalized;

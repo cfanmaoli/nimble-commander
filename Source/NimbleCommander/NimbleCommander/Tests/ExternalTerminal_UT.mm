@@ -253,7 +253,7 @@ TEST_CASE(PREFIX "OpenInTerminal target selection priority across uniform, non-u
     const auto file_b = dir_b / "other.txt";
     std::ofstream{file_a} << "a";
     std::ofstream{file_b} << "b";
-    const auto app_bundle = CreateMockBundle(tmp.directory, "Tool.app", "com.example.tool", "Tool");
+    REQUIRE_FALSE(CreateMockBundle(tmp.directory, "Tool.app", "com.example.tool", "Tool").empty());
 
     const auto native_host = std::make_shared<StubHost>(true);
     const auto remote_host = std::make_shared<StubHost>(false);

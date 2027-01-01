@@ -11,6 +11,7 @@
 #include <cstring>
 #include <limits>
 #include <nc_ripgrep.h>
+#include <tuple>
 #include <xlocale.h>
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
@@ -910,7 +911,7 @@ void ParseTableRowBytesInto(std::span<const uint8_t> _row_bytes,
 
     if( IsUTF16(_dialect.encoding) ) {
         const bool be = (_dialect.encoding == TableEncoding::UTF16BE);
-        const uint16_t delim = static_cast<uint16_t>(_dialect.delimiter);
+        const uint16_t delim = static_cast<unsigned char>(_dialect.delimiter);
         const size_t units = _row_bytes.size() / 2;
         auto read_u16 = [&](size_t _idx) noexcept -> uint16_t {
             const uint8_t b0 = _row_bytes[_idx * 2];
@@ -1138,7 +1139,7 @@ bool ExtractSingleColumnBytes(std::span<const uint8_t> _row_bytes,
 
     if( IsUTF16(_dialect.encoding) ) {
         const bool be = (_dialect.encoding == TableEncoding::UTF16BE);
-        const uint16_t delim = static_cast<uint16_t>(_dialect.delimiter);
+        const uint16_t delim = static_cast<unsigned char>(_dialect.delimiter);
         const size_t units = _row_bytes.size() / 2;
         auto read_u16 = [&](size_t _idx) noexcept -> uint16_t {
             const uint8_t b0 = _row_bytes[_idx * 2];
@@ -1437,7 +1438,7 @@ MakeVFSTableByteSource(const std::shared_ptr<nc::vfs::FileWindow> &_file_window,
             break;
         buf.insert(buf.end(), tmp.data(), tmp.data() + *got);
     }
-    (void)reader->Close();
+    std::ignore = reader->Close();
     return std::make_shared<MemoryTableByteSource>(std::move(buf));
 }
 
@@ -1867,9 +1868,8 @@ std::expected<std::shared_ptr<TableDocument>, Error> TableDocument::Open(std::sh
                 if( dialect.encoding == TableEncoding::UTF8 && *got >= 3 && hdr[0] == 0xEF && hdr[1] == 0xBB &&
                     hdr[2] == 0xBF )
                     dialect.bom_bytes = 3;
-                else if( dialect.encoding == TableEncoding::UTF16LE && hdr[0] == 0xFF && hdr[1] == 0xFE )
-                    dialect.bom_bytes = 2;
-                else if( dialect.encoding == TableEncoding::UTF16BE && hdr[0] == 0xFE && hdr[1] == 0xFF )
+                else if( (dialect.encoding == TableEncoding::UTF16LE && hdr[0] == 0xFF && hdr[1] == 0xFE) ||
+                         (dialect.encoding == TableEncoding::UTF16BE && hdr[0] == 0xFE && hdr[1] == 0xFF) )
                     dialect.bom_bytes = 2;
             }
         }

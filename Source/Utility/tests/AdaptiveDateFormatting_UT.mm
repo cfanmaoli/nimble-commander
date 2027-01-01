@@ -51,7 +51,7 @@ TEST_CASE(PREFIX "Orthodox matches NSDateFormatter across edge dates and caches 
         1719792000, // 2024-07-01 00:00:00 UTC (DST summer)
         now,
         now - 3600,
-        now - 86400 * 10,
+        now - (time_t{86400} * 10),
     };
 
     for( const time_t t : samples ) {
@@ -99,8 +99,8 @@ TEST_CASE(PREFIX "Tiny distinguishes today vs non-today at exact midnight bounda
         today_start + 3661,
         tomorrow_start - 1,
         tomorrow_start,
-        today_start - 86400 * 5,
-        today_start - 86400 * 5 + 43200, // same local day, different hour -> same day bucket
+        today_start - (time_t{86400} * 5),
+        today_start - (time_t{86400} * 5) + 43200, // same local day, different hour -> same day bucket
     };
 
     for( const time_t t : boundary_times ) {

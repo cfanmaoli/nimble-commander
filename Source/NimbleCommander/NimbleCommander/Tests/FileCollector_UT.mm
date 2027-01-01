@@ -10,6 +10,7 @@
 #include <NimbleCommander/States/FilePanels/FilesDraggingSource.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h>
+#include <NimbleCommander/States/FilePanels/PanelAux.h>
 #include <NimbleCommander/States/FilePanels/PanelController.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h>
@@ -88,7 +89,7 @@ constexpr auto g_ConfigJSON = R"({
     },
     "filePanel": {
         "general": {
-            "archivesExtensionsWhitelist": "zip, tar, gz, 7z, rar, zst"
+            "archivesExtensionsWhitelist": "zip, tar, tgz, tbz, tbz2, txz, tzst, gz, 7z, rar, zst"
         },
         "quickSearch": {
             "typingView": true,
@@ -3154,7 +3155,7 @@ TEST_CASE(PREFIX "FileCollectorStorage streaming yyjson parser handles multi-chu
             for( size_t i = 0; i < kUniqueCount; ++i ) {
                 if( i > 0 )
                     ofs << ',';
-                ofs << R"({"added_at":)" << static_cast<int64_t>(1700000000 + i) << R"(,"size":)"
+                ofs << R"({"added_at":)" << (int64_t{1700000000} + static_cast<int64_t>(i)) << R"(,"size":)"
                     << static_cast<uint64_t>(i * 1024ULL) << R"(,"is_dir":)" << ((i % 17 == 0) ? "true" : "false")
                     << R"(,"unknown_item":{"k":"v"},"path":"/Volumes/Data/测试目录_)" << (i % 100)
                     << R"(/file_\"quoted\"_\\slash\\_\t\n_)" << i << R"(.txt"})";
@@ -3201,8 +3202,8 @@ TEST_CASE(PREFIX "FileCollectorStorage streaming yyjson parser handles multi-chu
     {
         const std::vector<std::string> bad_payloads = {
             "",
-            "\xEF\xBB\xBF{\"version\":1,\"active_id\":\"t1\",\"collections\":[{\"id\":\"t1\",\"title\":\"T\",\"items\":"
-            "[]}]}",
+            std::string{"\xEF\xBB\xBF"} +
+                R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[]}]})",
             R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[]}]} trailing)",
             R"({"version":1,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[],}]})",
             R"({"version":1.0,"active_id":"t1","collections":[{"id":"t1","title":"T","items":[]}]})",
@@ -3270,4 +3271,26 @@ TEST_CASE(PREFIX "FileCollectorStorage streaming yyjson parser handles multi-chu
             CHECK(snap->items[0].size == 42);
         }
     }
+}
+
+TEST_CASE(PREFIX "Shared archive whitelist covers tar shorthand extensions and reflects live config updates")
+{
+    nc::config::ConfigImpl cfg{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("bundle.zip", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("BUNDLE.TGZ", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.tbz", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.tbz2", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.txz", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.tzst", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("/dir/sub/.hidden.tgz", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist(".zip", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("plain.txt", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("archive.zip.", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("custom.cbz", &cfg));
+
+    // Mutating the whitelist takes effect immediately without restart.
+    cfg.Set("filePanel.general.archivesExtensionsWhitelist", "zip, cbz");
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("custom.cbz", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("backup.tgz", &cfg));
 }

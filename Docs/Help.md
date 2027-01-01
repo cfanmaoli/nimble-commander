@@ -26,8 +26,8 @@ Below is the compatibility table for current and older releases:
 
 | Versions       | Architecture | Minimum macOS Version  |
 | -------------- | ------------ | ---------------------- |
-| 2.2+           | ARM64        | macOS 14 Sonoma        |
-| 2.0 - 2.1.x    | ARM64        | macOS 13 Ventura       |
+| 2.1.1+         | ARM64        | macOS 14 Sonoma        |
+| 2.0 - 2.1.0    | ARM64        | macOS 13 Ventura       |
 | 1.9.0 - 1.9.3c | x64 & ARM64  | macOS 12 Monterey      |
 | 1.8.0          | x64 & ARM64  | macOS 11 Big Sur       |
 | 1.2.9 - 1.7.0  | x64 & ARM64  | macOS 10.15 Catalina   |
@@ -110,7 +110,7 @@ The proportion between the left and right panels can be changed by either draggi
 
 Each panel is vertically divided into three logical parts:
 
-- Header: contains the path of the current location and the indicator of the sorting mode.
+- Header: contains an interactive breadcrumb path bar (click a segment to jump, or click the empty area to edit paths inline) and the sorting mode indicator.
 - File items: displays a list of the file items in the location of this panel.
 - Footer: shows the filename of the focused item, its size and modification date, the total number of items in the panel, and the free space available on this storage.
 
@@ -174,8 +174,7 @@ The action performed when you press `Return` depends on the type of item:
 
 - For regular folders, it navigates into them.
 - For archive files, it opens the archive and takes you to its root directory.
-- For executable items, it runs the file inside the built-in terminal emulator.
-- For all other items, the default macOS association is used to open them.
+- For all other items (including applications and executables), the default macOS association is used to open them. (To run an executable inside the built-in terminal emulator, use `Execute in Terminal`.)
 
 If you need to open an archive with a non-standard extension (`.xlsx`, `.pak`, etc.), you can force NC Fork to navigate into it instead of opening the item with an external application by using the `Cmd + Down` hotkey or the `Go > Into Folder` menu item.
 
@@ -336,7 +335,7 @@ By default, NC Fork has 5 preconfigured modes, which you can switch using the `V
 
 - `Ctrl + 1` - `Short`: a Brief mode that shows 3 equal-sized columns per panel.
 - `Ctrl + 2` - `Medium`: a Brief mode that uses dynamically sized columns depending on the widths of filenames.
-- `Ctrl + 3` - `Full`: a List mode that shows filename, size, date created, date modified, and date added.
+- `Ctrl + 3` - `Full`: a List mode that shows filename, size, and date modified (additional columns such as creation date, date added, extension, and tags can be enabled in `Settings > Panels > Layout`).
 - `Ctrl + 4` - `Wide`: a List mode that shows two columns: filename and size.
 - `Ctrl + 5` - `Gallery`: a Gallery mode that shows icons and uses two lines to display filenames.
 
@@ -575,8 +574,8 @@ When a file on a writable VFS is modified in an external editor, NC Fork automat
 Currently supported virtual filesystems:
 
 - **Archives and Compressed files**  
-  Supported formats include `ar`, `bz2`, `bzip2`, `cab`, `cpgz`, `cpio`, `gz`, `gzip`, `iso`, `jar`, `lha`, `lz`, `lzma`, `lzo`, `lz4`, `mtree`, `pax`, `rar`, `tar`, `xar`, `xz`, `z`, `zip`, `zst`, and `7z`.
-  Archives are opened read-only; paths inside an archive include a prefix derived from the archive's path.
+  Supported formats include `ar`, `bz2`, `bzip2`, `cab`, `cpgz`, `cpio`, `gz`, `gzip`, `iso`, `jar`, `lha`, `lz`, `lzma`, `lzo`, `lz4`, `mtree`, `pax`, `rar`, `tar`, `tbz`, `tbz2`, `tgz`, `txz`, `tzst`, `xar`, `xz`, `z`, `zip`, `zst`, and `7z`.
+  Local `zip`, `tar`, and unencrypted `7z` archives support transactional in-place editing (adding, overwriting, and deleting entries, with a zero-recompression fast path for ZIP); other archive formats are opened read-only. Paths inside an archive include a prefix derived from the archive's path.
   For full RAR support (solid archives, encrypted headers/payloads, and multi-volume sets), you can install the optional `ncrar-helper` component and manage it in `Preferences > Compression` — see [RarSupport.md](RarSupport.md).
 - **Network protocols**
   - **FTP**: connects to FTP servers (`ftp://` prefix).
@@ -661,11 +660,13 @@ The viewer works with both native and virtual filesystems (for example, viewing 
 For large files, it loads only a small window of data at a time to keep memory usage minimal.
 If a file changes on disk while open, the viewer refreshes automatically; when positioned at the tail of an actively growing file (such as a log), it scrolls automatically to follow new data.
 
-The built-in viewer supports three modes:
+The built-in viewer supports five modes:
 
-- **Text Mode (`Cmd + 1`)**: displays file contents as text using the selected encoding, with syntax highlighting based on the file extension.
-- **Hex Mode (`Cmd + 2`)**: displays file contents in 16-byte rows showing offsets, two 8-byte hex blocks, and decoded text.
+- **Text Mode (`Cmd + 1`)**: displays file contents as text using the selected encoding, with Tree-sitter syntax highlighting based on the file extension.
+- **Hex Mode (`Cmd + 2`)**: displays file contents with a byte-offset ruler, configurable/auto byte columns, decoded text, and a live Data Inspector.
 - **Preview Mode (`Cmd + 3`)**: renders the file using Quick Look.
+- **Archive Mode (`Cmd + 4`)**: displays a summary header and virtualized directory tree for supported archives without unpacking.
+- **Table Mode (`Cmd + 5`)**: renders CSV/TSV files in a virtualized 2D grid with automatic delimiter/encoding detection, frozen headers, numeric-aware sorting, live filtering, and cell search.
 
 The viewer can open embedded inside the active window (replacing the file panels) or as a separate floating window (configurable in `Preferences > Viewer`).
 Open it with `F3` (`Command > Internal Viewer`) and close it with `Esc`.
@@ -681,6 +682,11 @@ Supported shells include `zsh`, `bash`, `csh`, and `tcsh`.
 - Toggle the terminal in the opposite panel with `Opt + Cmd + O` (`View > Show Terminal in Opposite Panel`).
 - Synchronize the terminal's working directory with the active panel via `Opt + Cmd + S` (`View > Sync Terminal Folder with Panel`), or enable automatic folder following in `Settings > Terminal`.
 - Switch keyboard focus between the file panel and the terminal using `Tab` (panel → terminal) and `Ctrl + Tab` (terminal → panel).
+- To open the current folder in an external terminal app (macOS Terminal, iTerm2, Ghostty, Warp, WezTerm, Kitty, Alacritty, Rio, Tabby, Hyper, or a custom `.app`), configure your preferred app in `Settings > Terminal > External Terminal` and use `File > Open in Terminal` or the context menu.
+
+# File Collector & Command Palette
+- **File Collector**: Open the opposite-panel multi-tab File Collector shelf (`View > Show File Collector`, default `Shift + Cmd + B`; add selected items with `Shift + Cmd + K`) to stage files from multiple directories, preview them with `Space`, open files/archives/folders, or drag/copy/move them in a single batch.
+- **Command & Folder Palette**: Press `Cmd + P` for fuzzy command search (including Pinyin initials) or `Ctrl + Cmd + P` for Spotlight-powered folder jumps and quick external-terminal launch.
 
 # Hotkeys
 Below are the default hotkeys, all customizable in `Preferences > Hotkeys`.
@@ -869,6 +875,8 @@ Actions with an empty key column have no default hotkey and can be invoked from 
 | &nbsp; &nbsp; Toggle Text                    | Cmd + 1                   |
 | &nbsp; &nbsp; Toggle Hex                     | Cmd + 2                   |
 | &nbsp; &nbsp; Toggle Preview                 | Cmd + 3                   |
+| &nbsp; &nbsp; Toggle Archive                 | Cmd + 4                   |
+| &nbsp; &nbsp; Toggle Table                   | Cmd + 5                   |
 | &nbsp; &nbsp; Show GoTo                      | Cmd + L                   |
 | &nbsp; &nbsp; Refresh                        | Cmd + R                   |
 
@@ -903,7 +911,7 @@ Rendering and behavior for individual file types depend on the Quick Look extens
 ---
 
 **Q**: Does NC Fork 2.0 run on Intel Macs or macOS 12 Monterey?  
-**A**: No. Starting with version 2.2, NC Fork requires an Apple Silicon (`arm64`) Mac running macOS 14 Sonoma or newer. If you need macOS 13 Ventura support, use version 2.0–2.1.x; if you need Intel (`x64`) or macOS 12 support, use version 1.9.3c from [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases).
+**A**: No. Starting with version 2.1.1, NC Fork requires an Apple Silicon (`arm64`) Mac running macOS 14 Sonoma or newer. If you need macOS 13 Ventura support, use version 2.0–2.1.0; if you need Intel (`x64`) or macOS 12 support, use version 1.9.3c from [GitHub Releases](https://github.com/cfanmaoli/nimble-commander/releases).
 
 ---
 
@@ -913,7 +921,7 @@ Rendering and behavior for individual file types depend on the Quick Look extens
 ---
 
 **Q**: Do you plan to add capabilities to modify existing archives?  
-**A**: There are no plans to add in-place archive modification at the moment unless someone steps up to implement it.
+**A**: Local ZIP, TAR, and unencrypted 7z archives already support transactional editing (adding, replacing, and deleting entries) directly inside file panels, including a zero-recompression fast path for ZIP archives. Other archive formats remain read-only.
 
 ---
 

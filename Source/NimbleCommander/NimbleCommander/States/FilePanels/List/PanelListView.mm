@@ -131,6 +131,9 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
 
     PanelListViewColumnsLayout m_AssignedLayout;
     ThemesManager::ObservationTicket m_ThemeObservation;
+    CGFloat m_LastFittedViewportWidth;
+    bool m_PendingColumnsFit;
+    bool m_IsFittingColumns;
 }
 
 @synthesize dateCreatedFormattingStyle = m_DateCreatedFormattingStyle;
@@ -145,6 +148,9 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
     if( self ) {
         m_IconRepository = &_ir;
         m_UpdatesSinceIconSweep = 0;
+        m_LastFittedViewportWidth = 0.0;
+        m_PendingColumnsFit = false;
+        m_IsFittingColumns = false;
 
         [self calculateItemLayout];
 
@@ -196,17 +202,23 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
             if( const auto strong_self = weak_self )
                 [strong_self onIconUpdated:_slot image:_icon];
         });
-        m_ThemeObservation = NCAppDelegate.me.themesManager.ObserveChanges(
-            ThemesManager::Notifications::FilePanelsList | ThemesManager::Notifications::FilePanelsGeneral,
-            [weak_self] {
-                if( const auto strong_self = weak_self )
-                    [strong_self handleThemeChanges];
-            });
+        if( NCAppDelegate *const app_delegate = NCAppDelegate.me ) {
+            m_ThemeObservation = app_delegate.themesManager.ObserveChanges(
+                ThemesManager::Notifications::FilePanelsList | ThemesManager::Notifications::FilePanelsGeneral,
+                [weak_self] {
+                    if( const auto strong_self = weak_self )
+                        [strong_self handleThemeChanges];
+                });
+        }
 
         [NSNotificationCenter.defaultCenter addObserver:self
                                                selector:@selector(frameDidChange)
                                                    name:NSViewFrameDidChangeNotification
                                                  object:self];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(contentViewFrameDidChange)
+                                                   name:NSViewFrameDidChangeNotification
+                                                 object:m_ScrollView.contentView];
         [NSNotificationCenter.defaultCenter addObserver:self
                                                selector:@selector(dateDidChange:)
                                                    name:NSCalendarDayChangedNotification
@@ -993,9 +1005,55 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     m_AssignedLayout = _layout;
     [self calculateItemLayout];
     [self placeSortIndicator];
-    const bool has_default_primary_width = !_layout.columns.empty() && _layout.columns.front().width < 0;
-    if( has_default_primary_width && m_ScrollView.bounds.size.width > 0.0 )
+    m_PendingColumnsFit = true;
+    [self fitColumnsToViewportIfNeeded];
+}
+
+- (void)fitColumnsToViewportIfNeeded
+{
+    if( m_IsFittingColumns || m_TableView == nil || m_ScrollView == nil )
+        return;
+
+    // Never fight an active user column drag.
+    if( m_TableView.headerView != nil && m_TableView.headerView.resizedColumn >= 0 )
+        return;
+
+    const CGFloat viewport_width = m_ScrollView.contentView.bounds.size.width;
+    if( viewport_width <= 0.0 )
+        return;
+
+    const bool viewport_width_changed = std::abs(viewport_width - m_LastFittedViewportWidth) > 0.5;
+    if( !m_PendingColumnsFit && !viewport_width_changed )
+        return;
+
+    NSArray<NSTableColumn *> *const columns = m_TableView.tableColumns;
+    if( columns.count == 0 ) {
+        m_LastFittedViewportWidth = viewport_width;
+        m_PendingColumnsFit = false;
+        return;
+    }
+
+    const CGFloat spacing = m_TableView.intercellSpacing.width;
+    CGFloat total_width = 0.0;
+    bool can_grow = false;
+    for( NSTableColumn *const col in columns ) {
+        total_width += col.width + spacing;
+        if( (col.resizingMask & NSTableColumnAutoresizingMask) != 0 && col.width + 0.5 < col.maxWidth )
+            can_grow = true;
+    }
+
+    const bool underfilled = (total_width + 0.5 < viewport_width) && can_grow;
+    const bool should_fit = m_PendingColumnsFit || underfilled;
+
+    m_LastFittedViewportWidth = viewport_width;
+    m_PendingColumnsFit = false;
+
+    if( should_fit ) {
+        m_IsFittingColumns = true;
         [m_TableView sizeToFit];
+        m_IsFittingColumns = false;
+        [m_TableView.headerView setNeedsDisplay:true];
+    }
 }
 
 - (void)onDataSortingHasChanged
@@ -1157,8 +1215,20 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
         [m_ScrollView.contentView setBoundsOrigin:_rc.origin];
 }
 
+- (void)layout
+{
+    [super layout];
+    [self fitColumnsToViewportIfNeeded];
+}
+
 - (void)frameDidChange
 {
+    [self notifyLastColumnToRedraw];
+}
+
+- (void)contentViewFrameDidChange
+{
+    [self fitColumnsToViewportIfNeeded];
     [self notifyLastColumnToRedraw];
 }
 
@@ -1211,6 +1281,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
         const auto t = std::ranges::find_if(layout.columns, [&](const auto &_i) { return _i.kind == kind; });
 
+        bool added = false;
         if( t != std::end(layout.columns) ) {
             layout.columns.erase(t);
         }
@@ -1218,9 +1289,17 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
             PanelListViewColumnsLayout::Column c;
             c.kind = kind;
             layout.columns.emplace_back(c);
+            added = true;
         }
 
         self.columnsLayout = layout;
+        if( added ) {
+            if( NSTableColumn *const tc = [self columnByType:kind] ) {
+                const NSInteger idx = [m_TableView.tableColumns indexOfObject:tc];
+                if( idx != NSNotFound )
+                    [m_TableView scrollColumnToVisible:idx];
+            }
+        }
         [self.panelView notifyAboutPresentationLayoutChange];
     }
 }

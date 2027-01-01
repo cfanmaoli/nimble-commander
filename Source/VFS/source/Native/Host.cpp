@@ -483,7 +483,8 @@ struct NativeHost::DirectoryCache : std::enable_shared_from_this<NativeHost::Dir
         const CFIndex max_utf8 = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
         std::string out(static_cast<size_t>(max_utf8), '\0');
         if( CFStringGetCString(mut, out.data(), max_utf8, kCFStringEncodingUTF8) ) {
-            out.resize(std::strlen(out.c_str()));
+            if( const size_t nul = out.find('\0'); nul != std::string::npos )
+                out.resize(nul);
             return out;
         }
         return std::string(_utf8);

@@ -350,11 +350,11 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
         }
         new_watch->stream = stream;
 
-        bool duplicate = false;
+        std::shared_ptr<WatchData> duplicate_watch;
         {
             const auto lock = std::lock_guard{m_Lock};
             if( const auto it = m_Watches.find(dir_path); it != m_Watches.end() ) {
-                duplicate = true;
+                duplicate_watch = std::move(new_watch);
                 const std::lock_guard handlers_lock{it->second->handlers_mutex};
                 _attach(*it->second, ticket);
                 m_TicketToPath.emplace(ticket, dir_path);
@@ -364,10 +364,10 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
                 m_TicketToPath.emplace(ticket, dir_path);
             }
         }
-        if( duplicate ) {
-            new_watch->cancelled.store(true, std::memory_order_release);
+        if( duplicate_watch ) {
+            duplicate_watch->cancelled.store(true, std::memory_order_release);
             if( m_TeardownQueue != nullptr ) {
-                auto *const holder = new std::shared_ptr<WatchData>(std::move(new_watch));
+                auto *const holder = new std::shared_ptr<WatchData>(std::move(duplicate_watch));
                 dispatch_async_f(
                     m_TeardownQueue, holder, +[](void *_raw) {
                         const std::unique_ptr<std::shared_ptr<WatchData>> watch{
@@ -380,7 +380,7 @@ uint64_t FSEventsDirUpdateImpl::AddWatchPathImpl(std::string_view _path,
             }
             else {
                 StopAndReleaseStream(stream);
-                new_watch->stream = nullptr;
+                duplicate_watch->stream = nullptr;
             }
         }
         started = true;

@@ -2341,7 +2341,7 @@ struct BackgroundFileOpener {
                 return;
             }
 
-            [strong_self commitRefresh:*opener targetMode:*pending->mode];
+            [strong_self commitRefresh:*opener targetMode:pending->mode];
             [strong_self syncSearchUIForCurrentMode];
             if( pending->initial_position )
                 strong_self->m_View.verticalPositionInBytes = *pending->initial_position;

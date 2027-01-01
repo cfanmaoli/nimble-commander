@@ -553,7 +553,7 @@ private class CloseTabButton: NSButton {
     func resetHoverState() {
         setHoverHighlighted(false)
     }
-    
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
@@ -1752,7 +1752,7 @@ public class NCPanelTabBarView: NSView,
     @objc public func overflowTabsButton() -> NSButton? {
         return overflowTabsButtonView
     }
-    
+
     @objc public func addTabButton() -> NSButton? {
         return addTabPlusButton
     }

@@ -40,7 +40,6 @@ private:
         NotStarted,
         Pending,
         Authorized,
-        Denied,
     };
 
     struct PendingNotification {

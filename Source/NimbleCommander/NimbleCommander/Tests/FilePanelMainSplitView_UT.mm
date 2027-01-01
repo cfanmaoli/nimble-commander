@@ -4,6 +4,7 @@
 #include <Config/NonPersistentOverwritesStorage.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
+#include <NimbleCommander/States/FilePanels/List/Layout.h>
 #include <NimbleCommander/States/FilePanels/List/PanelListView.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/PanelView.h>
@@ -657,5 +658,272 @@ TEST_CASE("NCPanelFilenameHoverController places bubble below cursor and flips a
         CHECK(NSMinX(frame) == NSMinX(visible));
         CHECK(NSMaxY(frame) == 478.0);
         CHECK(NSContainsRect(visible, frame));
+    }
+}
+
+namespace {
+
+class StubIconRepository final : public nc::vfsicon::IconRepository
+{
+public:
+    bool IsValidSlot(SlotKey) const override { return false; }
+    NSImage *AvailableIconForSlot(SlotKey) const override { return nil; }
+    NSImage *AvailableIconForListingItem(const VFSListingItem &) const override { return nil; }
+    SlotKey Register(const VFSListingItem &) override { return InvalidKey; }
+    std::vector<SlotKey> AllSlots() const override { return {}; }
+    void Unregister(SlotKey) override {}
+    void ScheduleIconProduction(SlotKey, const VFSListingItem &) override {}
+    void SetUpdateCallback(std::function<void(SlotKey, NSImage *)>) override {}
+    void SetPxSize(int) override {}
+};
+
+nc::panel::PanelListViewColumnsLayout
+MakeListColumnsLayout(std::initializer_list<std::pair<nc::panel::PanelListViewColumns, short>> _cols)
+{
+    nc::panel::PanelListViewColumnsLayout layout;
+    for( const auto &[kind, width] : _cols ) {
+        nc::panel::PanelListViewColumnsLayout::Column c;
+        c.kind = kind;
+        c.width = width;
+        layout.columns.emplace_back(c);
+    }
+    return layout;
+}
+
+int TotalLayoutWidth(const nc::panel::PanelListViewColumnsLayout &_layout)
+{
+    int sum = 0;
+    for( const auto &c : _layout.columns )
+        sum += c.width;
+    return sum;
+}
+
+NSTableView *FindNestedTableView(NSView *_root)
+{
+    if( [_root isKindOfClass:NSTableView.class] )
+        return static_cast<NSTableView *>(_root);
+    for( NSView *const sub in _root.subviews ) {
+        if( NSTableView *const found = FindNestedTableView(sub) )
+            return found;
+    }
+    return nil;
+}
+
+} // namespace
+
+TEST_CASE("NCPanelListView fills trailing viewport gap after startup restore, layout switch, and resize")
+{
+    using Col = nc::panel::PanelListViewColumns;
+    SplitViewFixture f;
+    StubIconRepository icons;
+
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        SECTION("Saved narrower explicit widths expand primary column when panel grows from 100pt startup frame")
+        {
+            NSWindow *const window =
+                [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 677, 400)
+                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                              backing:NSBackingStoreBuffered
+                                                defer:false];
+            window.releasedWhenClosed = false;
+
+            // Matches AppDelegate+MainWindowCreation allocating PanelView at 100x100 before attaching to window.
+            NCPanelListView *const list_view = [[NCPanelListView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
+                                                                       iconRepository:icons];
+            list_view.translatesAutoresizingMaskIntoConstraints = false;
+            list_view.columnsLayout = MakeListColumnsLayout({
+                {Col::Filename, 366},
+                {Col::Size, 90},
+                {Col::DateModified, 90},
+            });
+
+            [window.contentView addSubview:list_view];
+            [NSLayoutConstraint activateConstraints:@[
+                [list_view.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor],
+                [list_view.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor],
+                [list_view.topAnchor constraintEqualToAnchor:window.contentView.topAnchor],
+                [list_view.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor],
+            ]];
+            [window.contentView layoutSubtreeIfNeeded];
+
+            auto after_launch = list_view.columnsLayout;
+            REQUIRE(after_launch.columns.size() == 3);
+            CHECK(after_launch.columns[0].width == 497);
+            CHECK(after_launch.columns[1].width == 90);
+            CHECK(after_launch.columns[2].width == 90);
+            CHECK(TotalLayoutWidth(after_launch) == 677);
+
+            // Subsequent window resizes (wider, narrower, back) keep filling the viewport with zero trailing gap.
+            [window setContentSize:NSMakeSize(800, 400)];
+            [window.contentView layoutSubtreeIfNeeded];
+            auto wider = list_view.columnsLayout;
+            CHECK(wider.columns[0].width == 620);
+            CHECK(wider.columns[1].width == 90);
+            CHECK(wider.columns[2].width == 90);
+            CHECK(TotalLayoutWidth(wider) == 800);
+
+            [window setContentSize:NSMakeSize(520, 400)];
+            [window.contentView layoutSubtreeIfNeeded];
+            auto narrower = list_view.columnsLayout;
+            CHECK(narrower.columns[0].width == 340);
+            CHECK(narrower.columns[1].width == 90);
+            CHECK(narrower.columns[2].width == 90);
+            CHECK(TotalLayoutWidth(narrower) == 520);
+
+            [window setContentSize:NSMakeSize(677, 400)];
+            [window.contentView layoutSubtreeIfNeeded];
+            auto restored = list_view.columnsLayout;
+            CHECK(restored.columns[0].width == 497);
+            CHECK(TotalLayoutWidth(restored) == 677);
+
+            [window close];
+        }
+
+        SECTION("Default primary width (-1) set at zero frame fits cleanly once laid out in narrow or wide viewport")
+        {
+            for( const CGFloat target_width : {300.0, 677.0} ) {
+                NSWindow *const window =
+                    [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, target_width, 400)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:false];
+                window.releasedWhenClosed = false;
+
+                NCPanelListView *const list_view = [[NCPanelListView alloc] initWithFrame:NSZeroRect
+                                                                           iconRepository:icons];
+                list_view.translatesAutoresizingMaskIntoConstraints = false;
+                list_view.columnsLayout = MakeListColumnsLayout({
+                    {Col::Filename, -1},
+                    {Col::Size, -1},
+                    {Col::DateModified, -1},
+                });
+
+                [window.contentView addSubview:list_view];
+                [NSLayoutConstraint activateConstraints:@[
+                    [list_view.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor],
+                    [list_view.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor],
+                    [list_view.topAnchor constraintEqualToAnchor:window.contentView.topAnchor],
+                    [list_view.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor],
+                ]];
+                [window.contentView layoutSubtreeIfNeeded];
+
+                const auto layout = list_view.columnsLayout;
+                REQUIRE(layout.columns.size() == 3);
+                CHECK(TotalLayoutWidth(layout) == static_cast<int>(target_width));
+
+                [window close];
+            }
+        }
+
+        SECTION("Layout switch, adding/removing columns via header menu, and manual resize preservation")
+        {
+            NSWindow *const window =
+                [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 667, 400)
+                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                              backing:NSBackingStoreBuffered
+                                                defer:false];
+            window.releasedWhenClosed = false;
+
+            NCPanelListView *const list_view = [[NCPanelListView alloc] initWithFrame:NSMakeRect(0, 0, 667, 400)
+                                                                       iconRepository:icons];
+            list_view.translatesAutoresizingMaskIntoConstraints = false;
+            [window.contentView addSubview:list_view];
+            [NSLayoutConstraint activateConstraints:@[
+                [list_view.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor],
+                [list_view.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor],
+                [list_view.topAnchor constraintEqualToAnchor:window.contentView.topAnchor],
+                [list_view.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor],
+            ]];
+            [window.contentView layoutSubtreeIfNeeded];
+
+            NSTableView *const table = FindNestedTableView(list_view);
+            REQUIRE(table != nil);
+            REQUIRE(table.headerView != nil);
+
+            // Start with 3 columns filling 100% of the 667pt viewport (487 + 90 + 90 = 667).
+            list_view.columnsLayout = MakeListColumnsLayout({
+                {Col::Filename, 487},
+                {Col::Size, 90},
+                {Col::DateModified, 90},
+            });
+            CHECK(TotalLayoutWidth(list_view.columnsLayout) == 667);
+
+            auto toggle_column = [&](NSString *_ident) {
+                NSMenu *const menu = [list_view columnsSelectionMenu];
+                NSMenuItem *target_item = nil;
+                for( NSMenuItem *const item in menu.itemArray ) {
+                    if( [item.identifier isEqualToString:_ident] ) {
+                        target_item = item;
+                        break;
+                    }
+                }
+                REQUIRE(target_item != nil);
+                [NSApp sendAction:target_item.action to:list_view from:target_item];
+                [window.contentView layoutSubtreeIfNeeded];
+            };
+
+            // Adding Date Created ('C', default 86pt) shrinks Name (487 -> 401) so the new column is visible in header.
+            toggle_column(@"C");
+            auto after_created = list_view.columnsLayout;
+            REQUIRE(after_created.columns.size() == 4);
+            CHECK(after_created.columns[0].width == 401);
+            CHECK(after_created.columns[1].width == 90);
+            CHECK(after_created.columns[2].width == 90);
+            CHECK(after_created.columns[3].kind == Col::DateCreated);
+            CHECK(TotalLayoutWidth(after_created) == 667);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:3]));
+
+            // Adding Extension ('G', default 60pt) shrinks Name (401 -> 341) so all 5 columns are visible in header.
+            toggle_column(@"G");
+            auto after_ext = list_view.columnsLayout;
+            REQUIRE(after_ext.columns.size() == 5);
+            CHECK(after_ext.columns[0].width == 341);
+            CHECK(after_ext.columns[4].kind == Col::Extension);
+            CHECK(TotalLayoutWidth(after_ext) == 667);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:4]));
+
+            // Removing Extension expands Name back (341 -> 401) with zero trailing blank gap.
+            toggle_column(@"G");
+            auto after_remove = list_view.columnsLayout;
+            REQUIRE(after_remove.columns.size() == 4);
+            CHECK(after_remove.columns[0].width == 401);
+            CHECK(TotalLayoutWidth(after_remove) == 667);
+
+            // Applying a layout saved from a wider monitor fits Name to current viewport instead of hiding columns.
+            list_view.columnsLayout = MakeListColumnsLayout({
+                {Col::Filename, 700},
+                {Col::Size, 90},
+                {Col::DateModified, 90},
+            });
+            auto fitted_wide = list_view.columnsLayout;
+            CHECK(fitted_wide.columns[0].width == 487);
+            CHECK(TotalLayoutWidth(fitted_wide) == 667);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:2]));
+
+            // Manual column widening (horizontal scroll) and narrowing survive layout passes at unchanged width.
+            table.tableColumns.firstObject.width = 700;
+            list_view.needsLayout = true;
+            [window.contentView layoutSubtreeIfNeeded];
+            CHECK(list_view.columnsLayout.columns[0].width == 700);
+
+            table.tableColumns.firstObject.width = 350;
+            list_view.needsLayout = true;
+            [window.contentView layoutSubtreeIfNeeded];
+            CHECK(list_view.columnsLayout.columns[0].width == 350);
+
+            // In a narrow viewport where min widths overflow, adding a column clamps Name to minWidth and scrolls it
+            // into view in the header bar.
+            [window setContentSize:NSMakeSize(300, 400)];
+            [window.contentView layoutSubtreeIfNeeded];
+            toggle_column(@"C"); // adds DateCreated -> 100 + 90 + 90 + 86 = 366 > 300
+            auto narrow_added = list_view.columnsLayout;
+            REQUIRE(narrow_added.columns.size() == 4);
+            CHECK(narrow_added.columns[0].width == 100);
+            CHECK(NSContainsRect(table.headerView.visibleRect, [table.headerView headerRectOfColumn:3]));
+
+            [window close];
+        }
     }
 }

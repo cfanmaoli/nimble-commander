@@ -126,10 +126,10 @@ bool WriteAll(int _fd, std::string_view _data) noexcept
     return true;
 }
 
-constexpr size_t kWriteBufferBytes = 256 * 1024;
-constexpr size_t kReadChunkBytes = 2 * 1024 * 1024;
-constexpr size_t kMaxSingleValueBytes = 64 * 1024 * 1024;
-constexpr size_t kItemPoolBytes = 64 * 1024;
+constexpr size_t kWriteBufferBytes = size_t{256} * 1024;
+constexpr size_t kReadChunkBytes = size_t{2} * 1024 * 1024;
+constexpr size_t kMaxSingleValueBytes = size_t{64} * 1024 * 1024;
+constexpr size_t kItemPoolBytes = size_t{64} * 1024;
 
 class BufferedFdWriter
 {
