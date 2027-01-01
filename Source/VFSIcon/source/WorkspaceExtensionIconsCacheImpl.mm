@@ -14,14 +14,18 @@ namespace {
 
 constexpr size_t g_MaxExtensionIconsCacheSize = 4096;
 
-std::string LowercaseAscii(std::string_view _str)
+std::string_view LowercaseExtToBuffer(std::string_view _str, char (&_stack_buf)[64], std::string &_heap_buf)
 {
-    std::string out(_str);
-    for( char &c : out ) {
-        if( c >= 'A' && c <= 'Z' )
-            c = static_cast<char>(c + ('a' - 'A'));
+    char *dst = _stack_buf;
+    if( _str.size() > sizeof(_stack_buf) ) {
+        _heap_buf.resize(_str.size());
+        dst = _heap_buf.data();
     }
-    return out;
+    for( size_t i = 0; i != _str.size(); ++i ) {
+        const char c = _str[i];
+        dst[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+    }
+    return std::string_view{dst, _str.size()};
 }
 
 } // namespace
@@ -69,27 +73,37 @@ void WorkspaceExtensionIconsCacheImpl::PrewarmGenericIconsAsync()
     });
 }
 
-NSImage *WorkspaceExtensionIconsCacheImpl::CachedIconForExtension(const std::string &_extension) const
+NSImage *WorkspaceExtensionIconsCacheImpl::CachedIconForExtension(std::string_view _extension) const
 {
     return CachedIconForExtension(_extension, detail::IconBucketPixelSize(0));
 }
 
-NSImage *WorkspaceExtensionIconsCacheImpl::CachedIconForExtension(const std::string &_extension,
-                                                                  int _icon_px_size) const
+NSImage *WorkspaceExtensionIconsCacheImpl::CachedIconForExtension(std::string_view _extension, int _icon_px_size) const
 {
-    return Find_Locked(_extension, detail::IconSizeBucketIndex(_icon_px_size));
+    return Find_Locked(_extension, detail::IconSizeBucketIndex(_icon_px_size), false);
 }
 
-NSImage *WorkspaceExtensionIconsCacheImpl::Find_Locked(const std::string &_extension, size_t _bucket) const
+NSImage *WorkspaceExtensionIconsCacheImpl::ExactCachedIconForExtension(std::string_view _extension,
+                                                                       int _icon_px_size) const
+{
+    return Find_Locked(_extension, detail::IconSizeBucketIndex(_icon_px_size), true);
+}
+
+NSImage *
+WorkspaceExtensionIconsCacheImpl::Find_Locked(std::string_view _extension, size_t _bucket, bool _exact_only) const
 {
     if( _extension.empty() )
         return nil;
 
-    const std::string key = LowercaseAscii(_extension);
+    char stack_buf[64];
+    std::string heap_buf;
+    const std::string_view key = LowercaseExtToBuffer(_extension, stack_buf, heap_buf);
     const auto lock = std::lock_guard{m_Lock};
     if( const auto i = m_Icons.find(key); i != end(m_Icons) ) {
         if( i->second.icons[_bucket].has_value() )
             return *i->second.icons[_bucket];
+        if( _exact_only )
+            return nil;
         for( size_t b = _bucket + 1; b < kSizeBuckets; ++b )
             if( i->second.icons[b].has_value() && *i->second.icons[b] != nil )
                 return *i->second.icons[b];
@@ -100,21 +114,24 @@ NSImage *WorkspaceExtensionIconsCacheImpl::Find_Locked(const std::string &_exten
     return nil;
 }
 
-void WorkspaceExtensionIconsCacheImpl::Commit_Locked(const std::string &_extension, size_t _bucket, NSImage *_image)
+void WorkspaceExtensionIconsCacheImpl::Commit_Locked(std::string_view _lowercase_key, size_t _bucket, NSImage *_image)
 {
-    const std::string key = LowercaseAscii(_extension);
     const auto lock = std::lock_guard{m_Lock};
-    if( m_Icons.size() >= g_MaxExtensionIconsCacheSize && !m_Icons.contains(key) )
+    if( const auto it = m_Icons.find(_lowercase_key); it != m_Icons.end() ) {
+        it->second.icons[_bucket] = _image;
+        return;
+    }
+    if( m_Icons.size() >= g_MaxExtensionIconsCacheSize )
         m_Icons.clear();
-    m_Icons[key].icons[_bucket] = _image;
+    m_Icons[std::string{_lowercase_key}].icons[_bucket] = _image;
 }
 
-NSImage *WorkspaceExtensionIconsCacheImpl::IconForExtension(const std::string &_extension)
+NSImage *WorkspaceExtensionIconsCacheImpl::IconForExtension(std::string_view _extension)
 {
     return IconForExtension(_extension, detail::IconBucketPixelSize(0));
 }
 
-NSImage *WorkspaceExtensionIconsCacheImpl::IconForExtension(const std::string &_extension, int _icon_px_size)
+NSImage *WorkspaceExtensionIconsCacheImpl::IconForExtension(std::string_view _extension, int _icon_px_size)
 {
     Log::Trace("IconForExtension() called for '{}', px={}", _extension, _icon_px_size);
 
@@ -122,7 +139,9 @@ NSImage *WorkspaceExtensionIconsCacheImpl::IconForExtension(const std::string &_
         return nil;
 
     const size_t bucket = detail::IconSizeBucketIndex(_icon_px_size);
-    const std::string key = LowercaseAscii(_extension);
+    char stack_buf[64];
+    std::string heap_buf;
+    const std::string_view key = LowercaseExtToBuffer(_extension, stack_buf, heap_buf);
     {
         const auto lock = std::lock_guard{m_Lock};
         if( const auto i = m_Icons.find(key); i != m_Icons.end() && i->second.icons[bucket].has_value() ) {

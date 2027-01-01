@@ -66,6 +66,12 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     NSString *m_Filename;
     NSImage *m_Icon;
     NSMutableAttributedString *m_AttrString;
+    NSFont *m_BuiltFont;
+    NSColor *m_BuiltTextColor;
+    PanelViewFilenameTrimming m_BuiltTrimmingMode;
+    nc::panel::data::QuickSearchHighlight m_BuiltHighlight;
+    bool m_BuiltIsSymlink;
+    bool m_BuiltPresentationValid;
     std::vector<nc::utility::Tags::Tag> m_Tags; // Consider a small vector of some sort
     NSTrackingArea *m_HoverTrackingArea;
     bool m_PermitFieldRenaming;
@@ -86,8 +92,17 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     self = [super initWithFrame:NSRect()];
     if( self ) {
         m_PermitFieldRenaming = false;
+        m_BuiltTrimmingMode = PanelViewFilenameTrimming::Middle;
+        m_BuiltIsSymlink = false;
+        m_BuiltPresentationValid = false;
     }
     return self;
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    m_BuiltPresentationValid = false;
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *) [[maybe_unused]] _theEvent
@@ -106,10 +121,31 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 {
     const bool name_changed = (m_Filename != _filename) && ![m_Filename isEqualToString:_filename];
     const bool tags_changed = !std::ranges::equal(m_Tags, _tags);
-    if( name_changed || tags_changed )
+    if( name_changed || tags_changed ) {
         [NCPanelFilenameHoverController.shared cancelForAnchorView:self];
-    m_Filename = _filename;
-    m_Tags.assign(_tags.begin(), _tags.end());
+        if( name_changed ) {
+            m_Filename = _filename;
+            m_BuiltPresentationValid = false;
+        }
+        if( tags_changed )
+            m_Tags.assign(_tags.begin(), _tags.end());
+        [self buildPresentation];
+        return;
+    }
+
+    PanelListViewRowView *const row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
+    if( !row_view )
+        return;
+    NSFont *const font = row_view.listView.font;
+    NSColor *const text_color = row_view.rowTextColor;
+    const auto tm = GetCurrentFilenamesTrimmingMode();
+    const auto highlight = row_view.qsHighlight;
+    const bool is_symlink = row_view.item && row_view.item.IsSymlink();
+    if( m_BuiltPresentationValid && m_AttrString != nil && m_BuiltFont == font &&
+        (m_BuiltTextColor == text_color || [m_BuiltTextColor isEqual:text_color]) && m_BuiltTrimmingMode == tm &&
+        m_BuiltHighlight == highlight && m_BuiltIsSymlink == is_symlink ) {
+        return;
+    }
     [self buildPresentation];
 }
 
@@ -178,29 +214,45 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
 - (void)buildPresentation
 {
-    PanelListViewRowView *row_view = static_cast<PanelListViewRowView *>(self.superview);
+    PanelListViewRowView *const row_view = nc::objc_cast<PanelListViewRowView>(self.superview);
     if( !row_view )
         return;
 
+    NSFont *const font = row_view.listView.font;
+    NSColor *const text_color = row_view.rowTextColor;
     const auto tm = GetCurrentFilenamesTrimmingMode();
-    NSDictionary *attrs = @{
-        NSFontAttributeName: row_view.listView.font,
-        NSForegroundColorAttributeName: row_view.rowTextColor,
-        NSParagraphStyleAttributeName: ParagraphStyle(tm)
-    };
-    m_AttrString = [[NSMutableAttributedString alloc] initWithString:m_Filename attributes:attrs];
-
     const auto highlight = row_view.qsHighlight;
-    if( !highlight.empty() ) {
-        const auto fn_len = static_cast<size_t>(m_Filename.length);
-        const auto hl = highlight.unpack();
-        for( size_t i = 0; i != hl.count; ++i ) {
-            if( hl.segments[i].offset < fn_len && hl.segments[i].offset + hl.segments[i].length <= fn_len ) {
-                const auto range = NSMakeRange(hl.segments[i].offset, hl.segments[i].length);
-                [m_AttrString addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:range];
+    const bool is_symlink = row_view.item && row_view.item.IsSymlink();
+    if( !m_BuiltPresentationValid || m_AttrString == nil || m_BuiltFont != font ||
+        (m_BuiltTextColor != text_color && ![m_BuiltTextColor isEqual:text_color]) || m_BuiltTrimmingMode != tm ||
+        m_BuiltHighlight != highlight ) {
+        NSDictionary *const attrs = @{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: text_color,
+            NSParagraphStyleAttributeName: ParagraphStyle(tm)
+        };
+        m_AttrString = [[NSMutableAttributedString alloc] initWithString:(m_Filename ?: @"") attributes:attrs];
+
+        if( !highlight.empty() ) {
+            const auto fn_len = static_cast<size_t>(m_Filename.length);
+            const auto hl = highlight.unpack();
+            for( size_t i = 0; i != hl.count; ++i ) {
+                if( hl.segments[i].offset < fn_len && hl.segments[i].offset + hl.segments[i].length <= fn_len ) {
+                    const auto range = NSMakeRange(hl.segments[i].offset, hl.segments[i].length);
+                    [m_AttrString addAttribute:NSUnderlineStyleAttributeName
+                                         value:@(NSUnderlineStyleSingle)
+                                         range:range];
+                }
             }
         }
+
+        m_BuiltFont = font;
+        m_BuiltTextColor = text_color;
+        m_BuiltTrimmingMode = tm;
+        m_BuiltHighlight = highlight;
+        m_BuiltPresentationValid = true;
     }
+    m_BuiltIsSymlink = is_symlink;
 
     [self setNeedsDisplay:true];
 }

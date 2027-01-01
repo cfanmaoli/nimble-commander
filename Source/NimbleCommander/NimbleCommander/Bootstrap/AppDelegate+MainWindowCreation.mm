@@ -120,6 +120,12 @@ static std::vector<std::string> CommaSeparatedStrings(const nc::config::Config &
     return ext_cache;
 }
 
+- (const std::shared_ptr<nc::vfsicon::WorkspaceIconsCacheImpl> &)workspaceIconsCache
+{
+    [[clang::no_destroy]] static const auto ws_cache = std::make_shared<nc::vfsicon::WorkspaceIconsCacheImpl>();
+    return ws_cache;
+}
+
 - (void)prewarmIconsAsync
 {
     self.extensionIconsCache->PrewarmGenericIconsAsync();
@@ -128,7 +134,7 @@ static std::vector<std::string> CommaSeparatedStrings(const nc::config::Config &
 - (std::unique_ptr<nc::vfsicon::IconRepository>)allocateIconRepository
 {
     [[clang::no_destroy]] static const auto ql_cache = std::make_shared<nc::vfsicon::QLThumbnailsCacheImpl>();
-    [[clang::no_destroy]] static const auto ws_cache = std::make_shared<nc::vfsicon::WorkspaceIconsCacheImpl>();
+    const auto &ws_cache = self.workspaceIconsCache;
     const auto &ext_cache = self.extensionIconsCache;
     [[clang::no_destroy]] static const auto brief_storage = std::make_shared<nc::utility::BriefOnDiskStorageImpl>(
         nc::base::CommonPaths::AppTemporaryDirectory(), nc::utility::GetBundleID() + ".ico");
@@ -180,7 +186,9 @@ static std::vector<std::string> CommaSeparatedStrings(const nc::config::Config &
         return [[NCPanelGalleryView alloc] initWithFrame:_rc
                                           iconRepository:_icon_repo
                                                    UTIDB:NCAppDelegate.me.utiDB
-                                             QLVFSBridge:NCAppDelegate.me.QLVFSBridge];
+                                             QLVFSBridge:NCAppDelegate.me.QLVFSBridge
+                                     extensionIconsCache:NCAppDelegate.me.extensionIconsCache
+                                     workspaceIconsCache:NCAppDelegate.me.workspaceIconsCache];
     };
 
     const auto pv_rect = NSMakeRect(0, 0, 100, 100);

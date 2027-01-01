@@ -57,6 +57,7 @@
 #include <NimbleCommander/Core/Theming/SystemThemeDetector.h>
 #include <NimbleCommander/Core/Theming/ThemesManager.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
+#include <NimbleCommander/Core/UserNotificationsCenter.h>
 #include <NimbleCommander/Core/VFSInstanceManagerImpl.h>
 #include <NimbleCommander/States/MainWindow.h>
 #include <NimbleCommander/States/MainWindowController.h>
@@ -367,14 +368,14 @@ static NCAppDelegate *g_Me = nil;
 
     RegisterAvailableVFS();
 
-    // Init themes manager
-    m_ThemesManager = std::make_unique<nc::ThemesManager>(GlobalConfig(), g_ConfigSelectedTheme, g_ConfigThemes, true);
+    // Init themes manager with current system appearance so Theme is constructed once at launch.
+    m_ThemesManager = std::make_unique<nc::ThemesManager>(
+        GlobalConfig(), g_ConfigSelectedTheme, g_ConfigThemes, true, m_SystemThemeDetector->SystemAppearance());
     // also hook up the appearance change notification with the global application appearance
     auto update_tm_appearance = [self] {
         m_ThemesManager->NotifyAboutSystemAppearanceChange(m_SystemThemeDetector->SystemAppearance());
     };
     auto update_app_appearance = [self] { [NSApp setAppearance:m_ThemesManager->SelectedTheme()->Appearance()]; };
-    update_tm_appearance();
     update_app_appearance();
     // observe forever
     [[clang::no_destroy]] static auto token =
@@ -501,19 +502,20 @@ static NCAppDelegate *g_Me = nil;
     NSApp.servicesProvider = self;
     [NSApp registerServicesMenuSendTypes:@[NSPasteboardTypeFileURL]
                              returnTypes:@[]]; // pasteboard types provided by PanelController
-    NSUpdateDynamicServices();
+    dispatch_to_main_queue_after(std::chrono::milliseconds{500}, [] { NSUpdateDynamicServices(); });
 
     [self temporaryFileStorage]; // implicitly runs the background temp storage purging
 
     // Non-MAS version extended logic below:
     if( !nc::base::AmISandboxed() ) {
-        // setup Sparkle updater stuff
+        // Wire Sparkle menu item to a lightweight lazy proxy and defer Sparkle startup post-launch.
         NSMenuItem *item = [[NSMenuItem alloc] init];
         item.title = NSLocalizedString(@"Check for Updates...",
                                        "Menu item title for check if any NC Fork updates are available");
-        item.target = NCBootstrapSharedSUUpdaterInstance();
+        item.target = NCBootstrapSUUpdaterMenuTarget();
         item.action = NCBootstrapSUUpdaterAction();
         [[NSApp.mainMenu itemAtIndex:0].submenu insertItem:item atIndex:1];
+        dispatch_to_main_queue_after(std::chrono::seconds{2}, [] { NCBootstrapStartSUUpdaterIfNeeded(); });
 
         if( GlobalConfig().GetBool(g_ConfigForceFn) )
             nc::utility::FunctionalKeysPass::Instance().Enable(); // accessibility - remapping functional keys FnXX
@@ -521,6 +523,8 @@ static NCAppDelegate *g_Me = nil;
 
     m_ConfigWiring = std::make_unique<ConfigWiring>(GlobalConfig(), m_PoolEnqueueFilter);
     m_ConfigWiring->Wire();
+    dispatch_to_main_queue_after(std::chrono::seconds{2},
+                                 [] { nc::core::UserNotificationsCenter::Instance().EnsureInitialized(); });
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowWillClose:)

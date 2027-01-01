@@ -156,16 +156,25 @@ static std::optional<std::string> ExtractThemeNameAppearance(const nc::config::V
 ThemesManager::ThemesManager(config::Config &_config,
                              std::string_view _current_theme_path,
                              std::string_view _themes_storage_path,
-                             bool _publish_global)
+                             bool _publish_global,
+                             std::optional<ThemeAppearance> _initial_system_appearance)
     : m_Config(_config), m_CurrentThemePath(_current_theme_path), m_ThemesStoragePath(_themes_storage_path),
       m_ThemesArrayPath(std::string(_themes_storage_path) + ".themes_v1"), m_PublishGlobal(_publish_global)
 {
     LoadDefaultThemes();
     LoadThemes();
+    LoadSwitchingSettings();
     m_SelectedThemeName = m_Config.Has(m_CurrentThemePath) ? m_Config.GetString(m_CurrentThemePath) : "Light";
     m_SelectedThemeName = MigrateThemeName(m_SelectedThemeName);
+    if( _initial_system_appearance && m_AutomaticSwitchingEnabled ) {
+        const std::string &target =
+            (*_initial_system_appearance == ThemeAppearance::Dark) ? m_AutoDarkThemeName : m_AutoLightThemeName;
+        if( !target.empty() && target != m_SelectedThemeName && m_Themes.contains(target) ) {
+            m_SelectedThemeName = target;
+            m_Config.Set(m_CurrentThemePath, m_SelectedThemeName);
+        }
+    }
     UpdateCurrentTheme();
-    LoadSwitchingSettings();
 }
 
 void ThemesManager::LoadThemes()
@@ -186,7 +195,7 @@ void ThemesManager::LoadThemes()
         if( m_Themes.contains(*name) )
             continue; // broken config - duplicate theme declaration, prohibit such stuff
 
-        nc::config::Document doc{*i};
+        nc::config::Document doc{std::move(*i)};
 
         m_Themes.emplace(*name, std::make_shared<nc::config::Document>(std::move(doc)));
 
@@ -215,7 +224,7 @@ void ThemesManager::LoadDefaultThemes()
         if( !name )
             continue;
 
-        nc::config::Document doc{*i};
+        nc::config::Document doc{std::move(*i)};
 
         m_DefaultThemes.emplace(*name, std::make_shared<nc::config::Document>(std::move(doc)));
         m_OrderedDefaultThemeNames.emplace_back(*name);

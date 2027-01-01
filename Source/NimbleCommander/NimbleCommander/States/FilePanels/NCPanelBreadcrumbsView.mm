@@ -1,11 +1,14 @@
 // Copyright (C) 2016-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #import "NCPanelBreadcrumbsView.h"
 #include "NCPanelPathBarPresentation.h"
+#include <Base/CFPtr.h>
+#include <CoreText/CoreText.h>
 #include <Utility/ObjCpp.h>
 #include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 static NSString *const kSep = @"›";
 
@@ -85,25 +88,6 @@ static NSRect NCBreadcrumbPixelAlignRect(NSRect r, CGFloat scale) noexcept
     return NSMakeRect(x0, y0, x1 - x0, y1 - y0);
 }
 
-/// Pre-laid-out TextKit state for one text item.
-/// Created once in rebuildLayout and consumed in drawRect: by calling
-/// drawGlyphsForGlyphRange:atPoint: with no new TextKit allocations in the hot path.
-@interface NCBreadcrumbTextLayout : NSObject
-@property(nonatomic, readonly) NSLayoutManager *lm;
-@property(nonatomic, readonly) NSRange glyphRange;
-@property(nonatomic, readonly) CGFloat yContainer; ///< Container-origin Y for drawGlyphs:atPoint:
-@property(nonatomic, readonly) CGFloat advance;    ///< Text advance width (= used.size.width)
-@property(nonatomic, readonly) CGFloat usedHeight; ///< Text used height (for tracing)
-@property(nonatomic, readonly) NSRect hoverBase;   ///< Visual-glyph rect in view coords; for hover tracing
-+ (nullable instancetype)layoutForText:(NSString *)text
-                            attributes:(NSDictionary *)attrs
-                          fallbackFont:(nullable NSFont *)fallbackFont
-                                stripH:(CGFloat)stripH
-                                 viewX:(CGFloat)viewX;
-/// Returns a placeholder with no glyph data; drawing it is a no-op. Used when layoutForText: returns nil.
-+ (instancetype)placeholderWithAdvance:(CGFloat)advance;
-@end
-
 /// Horizontal padding on each side of the › separator glyph: half the em size (rounded), floor 2pt, reads well at any
 /// font size.
 static CGFloat NCBreadcrumbSeparatorSideInset(NSFont *font) noexcept
@@ -123,142 +107,61 @@ static CGFloat NCBreadcrumbSeparatorVerticalNudge(NSFont *font, CGFloat backingS
     return -(std::max(std::round(raw * backingScale), 1.) / backingScale);
 }
 
-/// When `layoutForText:...:stripH:0` returns nil (TextKit `usedRect` width &lt; 0.5pt), approximate width for layout
-/// math.
-static CGFloat NCBreadcrumbTextFallbackAdvance(NSString *text, NSDictionary *attrs)
+namespace {
+
+struct MeasuredLine {
+    nc::base::CFPtr<CTLineRef> line;
+    CGFloat advance = 0.0;
+    bool has_label = false;
+};
+
+struct VisibleSegmentLayout {
+    NSInteger crumb_index = 0;
+    CGFloat x = 0.0;
+    CGFloat advance = 0.0;
+    NSRect hover_base = NSZeroRect;
+    NSRect link_rect = NSZeroRect;
+};
+
+MeasuredLine MeasureCoreTextLine(NSString *text, NSFont *font)
 {
-    if( text.length == 0 || attrs == nil )
-        return 0.;
-    const NSAttributedString *const as = [[NSAttributedString alloc] initWithString:text attributes:attrs];
-    const NSRect b = [as boundingRectWithSize:NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX)
-                                      options:NSStringDrawingUsesLineFragmentOrigin];
-    const CGFloat w = NSWidth(b);
-    return std::max(0.5, w);
+    if( text.length == 0 || font == nil )
+        return {};
+    NSDictionary *const attrs = @{
+        NSFontAttributeName: font,
+        static_cast<NSString *>(kCTForegroundColorFromContextAttributeName): @YES,
+    };
+    NSAttributedString *const as = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+    auto line =
+        nc::base::CFPtr<CTLineRef>::adopt(CTLineCreateWithAttributedString(static_cast<CFAttributedStringRef>(as)));
+    if( !line )
+        return {.line = {}, .advance = 0.0, .has_label = true};
+    CGFloat ascent = 0.0;
+    CGFloat descent = 0.0;
+    CGFloat leading = 0.0;
+    const double raw_width = CTLineGetTypographicBounds(line.get(), &ascent, &descent, &leading);
+    const CGFloat advance = static_cast<CGFloat>(std::max(0.0, raw_width));
+    return {.line = std::move(line), .advance = advance, .has_label = true};
 }
 
-static CGFloat NCBreadcrumbSeparatorAdvance(NSDictionary *separatorAttributes, NSFont *font)
-{
-    NCBreadcrumbTextLayout *const lay = [NCBreadcrumbTextLayout layoutForText:kSep
-                                                                   attributes:separatorAttributes
-                                                                 fallbackFont:font
-                                                                       stripH:0
-                                                                        viewX:0];
-    const CGFloat glyphWidth = lay ? lay.advance : NCBreadcrumbTextFallbackAdvance(kSep, separatorAttributes);
-    return glyphWidth + (2. * NCBreadcrumbSeparatorSideInset(font));
-}
-
-/// Center text container by the actual visual glyph box, no fixed optical offsets.
-static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect visualRect) noexcept
-{
-    if( visualRect.size.height <= 0. )
-        return 0.;
-    return ((stripH - visualRect.size.height) * 0.5) - visualRect.origin.y;
-}
-
-@implementation NCBreadcrumbTextLayout {
-    NSTextStorage *_ts; ///< Keeps ts alive; NSLayoutManager holds only a weak back-reference to its text storage.
-    NSLayoutManager *_lm;
-    NSRange _glyphRange;
-    CGFloat _yContainer;
-    CGFloat _advance;
-    CGFloat _usedHeight;
-    NSRect _hoverBase;
-}
-@synthesize lm = _lm;
-@synthesize glyphRange = _glyphRange;
-@synthesize yContainer = _yContainer;
-@synthesize advance = _advance;
-@synthesize usedHeight = _usedHeight;
-@synthesize hoverBase = _hoverBase;
-+ (instancetype)placeholderWithAdvance:(CGFloat)advance
-{
-    NCBreadcrumbTextLayout *const item = [[NCBreadcrumbTextLayout alloc] init];
-    item->_advance = advance;
-    return item;
-}
-+ (nullable instancetype)layoutForText:(NSString *)text
-                            attributes:(NSDictionary *)attrs
-                          fallbackFont:(nullable NSFont *)fallbackFont
-                                stripH:(CGFloat)stripH
-                                 viewX:(CGFloat)viewX
-{
-    if( text.length == 0 || attrs == nil )
-        return nil;
-    NSDictionary *effectiveAttrs = attrs;
-    NSMutableDictionary *withFont = nil;
-    if( [attrs objectForKey:NSFontAttributeName] == nil && fallbackFont != nil ) {
-        withFont = [attrs mutableCopy];
-        withFont[NSFontAttributeName] = fallbackFont;
-        effectiveAttrs = withFont;
-    }
-    NSTextStorage *const ts = [[NSTextStorage alloc] initWithString:text attributes:effectiveAttrs];
-    NSLayoutManager *const lm = [[NSLayoutManager alloc] init];
-    NSTextContainer *const tc = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX)];
-    tc.lineFragmentPadding = 0.;
-    [lm addTextContainer:tc];
-    [ts addLayoutManager:lm];
-    (void)[lm glyphRangeForTextContainer:tc];
-    [lm ensureLayoutForTextContainer:tc];
-    const NSRect used = [lm usedRectForTextContainer:tc];
-    if( used.size.width < 0.5 )
-        return nil;
-    const NSRange glyphRange = [lm glyphRangeForTextContainer:tc];
-
-    NSFont *const font = nc::objc_cast<NSFont>([effectiveAttrs objectForKey:NSFontAttributeName]) ?: fallbackFont;
-
-    CGFloat yContainer;
-    NSRect hoverBase;
-    if( stripH > 0. && glyphRange.length > 0 && font != nil ) {
-        // Use font metrics to position the container and compute the hover-pill bounds.
-        // NSLayoutManager's glyph bounding rect can include full typographic ascent/descent
-        // even for short glyphs (e.g. all-x-height text), leaving unwanted space inside the
-        // pill above the ink. Centering on capHeight gives a tight, consistent result
-        // regardless of which specific glyphs are present in the label.
-        const CGFloat capH = font.capHeight > 0. ? font.capHeight : font.ascender;
-        // Baseline Y in the text container (Y increases downward from container top).
-        const CGFloat baselineY = [lm locationForGlyphAtIndex:glyphRange.location].y;
-        // Place the container so the cap-height range is centered in the strip.
-        // Cap-height top in view = (stripH - capH) / 2  =>  yContainer = (stripH+capH)/2 - baselineY
-        yContainer = ((stripH + capH) * 0.5) - baselineY;
-        hoverBase = NSMakeRect(viewX, (stripH - capH) * 0.5, used.size.width, capH);
-    }
-    else {
-        // Fallback: used for width-only measurements (stripH == 0) or when font is unavailable.
-        const NSRect gb = glyphRange.length ? [lm boundingRectForGlyphRange:glyphRange inTextContainer:tc] : NSZeroRect;
-        const NSRect visualRect = (gb.size.width >= 0.5 && gb.size.height >= 0.5) ? gb : used;
-        yContainer = NCBreadcrumbCenterContainerYForVisualRect(stripH, visualRect);
-        hoverBase = NSMakeRect(viewX + visualRect.origin.x,
-                               yContainer + visualRect.origin.y,
-                               visualRect.size.width,
-                               visualRect.size.height);
-    }
-
-    NCBreadcrumbTextLayout *const item = [[NCBreadcrumbTextLayout alloc] init];
-    item->_ts = ts;
-    item->_lm = lm;
-    item->_glyphRange = glyphRange;
-    item->_yContainer = yContainer;
-    item->_advance = used.size.width;
-    item->_usedHeight = used.size.height;
-    item->_hoverBase = hoverBase;
-    return item;
-}
-@end
+} // namespace
 
 @implementation NCPanelBreadcrumbsView {
     std::vector<nc::panel::PanelHeaderBreadcrumb> m_Breadcrumbs;
-    /// Padded text line rects in view coords (link hit / hover), aligned with `m_TitleSegmentIndices`.
-    NSMutableArray<NSValue *> *m_SegmentLinkRects;
-    NSMutableArray<NSNumber *> *m_TitleSegmentIndices;
+    /// Cached CoreText lines shaped once per breadcrumbs/font change.
+    NSFont *m_MeasuredFont;
+    MeasuredLine m_EllipsisLine;
+    MeasuredLine m_SeparatorLine;
+    CGFloat m_SepSideInset;
+    CGFloat m_SepAdvance;
+    std::vector<MeasuredLine> m_MeasuredSegments;
+    bool m_LinesDirty;
+
+    /// Positioned visible segments computed in rebuildLayout (reused buffer; zero allocations on width resize).
+    std::vector<VisibleSegmentLayout> m_VisibleLayout;
     NSInteger m_LayoutStartIndex;
-    CGFloat m_LeadingEllipsisWidth;
     CGFloat m_ContentOriginX;
-    /// Drawing cache: populated by rebuildLayout, consumed by drawRect: without new TextKit allocations.
-    NCBreadcrumbTextLayout *m_DrawCacheEll; ///< Leading "… " layout; nil when path fits without truncation.
-    NCBreadcrumbTextLayout *m_DrawCacheSep; ///< Separator "›" layout; shared for all separator draws.
-    CGFloat m_DrawCacheSepAdvance;          ///< Separator advance = glyph width + 2×side-inset.
-    CGFloat m_DrawCacheSepSideInset;        ///< Side spacing around the separator glyph.
-    NSMutableArray<NCBreadcrumbTextLayout *> *m_DrawCacheSegments; ///< Per visible segment, from m_LayoutStartIndex.
+    CGFloat m_BaselineY;
 }
 
 @synthesize crumbDelegate = _crumbDelegate;
@@ -278,13 +181,13 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
 {
     self = [super initWithFrame:frameRect];
     if( self ) {
-        m_SegmentLinkRects = [NSMutableArray array];
-        m_TitleSegmentIndices = [NSMutableArray array];
-        m_DrawCacheSegments = [NSMutableArray array];
         self.hoveredSegmentIndex = -1;
+        m_SepSideInset = 0.;
+        m_SepAdvance = 0.;
+        m_LinesDirty = true;
         m_LayoutStartIndex = 0;
-        m_LeadingEllipsisWidth = 0;
-        m_ContentOriginX = 0;
+        m_ContentOriginX = 0.;
+        m_BaselineY = 0.;
     }
     return self;
 }
@@ -294,190 +197,141 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
     return YES;
 }
 
+- (void)setCrumbFont:(NSFont *)crumbFont
+{
+    if( _crumbFont == crumbFont || [_crumbFont isEqual:crumbFont] )
+        return;
+    _crumbFont = crumbFont;
+    m_LinesDirty = true;
+}
+
 - (void)setBreadcrumbs:(const std::vector<nc::panel::PanelHeaderBreadcrumb> &)breadcrumbs
 {
+    bool labels_changed = (m_Breadcrumbs.size() != breadcrumbs.size());
+    if( !labels_changed ) {
+        for( size_t i = 0; i < breadcrumbs.size(); ++i ) {
+            NSString *const a = NCBreadcrumbLabel(m_Breadcrumbs[i]);
+            NSString *const b = NCBreadcrumbLabel(breadcrumbs[i]);
+            if( a != b && ![a isEqualToString:b] ) {
+                labels_changed = true;
+                break;
+            }
+        }
+    }
     m_Breadcrumbs = breadcrumbs;
+    if( labels_changed )
+        m_LinesDirty = true;
     [self rebuildLayout];
     [self setNeedsDisplay:YES];
 }
 
-- (NSDictionary *)titleAttributesForSegment:(const nc::panel::PanelHeaderBreadcrumb &)segment
+- (void)ensureMeasuredLinesForFont:(NSFont *)font
 {
-    NSFont *const font = self.crumbFont ?: [NSFont systemFontOfSize:13];
-    if( segment.navigate_to_vfs_path.has_value() && !segment.is_current_directory )
-        return @{NSFontAttributeName: font, NSForegroundColorAttributeName: self.linkColor ?: NSColor.linkColor};
-    return @{NSFontAttributeName: font, NSForegroundColorAttributeName: self.textColor ?: NSColor.textColor};
-}
+    const bool font_changed = (m_MeasuredFont == nil || (m_MeasuredFont != font && ![m_MeasuredFont isEqual:font]));
+    if( !m_LinesDirty && !font_changed && m_MeasuredSegments.size() == m_Breadcrumbs.size() )
+        return;
 
-- (NSDictionary *)separatorAttributes
-{
-    return @{
-        NSFontAttributeName: self.crumbFont ?: [NSFont systemFontOfSize:13],
-        NSForegroundColorAttributeName: self.separatorColor ?: [NSColor secondaryLabelColor],
-    };
-}
-
-- (CGFloat)breadcrumbTrailWidthFromIndex:(NSInteger)start
-                             breadcrumbs:(const std::vector<nc::panel::PanelHeaderBreadcrumb> &)breadcrumbs
-                      includeSidePadding:(CGFloat)sidePaddingTotal
-                  includeLeadingEllipsis:(BOOL)includeEllipsis
-{
-    NSFont *const font = self.crumbFont ?: [NSFont systemFontOfSize:13.];
-    NSDictionary *const sepAttr = [self separatorAttributes];
-    const CGFloat sepAdvance = NCBreadcrumbSeparatorAdvance(sepAttr, font);
-
-    CGFloat w = sidePaddingTotal;
-    if( includeEllipsis ) {
-        NSDictionary *const ellAttrs = @{NSFontAttributeName: font};
-        NCBreadcrumbTextLayout *const ell = [NCBreadcrumbTextLayout layoutForText:@"… "
-                                                                       attributes:ellAttrs
-                                                                     fallbackFont:font
-                                                                           stripH:0
-                                                                            viewX:0];
-        w += ell ? ell.advance : NCBreadcrumbTextFallbackAdvance(@"… ", ellAttrs);
+    if( font_changed ) {
+        m_EllipsisLine = MeasureCoreTextLine(@"… ", font);
+        m_SeparatorLine = MeasureCoreTextLine(kSep, font);
+        m_SepSideInset = NCBreadcrumbSeparatorSideInset(font);
+        m_SepAdvance = m_SeparatorLine.advance + (2. * m_SepSideInset);
+        m_MeasuredFont = font;
     }
-    for( NSInteger i = start; i < static_cast<NSInteger>(breadcrumbs.size()); ++i ) {
-        const auto &segment = breadcrumbs[static_cast<size_t>(i)];
-        NSString *const title = NCBreadcrumbLabel(segment);
-        if( title.length == 0 )
-            continue;
-        if( i > start )
-            w += sepAdvance;
-        NSDictionary *const a = [self titleAttributesForSegment:segment];
-        NCBreadcrumbTextLayout *const titleLay = [NCBreadcrumbTextLayout layoutForText:title
-                                                                            attributes:a
-                                                                          fallbackFont:font
-                                                                                stripH:0
-                                                                                 viewX:0];
-        w += titleLay ? titleLay.advance : NCBreadcrumbTextFallbackAdvance(title, a);
-    }
-    return w;
-}
 
-- (CGFloat)measureTotalWidthFromStartIndex:(NSInteger)start
-                    includeLeadingEllipsis:(BOOL)ell
-                               breadcrumbs:(const std::vector<nc::panel::PanelHeaderBreadcrumb> &)breadcrumbs
-                                       pad:(CGFloat)pad
-{
-    return [self breadcrumbTrailWidthFromIndex:start
-                                   breadcrumbs:breadcrumbs
-                            includeSidePadding:2. * pad
-                        includeLeadingEllipsis:ell];
-}
-
-/// Width of ellipsis + visible titles and separators only (no side padding), for centering.
-- (CGFloat)visibleTrailWidthFromStartIndex:(NSInteger)start
-                               breadcrumbs:(const std::vector<nc::panel::PanelHeaderBreadcrumb> &)breadcrumbs
-{
-    return [self breadcrumbTrailWidthFromIndex:start
-                                   breadcrumbs:breadcrumbs
-                            includeSidePadding:0.
-                        includeLeadingEllipsis:(start > 0)];
+    m_MeasuredSegments.clear();
+    m_MeasuredSegments.reserve(m_Breadcrumbs.size());
+    for( const auto &segment : m_Breadcrumbs )
+        m_MeasuredSegments.push_back(MeasureCoreTextLine(NCBreadcrumbLabel(segment), font));
+    m_LinesDirty = false;
 }
 
 - (void)rebuildLayout
 {
-    [m_SegmentLinkRects removeAllObjects];
-    [m_TitleSegmentIndices removeAllObjects];
-    [m_DrawCacheSegments removeAllObjects];
-    m_DrawCacheEll = nil;
-    m_DrawCacheSep = nil;
-    m_DrawCacheSepAdvance = 0.;
-    m_DrawCacheSepSideInset = 0.;
+    m_VisibleLayout.clear();
     m_LayoutStartIndex = 0;
-    m_LeadingEllipsisWidth = 0;
     m_ContentOriginX = 0.;
+    m_BaselineY = 0.;
 
     const auto &breadcrumbs = m_Breadcrumbs;
-    if( breadcrumbs.empty() || self.bounds.size.width < 8 )
+    const CGFloat boundsW = NSWidth(self.bounds);
+    if( breadcrumbs.empty() || boundsW < 8. )
         return;
+
+    NSFont *const font = self.crumbFont ?: [NSFont systemFontOfSize:13.];
+    [self ensureMeasuredLinesForFont:font];
 
     // Horizontal inset from view edges to breadcrumb content (not font-derived; pairs with truncation/centering math).
     const CGFloat pad = 6.;
-    NSFont *const font = self.crumbFont ?: [NSFont systemFontOfSize:13.];
+    const NSInteger count = static_cast<NSInteger>(breadcrumbs.size());
 
-    // Drop leading segments until the rest fits, but always keep the last one (the current folder): if even that
-    // is too wide, it is clipped at the trailing edge rather than disappearing behind a lone ellipsis.
-    // measureTotalWidthFromStartIndex: already includes both side paddings, so compare it with the full width.
-    NSInteger start = 0;
-    while( start + 1 < static_cast<NSInteger>(breadcrumbs.size()) ) {
-        const CGFloat tw = [self measureTotalWidthFromStartIndex:start
-                                          includeLeadingEllipsis:(start > 0)
-                                                     breadcrumbs:breadcrumbs
-                                                             pad:pad];
-        if( tw <= NSWidth(self.bounds) )
-            break;
-        ++start;
+    // Single right-to-left O(K) pass over cached advances to find the leftmost start index whose
+    // trail (including leading ellipsis when start > 0 and both side paddings) fits within boundsW.
+    // Always keep at least the last segment (current folder).
+    NSInteger bestStart = count - 1;
+    CGFloat bestTrailW = 0.;
+    CGFloat suffixW = 0.;
+    bool hasAnyAfter = false;
+    for( NSInteger i = count - 1; i >= 0; --i ) {
+        const auto &seg = m_MeasuredSegments[static_cast<size_t>(i)];
+        if( seg.has_label ) {
+            if( hasAnyAfter )
+                suffixW += m_SepAdvance;
+            suffixW += seg.advance;
+            hasAnyAfter = true;
+        }
+        const CGFloat trailW = suffixW + (i > 0 ? m_EllipsisLine.advance : 0.);
+        const CGFloat totalW = (2. * pad) + trailW;
+        if( i == count - 1 || totalW <= boundsW ) {
+            bestStart = i;
+            bestTrailW = trailW;
+        }
     }
-    m_LayoutStartIndex = start;
 
-    const CGFloat trailW = [self visibleTrailWidthFromStartIndex:start breadcrumbs:breadcrumbs];
-    const CGFloat boundsW = NSWidth(self.bounds);
-    if( start > 0 ) {
+    m_LayoutStartIndex = bestStart;
+    const CGFloat backingScale = NCBreadcrumbViewBackingScale(self);
+    if( bestStart > 0 ) {
         // Truncated: keep trail aligned to the leading padding (Finder-style).
-        m_ContentOriginX = NCBreadcrumbAlignToPixelGrid(pad, NCBreadcrumbViewBackingScale(self));
+        m_ContentOriginX = NCBreadcrumbAlignToPixelGrid(pad, backingScale);
     }
     else {
         // Full path fits: center the trail horizontally, snapped to the pixel grid.
         m_ContentOriginX =
-            NCBreadcrumbAlignToPixelGrid(std::max(0., (boundsW - trailW) * 0.5), NCBreadcrumbViewBackingScale(self));
+            NCBreadcrumbAlignToPixelGrid(std::max<CGFloat>(0., (boundsW - bestTrailW) * 0.5), backingScale);
     }
 
-    NSDictionary *const sepAttr = [self separatorAttributes];
     const CGFloat stripH = NSHeight(self.bounds);
+    const CGFloat capH = font.capHeight > 0. ? font.capHeight : font.ascender;
+    // Place the cap-height band centered vertically inside the strip (flipped coordinates: +Y downward).
+    m_BaselineY = (stripH + capH) * 0.5;
+    const CGFloat hoverY = (stripH - capH) * 0.5;
 
-    // Build draw cache for separator (shared for all separator draws; x is provided at draw time).
-    m_DrawCacheSep = [NCBreadcrumbTextLayout layoutForText:kSep
-                                                attributes:sepAttr
-                                              fallbackFont:font
-                                                    stripH:stripH
-                                                     viewX:0.];
-    m_DrawCacheSepSideInset = NCBreadcrumbSeparatorSideInset(font);
-    m_DrawCacheSepAdvance = (m_DrawCacheSep ? m_DrawCacheSep.advance : 0.) + (2. * m_DrawCacheSepSideInset);
+    const CGFloat padX = self.hoverPadX;
+    const CGFloat padY = self.hoverPadY;
 
     CGFloat x = m_ContentOriginX;
+    if( bestStart > 0 )
+        x += m_EllipsisLine.advance;
 
-    // Build draw cache for the leading ellipsis if the path is truncated.
-    if( start > 0 ) {
-        NSDictionary *const ellAttr =
-            @{NSFontAttributeName: font, NSForegroundColorAttributeName: self.textColor ?: NSColor.textColor};
-        m_DrawCacheEll = [NCBreadcrumbTextLayout layoutForText:@"… "
-                                                    attributes:ellAttr
-                                                  fallbackFont:font
-                                                        stripH:stripH
-                                                         viewX:x];
-        m_LeadingEllipsisWidth = m_DrawCacheEll ? m_DrawCacheEll.advance : 0.;
-        x += m_LeadingEllipsisWidth;
-    }
-
-    for( NSInteger i = start; i < static_cast<NSInteger>(breadcrumbs.size()); ++i ) {
-        const auto &segment = breadcrumbs[static_cast<size_t>(i)];
-        NSString *const title = NCBreadcrumbLabel(segment);
-        if( title.length == 0 )
+    bool firstVisible = true;
+    for( NSInteger i = bestStart; i < count; ++i ) {
+        const auto &seg = m_MeasuredSegments[static_cast<size_t>(i)];
+        if( !seg.has_label )
             continue;
-        if( i > start )
-            x += m_DrawCacheSepAdvance;
-        NSDictionary *const a = [self titleAttributesForSegment:segment];
-        // Single TextKit pass yields both the draw-cache item and the hover-base rect.
-        NCBreadcrumbTextLayout *segItem = [NCBreadcrumbTextLayout layoutForText:title
-                                                                     attributes:a
-                                                                   fallbackFont:font
-                                                                         stripH:stripH
-                                                                          viewX:x];
-        if( segItem == nil ) {
-            // layoutForText: returns nil only when used width < 0.5pt (degenerate case). A second TextKit pass
-            // with the same parameters also returns nil; use attributed bounding width for layout/draw x sync.
-            const CGFloat measuredAdvance = NCBreadcrumbTextFallbackAdvance(title, a);
-            segItem = [NCBreadcrumbTextLayout placeholderWithAdvance:measuredAdvance];
-        }
-        [m_DrawCacheSegments addObject:segItem];
-        const NSRect hoverBase = segItem.hoverBase;
-        const CGFloat padX = self.hoverPadX;
-        const CGFloat padY = self.hoverPadY;
+        if( !firstVisible )
+            x += m_SepAdvance;
+        firstVisible = false;
+
+        const NSRect hoverBase = NSMakeRect(x, hoverY, seg.advance, capH);
         const NSRect linkRect = NCBreadcrumbPaddedLinkRect(hoverBase, padX, padY, padY);
-        [m_SegmentLinkRects addObject:[NSValue valueWithRect:linkRect]];
-        [m_TitleSegmentIndices addObject:@(i)];
-        x += segItem.advance;
+        m_VisibleLayout.push_back(VisibleSegmentLayout{
+            .crumb_index = i,
+            .x = x,
+            .advance = seg.advance,
+            .hover_base = hoverBase,
+            .link_rect = linkRect,
+        });
+        x += seg.advance;
     }
 }
 
@@ -498,10 +352,10 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
     NSFont *const font = self.crumbFont ?: [NSFont systemFontOfSize:13.];
     const CGFloat hSlop = NCBreadcrumbHitTestHorizontalSlop(font);
     const CGFloat vSlop = NCBreadcrumbHitTestVerticalSlop(font);
-    for( NSUInteger i = 0; i < m_SegmentLinkRects.count; ++i ) {
-        const NSRect r = NSInsetRect([m_SegmentLinkRects[i] rectValue], -hSlop, -vSlop);
+    for( const auto &vis : m_VisibleLayout ) {
+        const NSRect r = NSInsetRect(vis.link_rect, -hSlop, -vSlop);
         if( NSPointInRect(p, r) )
-            return [m_TitleSegmentIndices[i] integerValue];
+            return vis.crumb_index;
     }
     return -1;
 }
@@ -531,93 +385,80 @@ static CGFloat NCBreadcrumbCenterContainerYForVisualRect(CGFloat stripH, NSRect 
 - (void)drawRect:(NSRect)dirtyRect
 {
     (void)dirtyRect;
-    if( m_Breadcrumbs.empty() || NSWidth(self.bounds) < 8 )
+    if( m_Breadcrumbs.empty() || NSWidth(self.bounds) < 8. )
+        return;
+
+    const CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    if( ctx == nullptr )
         return;
 
     const NSInteger start = m_LayoutStartIndex;
     const CGFloat stripH = NSHeight(self.bounds);
     const CGFloat boundsW = NSWidth(self.bounds);
     const CGFloat backingScale = NCBreadcrumbViewBackingScale(self);
-
-    CGFloat x = m_ContentOriginX;
-
-    // Draw leading ellipsis from cache (no TextKit allocation).
-    if( start > 0 && m_DrawCacheEll != nil ) {
-        NSGraphicsContext *const gctx = NSGraphicsContext.currentContext;
-        [gctx saveGraphicsState];
-        [[NSBezierPath bezierPathWithRect:NSMakeRect(0., 0., boundsW, stripH)] addClip];
-        [m_DrawCacheEll.lm
-            drawGlyphsForGlyphRange:m_DrawCacheEll.glyphRange
-                            atPoint:NSMakePoint(NCBreadcrumbAlignToPixelGrid(x, backingScale),
-                                                NCBreadcrumbAlignToPixelGrid(m_DrawCacheEll.yContainer, backingScale))];
-        [gctx restoreGraphicsState];
-        x += m_DrawCacheEll.advance;
-    }
-
-    NSUInteger segCacheIdx = 0;
-    // Separator nudge is a display-scale correction; compute once per repaint (pure arithmetic, no allocation).
+    const CGFloat alignedBaselineY = NCBreadcrumbAlignToPixelGrid(m_BaselineY, backingScale);
     const CGFloat sepNudge =
         NCBreadcrumbSeparatorVerticalNudge(self.crumbFont, backingScale, self.separatorVerticalNudgeCoefficient);
-    for( NSInteger i = start; i < static_cast<NSInteger>(m_Breadcrumbs.size()); ++i ) {
-        const auto &segment = m_Breadcrumbs[static_cast<size_t>(i)];
-        NSString *const title = NCBreadcrumbLabel(segment);
-        if( title.length == 0 )
-            continue;
+    const CGFloat alignedSepBaselineY = NCBreadcrumbAlignToPixelGrid(m_BaselineY + sepNudge, backingScale);
 
-        if( segCacheIdx >= m_DrawCacheSegments.count )
-            break; // layout invariant violated, stop drawing entirely
+    const CGColorRef textCGColor = (self.textColor ?: NSColor.textColor).CGColor;
+    const CGColorRef linkCGColor = (self.linkColor ?: NSColor.linkColor).CGColor;
+    const CGColorRef sepCGColor = (self.separatorColor ?: NSColor.secondaryLabelColor).CGColor;
 
-        // Draw separator from cache (shared item; x is provided here, not baked into the cache).
-        if( i > start && m_DrawCacheSep != nil ) {
-            NSGraphicsContext *const gctx = NSGraphicsContext.currentContext;
-            [gctx saveGraphicsState];
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(0., 0., boundsW, stripH)] addClip];
-            [m_DrawCacheSep.lm
-                drawGlyphsForGlyphRange:m_DrawCacheSep.glyphRange
-                                atPoint:NSMakePoint(
-                                            NCBreadcrumbAlignToPixelGrid(x + m_DrawCacheSepSideInset, backingScale),
-                                            NCBreadcrumbAlignToPixelGrid(m_DrawCacheSep.yContainer + sepNudge,
-                                                                         backingScale))];
-            [gctx restoreGraphicsState];
-            x += m_DrawCacheSepAdvance;
-        }
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, CGRectMake(0., 0., boundsW, stripH));
+    CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0, -1.0));
+    CGContextSetTextDrawingMode(ctx, kCGTextFill);
 
-        NCBreadcrumbTextLayout *const segItem = m_DrawCacheSegments[segCacheIdx++];
-
-        const bool isHovered =
-            (self.hoveredSegmentIndex == i && self.hoverFillColor && self.hoverFillColor != NSColor.clearColor);
-        NSRect hr = NSZeroRect;
-
-        if( isHovered ) {
-            const CGFloat padX = self.hoverPadX;
-            const CGFloat padY = self.hoverPadY;
-            const CGFloat cr = static_cast<CGFloat>(self.hoverCornerRadius);
-            const NSRect hoverBase = segItem.hoverBase;
-            hr = NCBreadcrumbPixelAlignRect(NCBreadcrumbPaddedLinkRect(hoverBase, padX, padY, padY), backingScale);
-            NSGraphicsContext *const gctx = NSGraphicsContext.currentContext;
-            [gctx saveGraphicsState];
-            [[NSBezierPath bezierPathWithRect:self.bounds] addClip];
-            if( hr.size.width >= 1. && hr.size.height >= 0.5 ) {
-                [self.hoverFillColor setFill];
-                [[NSBezierPath bezierPathWithRoundedRect:hr xRadius:cr yRadius:cr] fill];
-            }
-            [gctx restoreGraphicsState];
-        }
-
-        // Draw segment title from cache (no TextKit allocation).
-        {
-            NSGraphicsContext *const gctx = NSGraphicsContext.currentContext;
-            [gctx saveGraphicsState];
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(0., 0., boundsW, stripH)] addClip];
-            [segItem.lm
-                drawGlyphsForGlyphRange:segItem.glyphRange
-                                atPoint:NSMakePoint(NCBreadcrumbAlignToPixelGrid(x, backingScale),
-                                                    NCBreadcrumbAlignToPixelGrid(segItem.yContainer, backingScale))];
-            [gctx restoreGraphicsState];
-        }
-
-        x += segItem.advance;
+    if( start > 0 && m_EllipsisLine.line ) {
+        CGContextSetFillColorWithColor(ctx, textCGColor);
+        CGContextSetTextPosition(ctx, NCBreadcrumbAlignToPixelGrid(m_ContentOriginX, backingScale), alignedBaselineY);
+        CTLineDraw(m_EllipsisLine.line.get(), ctx);
     }
+
+    const bool hasHoverFill = (self.hoverFillColor != nil && self.hoverFillColor != NSColor.clearColor);
+    for( size_t idx = 0; idx < m_VisibleLayout.size(); ++idx ) {
+        const auto &vis = m_VisibleLayout[idx];
+        const NSInteger i = vis.crumb_index;
+
+        if( idx > 0 && m_SeparatorLine.line ) {
+            const CGFloat sepX = vis.x - m_SepAdvance + m_SepSideInset;
+            CGContextSetFillColorWithColor(ctx, sepCGColor);
+            CGContextSetTextPosition(ctx, NCBreadcrumbAlignToPixelGrid(sepX, backingScale), alignedSepBaselineY);
+            CTLineDraw(m_SeparatorLine.line.get(), ctx);
+        }
+
+        if( hasHoverFill && self.hoveredSegmentIndex == i ) {
+            const NSRect hr = NCBreadcrumbPixelAlignRect(vis.link_rect, backingScale);
+            if( hr.size.width >= 1. && hr.size.height >= 0.5 ) {
+                const CGFloat cr = static_cast<CGFloat>(self.hoverCornerRadius);
+                CGContextSetFillColorWithColor(ctx, self.hoverFillColor.CGColor);
+                if( cr > 0. ) {
+                    const CGFloat radius = std::min({cr, hr.size.width * 0.5, hr.size.height * 0.5});
+                    const CGPathRef pill = CGPathCreateWithRoundedRect(hr, radius, radius, nullptr);
+                    CGContextAddPath(ctx, pill);
+                    CGContextFillPath(ctx);
+                    CGPathRelease(pill);
+                }
+                else {
+                    CGContextFillRect(ctx, hr);
+                }
+            }
+        }
+
+        if( static_cast<size_t>(i) < m_MeasuredSegments.size() ) {
+            const auto &measured = m_MeasuredSegments[static_cast<size_t>(i)];
+            if( measured.line ) {
+                const auto &segment = m_Breadcrumbs[static_cast<size_t>(i)];
+                const bool isLink = segment.navigate_to_vfs_path.has_value() && !segment.is_current_directory;
+                CGContextSetFillColorWithColor(ctx, isLink ? linkCGColor : textCGColor);
+                CGContextSetTextPosition(ctx, NCBreadcrumbAlignToPixelGrid(vis.x, backingScale), alignedBaselineY);
+                CTLineDraw(measured.line.get(), ctx);
+            }
+        }
+    }
+
+    CGContextRestoreGState(ctx);
 }
 
 - (void)updateTrackingAreas

@@ -21,6 +21,8 @@ static NSParagraphStyle *const g_Style = [] {
 @implementation NCPanelListViewExtensionView {
     NSString *m_Extension;
     base::CFPtr<CTLineRef> m_Line;
+    NSFont *m_BuiltFont;
+    bool m_BuiltPresentationValid;
     __weak PanelListViewRowView *m_RowView;
 }
 
@@ -28,6 +30,7 @@ static NSParagraphStyle *const g_Style = [] {
 {
     self = [super initWithFrame:NSRect()];
     if( self ) {
+        m_BuiltPresentationValid = false;
     }
     return self;
 }
@@ -47,6 +50,8 @@ static NSParagraphStyle *const g_Style = [] {
     [super prepareForReuse];
     m_Extension = nil;
     m_Line.reset();
+    m_BuiltFont = nil;
+    m_BuiltPresentationValid = false;
     m_RowView = nil;
 }
 
@@ -59,28 +64,47 @@ static NSParagraphStyle *const g_Style = [] {
 
 - (void)setExtension:(NSString *)_extension
 {
-    m_Extension = _extension;
+    const bool ext_changed = (m_Extension != _extension) && ![m_Extension isEqualToString:_extension];
+    if( !ext_changed ) {
+        PanelListViewRowView *const row_view = m_RowView ?: nc::objc_cast<PanelListViewRowView>(self.superview);
+        if( !row_view )
+            return;
+        NSFont *const font = row_view.listView.font;
+        if( m_BuiltPresentationValid && (m_Extension == nil || m_BuiltFont == font) )
+            return;
+    }
+    else {
+        m_Extension = _extension;
+        m_BuiltPresentationValid = false;
+    }
     [self buildPresentation];
 }
 
 - (void)buildPresentation
 {
-    if( m_Extension != nil ) {
-        PanelListViewRowView *row_view = static_cast<PanelListViewRowView *>(self.superview);
-        if( !row_view )
-            return;
+    PanelListViewRowView *const row_view = m_RowView ?: nc::objc_cast<PanelListViewRowView>(self.superview);
+    if( !row_view )
+        return;
 
-        NSDictionary *attrs = @{
-            NSFontAttributeName: row_view.listView.font,
-            NSForegroundColorAttributeName: row_view.rowSecondaryTextColor,
-            NSParagraphStyleAttributeName: g_Style
-        };
-        auto attr_str = [[NSMutableAttributedString alloc] initWithString:m_Extension attributes:attrs];
-        m_Line = base::CFPtr<CTLineRef>::adopt(
-            CTLineCreateWithAttributedString(static_cast<CFAttributedStringRef>(attr_str)));
+    if( m_Extension != nil ) {
+        NSFont *const font = row_view.listView.font;
+        if( !m_BuiltPresentationValid || !m_Line || m_BuiltFont != font ) {
+            NSDictionary *const attrs = @{
+                NSFontAttributeName: font,
+                static_cast<NSString *>(kCTForegroundColorFromContextAttributeName): @YES,
+                NSParagraphStyleAttributeName: g_Style
+            };
+            auto attr_str = [[NSAttributedString alloc] initWithString:m_Extension attributes:attrs];
+            m_Line = base::CFPtr<CTLineRef>::adopt(
+                CTLineCreateWithAttributedString(static_cast<CFAttributedStringRef>(attr_str)));
+            m_BuiltFont = font;
+            m_BuiltPresentationValid = true;
+        }
     }
     else {
         m_Line.reset();
+        m_BuiltFont = nil;
+        m_BuiltPresentationValid = true;
     }
 
     [self setNeedsDisplay:true];

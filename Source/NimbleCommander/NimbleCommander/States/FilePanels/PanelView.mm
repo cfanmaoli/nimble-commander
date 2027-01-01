@@ -1248,7 +1248,10 @@ static __weak PanelView *&ActiveShieldPanelView() noexcept
     [m_ItemsView onDataChanged];
     [m_ItemsView setCursorPosition:m_CursorPos];
 
-    [self volatileDataChanged];
+    // onDataChanged already synchronized volatile data on visible items; update footer without
+    // triggering a redundant onVolatileDataChanged pass over visible rows.
+    [m_FooterView updateFocusedItem:self.item VD:self.item_vd];
+    [m_FooterView updateStatistics:m_Data->Stats()];
     [m_FooterView updateListing:m_Data->ListingPtr()];
 
     if( m_RenamingEditor ) {

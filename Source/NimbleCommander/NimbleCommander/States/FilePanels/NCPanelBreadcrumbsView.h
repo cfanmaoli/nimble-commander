@@ -17,8 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)breadcrumbsViewDidClickEmptySpace:(NCPanelBreadcrumbsView *)v;
 @end
 
-/// Manual draw: layout and vertical centering are precomputed in rebuildLayout (see NCBreadcrumbTextLayout);
-/// drawRect: uses the cached geometry with no TextKit allocations.
+/// Manual draw: CoreText lines are shaped once per breadcrumb/font change and positioned in
+/// rebuildLayout; drawRect: uses the cached CTLineRefs with no TextKit allocations.
 @interface NCPanelBreadcrumbsView : NSView
 @property(nonatomic, weak, nullable) id<NCPanelBreadcrumbsViewDelegate> crumbDelegate;
 @property(nonatomic) NSInteger hoveredSegmentIndex; // -1 none

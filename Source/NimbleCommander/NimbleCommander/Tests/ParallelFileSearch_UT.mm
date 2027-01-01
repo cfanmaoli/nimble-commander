@@ -299,5 +299,59 @@ TEST_CASE(PREFIX "populates VFSStat meaning flags and matches symlink-to-directo
         CHECK(names == std::vector<std::string>{"link_dir", "real_dir"});
     }
 
+    // 3. Match-all "*" mask (getattrlistbulk path) and empty mask agree and populate counters + looking_in.
+    {
+        for( const std::string &mask : {std::string{}, std::string("*")} ) {
+            nc::core::ParallelFileSearch search;
+            nc::core::ParallelFileSearch::Filter filter;
+            filter.mask = mask;
+            filter.search_files = true;
+            filter.search_dirs = true;
+            std::vector<std::string> names;
+            std::vector<std::string> looked_in;
+            REQUIRE(search.Go(
+                root.string(),
+                filter,
+                [&](const auto &_h) { names.push_back(_h.name); },
+                nullptr,
+                [&](const std::string &_d) { looked_in.push_back(_d); }));
+            search.Wait();
+            std::ranges::sort(names);
+            CHECK(names == std::vector<std::string>{"link_dir", "plain.txt", "real_dir"});
+            CHECK(search.FilesSeen() == 2); // plain.txt + link_dir (symlink counted before dereference)
+            CHECK(search.DirsSeen() == 1);  // real_dir
+            CHECK(search.Matches() == 3);
+            CHECK_FALSE(looked_in.empty());
+        }
+    }
+
+    // 4. Broken symlinks match when no size filter is active and are skipped when a size filter is set.
+    std::filesystem::create_symlink(root / "does_not_exist", root / "broken_link");
+    {
+        for( const std::string &mask : {std::string("broken*"), std::string("*")} ) {
+            nc::core::ParallelFileSearch search;
+            nc::core::ParallelFileSearch::Filter filter;
+            filter.mask = mask;
+            filter.search_files = true;
+            filter.search_dirs = false;
+            std::vector<std::string> names;
+            REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { names.push_back(_h.name); }, nullptr));
+            search.Wait();
+            CHECK(std::ranges::find(names, "broken_link") != names.end());
+        }
+        for( const std::string &mask : {std::string("broken*"), std::string("*")} ) {
+            nc::core::ParallelFileSearch search;
+            nc::core::ParallelFileSearch::Filter filter;
+            filter.mask = mask;
+            filter.search_files = true;
+            filter.search_dirs = false;
+            filter.min_size = 0;
+            std::vector<std::string> names;
+            REQUIRE(search.Go(root.string(), filter, [&](const auto &_h) { names.push_back(_h.name); }, nullptr));
+            search.Wait();
+            CHECK(std::ranges::find(names, "broken_link") == names.end());
+        }
+    }
+
     std::filesystem::remove_all(root);
 }

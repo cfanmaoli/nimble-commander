@@ -2148,6 +2148,15 @@ TEST_CASE(PREFIX "FileCollectorOverlay Spacebar toggles floating preview, tracks
         // 3. Moving selection to a folder updates the floating preview to FolderBriefInfoView.
         [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:false];
         CHECK([floating_panel.title isEqualToString:@"FolderA"]);
+        {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while( std::chrono::steady_clock::now() < deadline ) {
+                NSView *const fv = [ql_overlay valueForKey:@"m_FolderView"];
+                if( fv != nil && !fv.hidden )
+                    break;
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+            }
+        }
         NSView *const folder_view = [ql_overlay valueForKey:@"m_FolderView"];
         REQUIRE(folder_view != nil);
         CHECK_FALSE(folder_view.hidden);

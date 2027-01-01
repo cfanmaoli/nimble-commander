@@ -165,4 +165,40 @@ TEST_CASE(PREFIX "NCFloatingScrollbar supports explicit dark and light backdropC
         REQUIRE(rep != nil);
         [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:rep];
     }
+
+    // Verify cached m_IsDark flips rendered thumb brightness between dark and light backdrops.
+    auto sample_thumb_brightness = [&]() -> double {
+        NSBitmapImageRep *const rep = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+        REQUIRE(rep != nil);
+        [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:rep];
+        double sum = 0.0;
+        int count = 0;
+        for( NSInteger y = 0; y < rep.pixelsHigh; ++y ) {
+            for( NSInteger x = 0; x < rep.pixelsWide; ++x ) {
+                NSColor *const px = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                if( px != nil && px.alphaComponent > 0.25 ) {
+                    sum += (px.redComponent + px.greenComponent + px.blueComponent) / 3.0;
+                    ++count;
+                }
+            }
+        }
+        REQUIRE(count > 0);
+        return sum / static_cast<double>(count);
+    };
+
+    bar.backdropColor = NSColor.blackColor;
+    const double on_dark_bg = sample_thumb_brightness();
+    bar.backdropColor = NSColor.whiteColor;
+    const double on_light_bg = sample_thumb_brightness();
+    CHECK(on_dark_bg > 0.7);
+    CHECK(on_light_bg < 0.3);
+
+    // Clearing backdropColor falls back to effectiveAppearance (cached via viewDidChangeEffectiveAppearance).
+    bar.backdropColor = nil;
+    bar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    const double on_dark_appearance = sample_thumb_brightness();
+    bar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    const double on_light_appearance = sample_thumb_brightness();
+    CHECK(on_dark_appearance > 0.7);
+    CHECK(on_light_appearance < 0.3);
 }

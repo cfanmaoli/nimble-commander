@@ -353,10 +353,14 @@ IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> 
         return base;
 
     const bool is_unmounted = (_item.status == CollectedItemStatus::Unmounted);
+    NSString *const badged_key = [key stringByAppendingString:(is_unmounted ? @"#unmounted" : @"#missing")];
+    if( NSImage *const cached_badged = [_cache objectForKey:badged_key] )
+        return cached_badged;
+
     NSString *const symbol_name = is_unmounted ? @"eject.circle.fill" : @"exclamationmark.circle.fill";
     NSColor *const badge_color = is_unmounted ? NSColor.systemOrangeColor : NSColor.systemRedColor;
 
-    return [NSImage
+    NSImage *const badged = [NSImage
          imageWithSize:NSMakeSize(24, 24)
                flipped:NO
         drawingHandler:^BOOL(NSRect _rect) {
@@ -376,6 +380,9 @@ IconForCollectedItem(const CollectedItem &_item, NSCache<NSString *, NSImage *> 
           }
           return YES;
         }];
+    if( badged != nil )
+        [_cache setObject:badged forKey:badged_key];
+    return badged;
 }
 
 std::vector<CollectedItemInput> ExtractNativeItemsFromPasteboard(NSPasteboard *_pb, size_t *_non_native_count)
@@ -493,11 +500,9 @@ NSColor *UnmountedTintColor(bool _is_dark)
     return [NSColor.systemOrangeColor colorWithAlphaComponent:_is_dark ? 0.14 : 0.08];
 }
 
-bool ThemeIsDark(const nc::Theme &_theme)
+bool ThemeIsDark(const nc::Theme &_theme) noexcept
 {
-    const NSAppearanceName matched =
-        [_theme.Appearance() bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
-    return [matched isEqualToString:NSAppearanceNameDarkAqua];
+    return _theme.AppearanceType() == nc::ThemeAppearance::Dark;
 }
 
 NSButton *MakeCompactIconButton(NSString *_symbol, NSString *_tooltip, id _target, SEL _action)
@@ -3533,12 +3538,19 @@ static NCFileCollectorTabScrollView *EnclosingTabScrollView(NSView *_view)
         matched.reserve(std::min<size_t>(tab_snapshot->items.size(), 1024));
         ankerl::unordered_dense::map<std::string_view, bool, nc::UnorderedStringHashEqual, nc::UnorderedStringHashEqual>
             dir_cache;
-        for( size_t i = 0; i < tab_snapshot->items.size(); ++i ) {
-            if( (i & 255u) == 0 && filter_gen->load(std::memory_order_acquire) != gen )
+        constexpr size_t kAutoreleaseBatchSize = 1024;
+        const size_t total = tab_snapshot->items.size();
+        for( size_t base = 0; base < total; base += kAutoreleaseBatchSize ) {
+            if( filter_gen->load(std::memory_order_acquire) != gen )
                 return;
+            const size_t end = std::min(base + kAutoreleaseBatchSize, total);
             @autoreleasepool {
-                if( MatchesFilter(tab_snapshot->items[i], *filter, &dir_cache) )
-                    matched.push_back(i);
+                for( size_t i = base; i < end; ++i ) {
+                    if( (i & 255u) == 0 && filter_gen->load(std::memory_order_acquire) != gen )
+                        return;
+                    if( MatchesFilter(tab_snapshot->items[i], *filter, &dir_cache) )
+                        matched.push_back(i);
+                }
             }
         }
         if( filter_gen->load(std::memory_order_acquire) != gen )

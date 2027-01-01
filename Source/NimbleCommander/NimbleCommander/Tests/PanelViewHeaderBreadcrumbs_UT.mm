@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "Tests.h"
 
+#include <NimbleCommander/States/FilePanels/NCPanelBreadcrumbsView.h>
 #include <NimbleCommander/States/FilePanels/NCPanelPathBarPresentation.h>
 #include <NimbleCommander/States/FilePanels/PanelViewHeader.h>
 #include <NimbleCommander/States/FilePanels/PanelViewHeaderTheme.h>
@@ -158,4 +159,109 @@ TEST_CASE("NCPanelViewHeader cancelOperation forwards without throwing")
     [window.contentView addSubview:header];
     CHECK_NOTHROW([header cancelOperation:nil]);
     [window close];
+}
+
+TEST_CASE("NCPanelBreadcrumbsView CoreText layout, truncation, hit testing, and rendering")
+{
+    [NSApplication sharedApplication];
+    const auto crumbs = BuildPanelHeaderBreadcrumbs({
+        .verbose_full_path = "/Users/developer/Workspace/Projects/NimbleCommander/",
+        .directory_path = "/Users/developer/Workspace/Projects/NimbleCommander/",
+        .posix_path = "/Users/developer/Workspace/Projects/NimbleCommander",
+    });
+    REQUIRE(crumbs.size() == 6);
+
+    NCPanelBreadcrumbsView *const view = [[NCPanelBreadcrumbsView alloc] initWithFrame:NSMakeRect(0, 0, 600, 22)];
+    view.crumbFont = [NSFont systemFontOfSize:12.];
+    view.textColor = NSColor.labelColor;
+    view.linkColor = NSColor.labelColor;
+    view.separatorColor = NSColor.secondaryLabelColor;
+    view.hoverFillColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.2];
+    view.hoverPadX = 4.;
+    view.hoverPadY = 2.;
+    view.hoverCornerRadius = 4;
+    view.separatorVerticalNudgeCoefficient = 0.25;
+    [view setBreadcrumbs:crumbs];
+
+    // Wide width: every segment fits and is reachable via hit testing along the center line.
+    // Note: clicking the current-directory (last) segment returns fallbackPOSIXPath, whereas
+    // clicking empty space also returns fallbackPOSIXPath; passing distinct paths distinguishes
+    // parent link segments from current/empty hits.
+    std::vector<std::string> hit_paths;
+    for( CGFloat x = 0.0; x < 600.0; x += 4.0 ) {
+        NSString *const p = [view posixPathAtViewPoint:NSMakePoint(x, 11.0)
+                                     fallbackPOSIXPath:@"/Users/developer/Workspace/Projects/NimbleCommander"
+                                             plainPath:nil];
+        if( p ) {
+            const std::string s = ToUTF8(p);
+            if( hit_paths.empty() || hit_paths.back() != s )
+                hit_paths.push_back(s);
+        }
+    }
+    // Expect leading empty space (fallback), then "/", "/Users", "/Users/developer",
+    // "/Users/developer/Workspace", "/Users/developer/Workspace/Projects", then current/trailing space.
+    CHECK(std::ranges::find(hit_paths, "/") != hit_paths.end());
+    CHECK(std::ranges::find(hit_paths, "/Users") != hit_paths.end());
+    CHECK(std::ranges::find(hit_paths, "/Users/developer") != hit_paths.end());
+    CHECK(std::ranges::find(hit_paths, "/Users/developer/Workspace") != hit_paths.end());
+    CHECK(std::ranges::find(hit_paths, "/Users/developer/Workspace/Projects") != hit_paths.end());
+    CHECK(hit_paths.back() == "/Users/developer/Workspace/Projects/NimbleCommander");
+
+    // Render wide view (with hover pill) to bitmap and verify non-empty ink.
+    view.hoveredSegmentIndex = 2;
+    {
+        NSBitmapImageRep *const rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        REQUIRE(rep != nil);
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+        bool has_ink = false;
+        for( NSInteger y = 0; y < rep.pixelsHigh && !has_ink; ++y )
+            for( NSInteger x = 0; x < rep.pixelsWide && !has_ink; ++x )
+                if( [rep colorAtX:x y:y].alphaComponent > 0.05 )
+                    has_ink = true;
+        CHECK(has_ink);
+    }
+
+    // Medium-narrow width: truncates leading segments ("/" and "/Users") while keeping trailing
+    // parent ("Projects") and current folder ("NimbleCommander") clickable.
+    view.frame = NSMakeRect(0, 0, 220, 22);
+    [view layout];
+
+    std::vector<std::string> narrow_hits;
+    for( CGFloat x = 0.0; x < 220.0; x += 4.0 ) {
+        NSString *const p = [view posixPathAtViewPoint:NSMakePoint(x, 11.0)
+                                     fallbackPOSIXPath:@"/fallback"
+                                             plainPath:nil];
+        if( p && ![p isEqualToString:@"/fallback"] ) {
+            const std::string s = ToUTF8(p);
+            if( narrow_hits.empty() || narrow_hits.back() != s )
+                narrow_hits.push_back(s);
+        }
+    }
+    REQUIRE(!narrow_hits.empty());
+    CHECK(std::ranges::find(narrow_hits, "/") == narrow_hits.end()); // root was truncated
+    CHECK(narrow_hits.back() == "/Users/developer/Workspace/Projects");
+
+    // Render truncated view and verify no crash/exception.
+    {
+        NSBitmapImageRep *const rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        REQUIRE(rep != nil);
+        CHECK_NOTHROW([view cacheDisplayInRect:view.bounds toBitmapImageRep:rep]);
+    }
+
+    // Widening back restores full trail without re-setting breadcrumbs.
+    view.frame = NSMakeRect(0, 0, 600, 22);
+    [view layout];
+    std::vector<std::string> restored_hits;
+    for( CGFloat x = 0.0; x < 600.0; x += 4.0 ) {
+        NSString *const p = [view posixPathAtViewPoint:NSMakePoint(x, 11.0)
+                                     fallbackPOSIXPath:@"/fallback"
+                                             plainPath:nil];
+        if( p && ![p isEqualToString:@"/fallback"] ) {
+            const std::string s = ToUTF8(p);
+            if( restored_hits.empty() || restored_hits.back() != s )
+                restored_hits.push_back(s);
+        }
+    }
+    REQUIRE(!restored_hits.empty());
+    CHECK(restored_hits.front() == "/");
 }

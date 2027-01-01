@@ -18,10 +18,11 @@ public:
     WorkspaceExtensionIconsCacheImpl(const nc::utility::UTIDB &_uti_db);
     ~WorkspaceExtensionIconsCacheImpl() override;
 
-    NSImage *CachedIconForExtension(const std::string &_extension) const override;
-    NSImage *CachedIconForExtension(const std::string &_extension, int _icon_px_size) const override;
-    NSImage *IconForExtension(const std::string &_extension) override;
-    NSImage *IconForExtension(const std::string &_extension, int _icon_px_size) override;
+    NSImage *CachedIconForExtension(std::string_view _extension) const override;
+    NSImage *CachedIconForExtension(std::string_view _extension, int _icon_px_size) const override;
+    NSImage *ExactCachedIconForExtension(std::string_view _extension, int _icon_px_size) const override;
+    NSImage *IconForExtension(std::string_view _extension) override;
+    NSImage *IconForExtension(std::string_view _extension, int _icon_px_size) override;
 
     NSImage *GenericFileIcon() const override;
     NSImage *GenericFileIcon(int _icon_px_size) const override;
@@ -44,8 +45,8 @@ private:
     using IconsStorage =
         ankerl::unordered_dense::map<std::string, ExtensionEntry, UnorderedStringHashEqual, UnorderedStringHashEqual>;
 
-    NSImage *Find_Locked(const std::string &_extension, size_t _bucket) const;
-    void Commit_Locked(const std::string &_extension, size_t _bucket, NSImage *_image);
+    NSImage *Find_Locked(std::string_view _extension, size_t _bucket, bool _exact_only = false) const;
+    void Commit_Locked(std::string_view _lowercase_key, size_t _bucket, NSImage *_image);
 
     IconsStorage m_Icons;
     mutable std::mutex m_Lock;

@@ -1,12 +1,32 @@
-// Copyright (C) 2018-2021 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2018-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <VFSIcon/IconRepositoryImpl.h>
 #include <VFSIcon/Log.h>
+#include "RequestTimeoutManager.h"
 #include <Base/algo.h>
 #include <Base/dispatch_cpp.h>
+#include <utility>
 
 namespace nc::vfsicon {
 
 static NSImage *BestFromLookupResult(const IconBuilder::LookupResult &_lr);
+
+void IconRepositoryImpl::WorkerContext::ReleaseSlot() noexcept
+{
+    std::function<void()> fn;
+    uint64_t token = 0;
+    {
+        const std::lock_guard lock{slot_lock};
+        if( slot_released )
+            return;
+        slot_released = true;
+        fn = std::move(release_slot);
+        token = std::exchange(timeout_token, 0);
+    }
+    if( token != 0 )
+        detail::RequestTimeoutManager::Shared().Unregister(token);
+    if( fn )
+        fn();
+}
 
 IconRepositoryImpl::IconRepositoryImpl(const std::shared_ptr<IconBuilder> &_icon_builder,
                                        std::unique_ptr<LimitedConcurrentQueue> _production_queue,
@@ -31,28 +51,37 @@ IconRepositoryImpl::IconRepositoryImpl(const std::shared_ptr<IconBuilder> &_icon
 IconRepositoryImpl::~IconRepositoryImpl()
 {
     std::shared_ptr<Executor> dropped_executor;
+    std::vector<PendingCommit> dropped_pending;
+    std::vector<base::intrusive_ptr<WorkerContext>> to_release;
     if( m_State ) {
         const std::lock_guard repo_guard{m_State->repo_lock};
         m_State->repo_alive = false;
         m_State->repo = nullptr;
         dropped_executor = std::move(m_State->client_executor);
+        dropped_pending.swap(m_State->pending_commits);
+        m_State->flush_scheduled = false;
         const std::lock_guard lock{m_State->in_flight_lock};
         m_State->alive.store(false, std::memory_order_release);
         for( const auto &slot : m_Slots ) {
             if( slot.state == SlotState::Production && slot.production != nullptr ) {
                 slot.production->must_stop = true;
-                slot.production->ReleaseWait();
+                to_release.emplace_back(slot.production);
             }
         }
-        // Also wake workers whose slots were already unregistered (e.g. after navigating away),
-        // otherwise draining the queue could stall until the 20s timeout.
-        for( const auto &ctx : m_State->in_flight_contexts ) {
+        // Also release slots for workers whose slots were already unregistered (e.g. after navigating away).
+        for( auto &ctx : m_State->in_flight_contexts ) {
             ctx->must_stop = true;
-            ctx->ReleaseWait();
+            to_release.emplace_back(std::move(ctx));
         }
+        m_State->in_flight_contexts.clear();
     }
     if( m_ProductionQueue ) {
         m_ProductionQueue->CancelPending();
+    }
+    for( const auto &ctx : to_release )
+        ctx->ReleaseSlot();
+    dropped_pending.clear();
+    if( m_ProductionQueue ) {
         // GCDLimitedConcurrentQueue's destructor calls dispatch_group_wait(), which must stay
         // synchronous for direct queue users/tests; offload teardown off the main thread here
         // because all worker-accessed state lives in m_State (shared_ptr).
@@ -95,10 +124,23 @@ IconRepositoryImpl::SlotKey IconRepositoryImpl::Register(const VFSListingItem &_
     if( new_slot_ind < 0 )
         return InvalidKey;
 
+    const auto lr =
+        m_State->icon_builder->LookupExistingIcon(_item, m_State->icon_px_size.load(std::memory_order_acquire));
     auto &slot = m_Slots[new_slot_ind];
-    slot.state = SlotState::Initial;
-    slot.icon = BestFromLookupResult(
-        m_State->icon_builder->LookupExistingIcon(_item, m_State->icon_px_size.load(std::memory_order_acquire)));
+    slot.icon = BestFromLookupResult(lr);
+    if( lr.is_final ) {
+        // Exact final icon is already known (e.g. EF_NO_XATTRS regular file with exact cached
+        // extension icon): mark slot up-to-date so ScheduleIconProduction skips background work.
+        slot.state = SlotState::Production;
+        slot.px_size_gen = m_PxSizeGeneration;
+        slot.file_size = _item.Size();
+        slot.file_mtime = _item.MTime();
+        slot.file_mode = _item.UnixMode();
+        slot.file_flags = _item.UnixFlags();
+    }
+    else {
+        slot.state = SlotState::Initial;
+    }
 
     return FromIndex(new_slot_ind);
 }
@@ -119,12 +161,17 @@ void IconRepositoryImpl::Unregister(SlotKey _key)
         return;
     const auto index = ToIndex(_key);
     auto &slot = m_Slots[index];
-    if( slot.production ) {
-        slot.production->must_stop = true;
-        slot.production->ReleaseWait();
-    }
+    base::intrusive_ptr<WorkerContext> cancelled = std::move(slot.production);
     m_FreeSlotsIndices.push(index);
     slot = Slot{};
+    if( cancelled ) {
+        cancelled->must_stop = true;
+        {
+            const std::lock_guard lock{m_State->in_flight_lock};
+            std::erase(m_State->in_flight_contexts, cancelled);
+        }
+        cancelled->ReleaseSlot();
+    }
 }
 
 void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingItem &_item)
@@ -139,9 +186,13 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
         if( slot.px_size_gen == m_PxSizeGeneration )
             return; // there is already an ongoing production at the current pixel size
         // Pixel size changed while an earlier request was in flight: supersede it cleanly.
-        slot.production->must_stop = true;
-        slot.production->ReleaseWait();
-        slot.production.reset();
+        base::intrusive_ptr<WorkerContext> old_prod = std::move(slot.production);
+        old_prod->must_stop = true;
+        {
+            const std::lock_guard lock{m_State->in_flight_lock};
+            std::erase(m_State->in_flight_contexts, old_prod);
+        }
+        old_prod->ReleaseSlot();
     }
 
     if( slot.state == SlotState::Production && slot.px_size_gen == m_PxSizeGeneration && !HasFileChanged(slot, _item) )
@@ -198,14 +249,17 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
     guard->slot_index = slot_index;
     guard->context = context;
 
-    auto work_block = [state = m_State, slot_index, context, guard = std::move(guard)] {
+    auto work_block = [state = m_State, slot_index, context, guard = std::move(guard)](std::function<void()> _on_done) {
         guard->started.store(true, std::memory_order_release);
-        if( !state->alive.load(std::memory_order_acquire) || context->must_stop )
+        if( !state->alive.load(std::memory_order_acquire) || context->must_stop ) {
+            if( _on_done )
+                _on_done();
             return;
+        }
 
-        StartRealIconProduction(state, slot_index, context);
+        StartRealIconProduction(state, slot_index, context, std::move(_on_done));
     };
-    if( !m_ProductionQueue->ExecuteBounded(std::move(work_block), m_MaxQueueLength) ) {
+    if( !m_ProductionQueue->ExecuteAsyncBounded(std::move(work_block), m_MaxQueueLength) ) {
         slot.production.reset();
         slot.state = SlotState::Initial;
     }
@@ -213,58 +267,132 @@ void IconRepositoryImpl::ScheduleIconProduction(SlotKey _key, const VFSListingIt
 
 void IconRepositoryImpl::StartRealIconProduction(const std::shared_ptr<SharedState> &_state,
                                                  int _slot_index,
-                                                 const base::intrusive_ptr<WorkerContext> &_context)
+                                                 const base::intrusive_ptr<WorkerContext> &_context,
+                                                 std::function<void()> _on_done)
 {
-    // Keep the production queue's concurrency slot occupied until the async builder completes,
-    // while allowing teardown/unregister to wake in-flight waiters immediately so closing a panel
-    // never stalls on slow or stalled QuickLook requests.
+    // Attach the async slot-release callback without blocking any GCD worker thread;
+    // the concurrency slot stays occupied until BuildRealIconAsync finishes, the slot is
+    // unregistered/superseded, the repository is destroyed, or the shared timeout sweep fires.
     {
-        const std::lock_guard lock{_state->in_flight_lock};
-        if( !_state->alive.load(std::memory_order_acquire) || _context->must_stop )
+        bool already_released = false;
+        {
+            const std::lock_guard slot_guard{_context->slot_lock};
+            if( _context->slot_released )
+                already_released = true;
+            else
+                _context->release_slot = std::move(_on_done);
+        }
+        if( already_released ) {
+            if( _on_done )
+                _on_done();
             return;
-        _state->in_flight_contexts.emplace_back(_context);
+        }
     }
-    const auto unregister_inflight = at_scope_end([_state, _context] {
-        const std::lock_guard lock{_state->in_flight_lock};
-        std::erase(_state->in_flight_contexts, _context);
-    });
 
-    const int px_size = _state->icon_px_size.load(std::memory_order_acquire);
-    _state->icon_builder->BuildRealIconAsync(
-        _context->item,
-        px_size,
-        [_state, _slot_index, _context](IconBuilder::BuildResult result) {
-            if( _state->alive.load(std::memory_order_acquire) && !_context->must_stop ) {
-                _context->result_filetype = result.filetype;
-                _context->result_thumbnail = result.thumbnail;
-                std::shared_ptr<Executor> executor;
+    {
+        bool stopped = false;
+        {
+            const std::lock_guard lock{_state->in_flight_lock};
+            if( !_state->alive.load(std::memory_order_acquire) || _context->must_stop )
+                stopped = true;
+            else
+                _state->in_flight_contexts.emplace_back(_context);
+        }
+        if( stopped ) {
+            _context->ReleaseSlot();
+            return;
+        }
+    }
+
+    {
+        const uint64_t timeout_token =
+            detail::RequestTimeoutManager::Shared().Register(std::chrono::seconds{20}, [_state, _context] {
+                if( _state->alive.load(std::memory_order_acquire) && !_context->must_stop )
+                    Log::Error("Icon production timed out for '{}'", _context->item.Path());
                 {
-                    const std::lock_guard lock{_state->repo_lock};
-                    if( _state->repo_alive && !_context->must_stop )
-                        executor = _state->client_executor;
+                    const std::lock_guard lock{_state->in_flight_lock};
+                    std::erase(_state->in_flight_contexts, _context);
                 }
-                if( executor ) {
-                    executor->Execute([_state, _slot_index, _context] {
-                        CommitNotification notify;
-                        {
-                            const std::lock_guard lock{_state->repo_lock};
-                            if( !_state->repo_alive || _state->repo == nullptr || _context->must_stop )
-                                return;
-                            if( _state->repo->IsValidSlot(FromIndex(_slot_index)) )
-                                notify = _state->repo->CommitProductionResultLocked(_slot_index, *_context);
+                _context->ReleaseSlot();
+            });
+        bool already_released = false;
+        {
+            const std::lock_guard slot_guard{_context->slot_lock};
+            if( _context->slot_released )
+                already_released = true;
+            else
+                _context->timeout_token = timeout_token;
+        }
+        if( already_released ) {
+            detail::RequestTimeoutManager::Shared().Unregister(timeout_token);
+            return;
+        }
+    }
+
+    {
+        const int px_size = _state->icon_px_size.load(std::memory_order_acquire);
+        _state->icon_builder->BuildRealIconAsync(
+            _context->item,
+            px_size,
+            [_state, _slot_index, _context](IconBuilder::BuildResult result) {
+                {
+                    const std::lock_guard lock{_state->in_flight_lock};
+                    std::erase(_state->in_flight_contexts, _context);
+                }
+                if( _state->alive.load(std::memory_order_acquire) && !_context->must_stop ) {
+                    _context->result_filetype = result.filetype;
+                    _context->result_thumbnail = result.thumbnail;
+                    std::shared_ptr<Executor> executor_to_schedule;
+                    {
+                        const std::lock_guard lock{_state->repo_lock};
+                        if( _state->repo_alive && !_context->must_stop && _state->client_executor ) {
+                            _state->pending_commits.push_back(PendingCommit{
+                                .slot_index = _slot_index,
+                                .context = _context,
+                            });
+                            if( !_state->flush_scheduled ) {
+                                _state->flush_scheduled = true;
+                                executor_to_schedule = _state->client_executor;
+                            }
                         }
-                        if( notify.updated && notify.callback && *notify.callback )
-                            (*notify.callback)(notify.key, notify.icon);
-                    });
+                    }
+                    if( executor_to_schedule ) {
+                        executor_to_schedule->Execute([_state] { FlushPendingCommits(_state); });
+                    }
                 }
-            }
-            _context->ReleaseWait();
-        },
-        [_state, _context] { return !_state->alive.load(std::memory_order_acquire) || _context->must_stop.load(); });
-    const auto wait_result =
-        dispatch_semaphore_wait(_context->wait_semaphore, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
-    if( wait_result != 0 && _state->alive.load(std::memory_order_acquire) && !_context->must_stop )
-        Log::Error("Icon production timed out for '{}'", _context->item.Path());
+                _context->ReleaseSlot();
+            },
+            [_state, _context] {
+                return !_state->alive.load(std::memory_order_acquire) || _context->must_stop.load();
+            });
+    }
+}
+
+void IconRepositoryImpl::FlushPendingCommits(const std::shared_ptr<SharedState> &_state)
+{
+    std::vector<PendingCommit> batch;
+    {
+        const std::lock_guard lock{_state->repo_lock};
+        batch.swap(_state->pending_commits);
+        _state->flush_scheduled = false;
+        if( !_state->repo_alive || _state->repo == nullptr )
+            return;
+    }
+
+    for( const auto &pending : batch ) {
+        CommitNotification notify;
+        {
+            const std::lock_guard lock{_state->repo_lock};
+            if( !_state->repo_alive || _state->repo == nullptr )
+                return;
+            if( pending.context->must_stop )
+                continue;
+            if( _state->repo->IsValidSlot(FromIndex(pending.slot_index)) )
+                notify = _state->repo->CommitProductionResultLocked(pending.slot_index, *pending.context);
+        }
+        if( notify.updated && notify.callback && *notify.callback )
+            (*notify.callback)(notify.key, notify.icon);
+    }
 }
 
 IconRepositoryImpl::CommitNotification IconRepositoryImpl::CommitProductionResultLocked(int _slot_index,

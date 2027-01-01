@@ -12,17 +12,13 @@
 
 namespace nc {
 
-std::optional<unsigned> ThemePersistence::ExtractUInt(const Value &_doc, const char *_path)
+std::optional<unsigned> ThemePersistence::ParseUInt(const Value &_val)
 {
-    const auto cr = _doc.FindMember(_path);
-    if( cr == _doc.MemberEnd() )
+    if( !_val.IsString() )
         return std::nullopt;
 
-    if( !cr->value.IsString() )
-        return std::nullopt;
-
-    const char *str = cr->value.GetString();
-    const size_t len = cr->value.GetStringLength();
+    const char *const str = _val.GetString();
+    const size_t len = _val.GetStringLength();
     unsigned result = 0;
 
     if( auto [ptr, ec] = std::from_chars(str, str + len, result); ec == std::errc{} )
@@ -31,16 +27,20 @@ std::optional<unsigned> ThemePersistence::ExtractUInt(const Value &_doc, const c
     return std::nullopt;
 }
 
-std::optional<double> ThemePersistence::ExtractDouble(const Value &_doc, const char *_path)
+std::optional<unsigned> ThemePersistence::ExtractUInt(const Value &_doc, const char *_path)
 {
     const auto cr = _doc.FindMember(_path);
     if( cr == _doc.MemberEnd() )
         return std::nullopt;
+    return ParseUInt(cr->value);
+}
 
-    if( !cr->value.IsString() )
+std::optional<double> ThemePersistence::ParseDouble(const Value &_val)
+{
+    if( !_val.IsString() )
         return std::nullopt;
 
-    const char *str = cr->value.GetString();
+    const char *const str = _val.GetString();
     char *end = nullptr;
     // Theme files always use a dot as the decimal separator, whatever the user's locale: the app switches the C
     // locale to the system one at startup, and std::strtod would then stop at the dot in e.g. German.
@@ -56,16 +56,34 @@ std::optional<double> ThemePersistence::ExtractDouble(const Value &_doc, const c
     return result;
 }
 
+std::optional<double> ThemePersistence::ExtractDouble(const Value &_doc, const char *_path)
+{
+    const auto cr = _doc.FindMember(_path);
+    if( cr == _doc.MemberEnd() )
+        return std::nullopt;
+    return ParseDouble(cr->value);
+}
+
+NSColor *ThemePersistence::ParseColor(const Value &_val)
+{
+    if( !_val.IsString() )
+        return nil;
+    return [NSColor colorWithHexString:_val.GetString()];
+}
+
 NSColor *ThemePersistence::ExtractColor(const Value &_doc, const char *_path)
 {
     const auto cr = _doc.FindMember(_path);
     if( cr == _doc.MemberEnd() )
         return nil;
+    return ParseColor(cr->value);
+}
 
-    if( !cr->value.IsString() )
+NSFont *ThemePersistence::ParseFont(const Value &_val)
+{
+    if( !_val.IsString() )
         return nil;
-
-    return [NSColor colorWithHexString:cr->value.GetString()];
+    return [NSFont fontWithStringDescription:[NSString stringWithUTF8String:_val.GetString()]];
 }
 
 NSFont *ThemePersistence::ExtractFont(const Value &_doc, const char *_path)
@@ -73,11 +91,7 @@ NSFont *ThemePersistence::ExtractFont(const Value &_doc, const char *_path)
     const auto cr = _doc.FindMember(_path);
     if( cr == _doc.MemberEnd() )
         return nil;
-
-    if( !cr->value.IsString() )
-        return nil;
-
-    return [NSFont fontWithStringDescription:[NSString stringWithUTF8String:cr->value.GetString()]];
+    return ParseFont(cr->value);
 }
 
 std::vector<nc::panel::PresentationItemsColoringRule> ThemePersistence::ExtractRules(const Value &_doc,
@@ -123,25 +137,26 @@ ThemePersistence::Value ThemePersistence::EncodeAppearance(ThemeAppearance _appe
     return Value{v};
 }
 
-ThemeAppearance ThemePersistence::ExtractAppearance(const Value &_doc, const char *_path)
+ThemeAppearance ThemePersistence::ParseAppearance(const Value &_val)
 {
-    using namespace std::literals;
-
-    const auto cr = _doc.FindMember(_path);
-    if( cr == _doc.MemberEnd() )
+    if( !_val.IsString() )
         return ThemeAppearance::Light;
 
-    if( !cr->value.IsString() )
-        return ThemeAppearance::Light;
-
-    const std::string_view val = cr->value.GetString();
-
+    const std::string_view val = _val.StringView();
     if( val == "aqua" || val == "light" )
         return ThemeAppearance::Light;
     if( val == "dark" )
         return ThemeAppearance::Dark;
     // vibrant light some day maybe
     return ThemeAppearance::Light;
+}
+
+ThemeAppearance ThemePersistence::ExtractAppearance(const Value &_doc, const char *_path)
+{
+    const auto cr = _doc.FindMember(_path);
+    if( cr == _doc.MemberEnd() )
+        return ThemeAppearance::Light;
+    return ParseAppearance(cr->value);
 }
 
 } // namespace nc

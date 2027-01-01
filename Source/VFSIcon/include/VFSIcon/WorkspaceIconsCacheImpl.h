@@ -15,12 +15,7 @@ namespace nc::vfsicon {
 namespace detail {
 
 struct WorkspaceIconsCacheImplBase {
-    struct FileStateHint {
-        uint64_t size = 0;
-        uint64_t mtime = 0;
-        mode_t mode = 0;
-        uint32_t flags = 0;
-    };
+    using FileStateHint = WorkspaceIconsCache::FileStateHint;
     struct FileStateReader {
         virtual ~FileStateReader() = default;
         virtual std::optional<FileStateHint> ReadState(const std::string &_file_path) = 0;
@@ -58,6 +53,8 @@ public:
 
     NSImage *ProduceIcon(const std::string &_file_path) override;
     NSImage *ProduceIcon(const std::string &_file_path, int _icon_px_size) override;
+    NSImage *
+    ProduceIcon(const std::string &_file_path, int _icon_px_size, const std::optional<FileStateHint> &_hint) override;
 
     static int CacheMaxSize() noexcept { return m_CacheSize; }
 
@@ -80,9 +77,14 @@ private:
     using Container = base::LRUCache<std::string, base::intrusive_ptr<Info>, m_CacheSize>;
 
     static NSImage *PickBestImageLocked(const Info &_info, size_t _bucket) noexcept;
+    static bool IsSameFileState(const Info &_info, const FileStateHint &_hint) noexcept;
 
-    void UpdateIfNeeded(const std::string &_file_path, Info &_info, size_t _bucket);
-    void ProduceNew(const std::string &_file_path, Info &_info, size_t _bucket);
+    void UpdateIfNeeded(const std::string &_file_path,
+                        Info &_info,
+                        size_t _bucket,
+                        const std::optional<FileStateHint> &_hint);
+    void
+    ProduceNew(const std::string &_file_path, Info &_info, size_t _bucket, const std::optional<FileStateHint> &_hint);
 
     Container m_Items;
     std::mutex m_ItemsLock;

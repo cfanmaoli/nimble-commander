@@ -9,6 +9,7 @@
 #include "Appearance.h"
 
 #include <compare>
+#include <optional>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -34,7 +35,8 @@ public:
     ThemesManager(config::Config &_config,
                   std::string_view _current_theme_path,
                   std::string_view _themes_storage_path,
-                  bool _publish_global = false);
+                  bool _publish_global = false,
+                  std::optional<ThemeAppearance> _initial_system_appearance = std::nullopt);
 
     // Not copy-constructable
     ThemesManager(const ThemesManager &) = delete;

@@ -24,6 +24,8 @@ struct IconRepositoryImplBase {
         static const std::shared_ptr<Executor> instance;
     };
     struct LimitedConcurrentQueue {
+        using AsyncWork = std::function<void(std::function<void()> _on_done)>;
+
         virtual ~LimitedConcurrentQueue() = default;
         virtual void Execute(std::function<void()> _block) = 0;
         [[nodiscard]] virtual int QueueLength() const = 0;
@@ -41,6 +43,14 @@ struct IconRepositoryImplBase {
             Execute(std::move(_block));
             return true;
         }
+        // Executes an asynchronous work block that invokes `_on_done()` when its concurrency slot can
+        // be released without blocking a worker thread while waiting on async I/O or XPC.
+        virtual bool ExecuteAsyncBounded(AsyncWork _block, int _max_queue_length)
+        {
+            if( !_block )
+                return true;
+            return ExecuteBounded([block = std::move(_block)] { block([] {}); }, _max_queue_length);
+        }
     };
     class GCDLimitedConcurrentQueue final : public LimitedConcurrentQueue
     {
@@ -52,16 +62,25 @@ struct IconRepositoryImplBase {
         bool EvictOldest() override;
         void CancelPending() override;
         bool ExecuteBounded(std::function<void()> _block, int _max_queue_length) override;
+        bool ExecuteAsyncBounded(AsyncWork _block, int _max_queue_length) override;
 
     private:
-        void RunBlock(const std::function<void()> &_client_block);
-        void DispatchForAsynExecution(std::function<void()> _client_block);
-        std::atomic_int m_Scheduled{0};
-        mutable std::mutex m_AwaitingLock;
-        const short m_Concurrency;
-        dispatch_group_t m_Group;
-        dispatch_queue_t m_Queue;
-        std::deque<std::function<void()>> m_Awaiting;
+        struct State {
+            explicit State(short _concurrency);
+            mutable std::mutex awaiting_lock;
+            int scheduled = 0;
+            const short concurrency;
+            bool alive = true;
+            dispatch_group_t group = nullptr;
+            dispatch_queue_t queue = nullptr;
+            std::deque<AsyncWork> awaiting;
+        };
+
+        static void RunWork(const std::shared_ptr<State> &_state, AsyncWork _work);
+        static void OnSlotReleased(const std::shared_ptr<State> &_state);
+        static void DispatchForAsyncExecution(const std::shared_ptr<State> &_state, AsyncWork _work);
+
+        std::shared_ptr<State> m_State;
     };
 };
 
@@ -94,16 +113,14 @@ private:
     struct WorkerContext : base::intrusive_ref_counter<WorkerContext> {
         VFSListingItem item;
         std::atomic_bool must_stop{false};
-        std::atomic_bool wait_released{false};
-        dispatch_semaphore_t wait_semaphore = dispatch_semaphore_create(0);
+        std::mutex slot_lock;
+        std::function<void()> release_slot;
+        uint64_t timeout_token = 0;
+        bool slot_released = false;
         NSImage *result_filetype = nil;
         NSImage *result_thumbnail = nil;
 
-        void ReleaseWait() noexcept
-        {
-            if( !wait_released.exchange(true) )
-                dispatch_semaphore_signal(wait_semaphore);
-        }
+        void ReleaseSlot() noexcept;
     };
 
     enum class SlotState : uint8_t {
@@ -124,6 +141,11 @@ private:
         base::intrusive_ptr<WorkerContext> production;
     };
 
+    struct PendingCommit {
+        int slot_index = 0;
+        base::intrusive_ptr<WorkerContext> context;
+    };
+
     struct SharedState {
         SharedState(std::shared_ptr<IconBuilder> _builder, std::shared_ptr<Executor> _executor)
             : icon_builder(std::move(_builder)), client_executor(std::move(_executor))
@@ -131,11 +153,14 @@ private:
         }
         std::atomic_bool alive{true};
         std::atomic_int icon_px_size{32};
-        // Protects repo_alive, repo pointer, and client_executor so overlapping callbacks cannot dereference
-        // a destroyed IconRepositoryImpl or pin client_executor past teardown. Lock order: repo_lock -> in_flight_lock.
+        // Protects repo_alive, repo pointer, client_executor, and coalesced pending_commits so overlapping
+        // callbacks cannot dereference a destroyed IconRepositoryImpl or pin client_executor past teardown.
+        // Lock order: repo_lock -> in_flight_lock.
         std::mutex repo_lock;
         bool repo_alive = true;
         IconRepositoryImpl *repo = nullptr;
+        std::vector<PendingCommit> pending_commits;
+        bool flush_scheduled = false;
         std::mutex in_flight_lock;
         std::vector<base::intrusive_ptr<WorkerContext>> in_flight_contexts;
         std::shared_ptr<IconBuilder> icon_builder;
@@ -153,7 +178,9 @@ private:
     int AllocateSlot();
     static void StartRealIconProduction(const std::shared_ptr<SharedState> &_state,
                                         int _slot_index,
-                                        const base::intrusive_ptr<WorkerContext> &_context);
+                                        const base::intrusive_ptr<WorkerContext> &_context,
+                                        std::function<void()> _on_done);
+    static void FlushPendingCommits(const std::shared_ptr<SharedState> &_state);
     CommitNotification CommitProductionResultLocked(int _slot_index, WorkerContext &_ctx);
     static bool RefreshImages(Slot &_slot, const WorkerContext &_ctx);
     static bool HasFileChanged(const Slot &_slot, const VFSListingItem &_item);

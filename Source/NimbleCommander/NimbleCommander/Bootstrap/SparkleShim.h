@@ -11,7 +11,9 @@ extern "C" {
 #endif
 
 SPUStandardUpdaterController *NCBootstrapSharedSUUpdaterInstance(void);
+id NCBootstrapSUUpdaterMenuTarget(void);
 SEL NCBootstrapSUUpdaterAction(void);
+void NCBootstrapStartSUUpdaterIfNeeded(void);
 
 #ifdef __cplusplus
 }

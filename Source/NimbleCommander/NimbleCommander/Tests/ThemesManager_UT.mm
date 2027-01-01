@@ -719,3 +719,33 @@ TEST_CASE(PREFIX "Global CurrentTheme publication is gated by publish_global fla
     REQUIRE(publisher.SelectTheme("Dark"));
     CHECK(nc::CurrentTheme()->AppearanceType() == ThemeAppearance::Dark);
 }
+
+TEST_CASE(PREFIX "Initial system appearance selects auto-switched theme in a single Theme build")
+{
+    const auto json = "\
+    {\
+        'current': 'Light',\
+        'themes': {\
+            'automaticSwitching': {\
+                'enabled': true,\
+                'light': 'Light',\
+                'dark': 'Dark'\
+            },\
+            'themes_v1': [\
+                {'themeName': 'Light', 'themeAppearance': 'light'},\
+                {'themeName': 'Dark', 'themeAppearance': 'dark'}\
+            ]\
+        }\
+    }";
+    ConfigImpl config_baseline{ReplQuotes(json), MakeDummyStorage()};
+    const ThemesManager baseline(config_baseline, "current", "themes");
+    const uint64_t gen_before = baseline.SelectedTheme()->Generation();
+
+    ConfigImpl config_auto{ReplQuotes(json), MakeDummyStorage()};
+    const ThemesManager man(config_auto, "current", "themes", false, ThemeAppearance::Dark);
+    CHECK(man.SelectedThemeName() == "Dark");
+    CHECK(man.SelectedTheme()->AppearanceType() == ThemeAppearance::Dark);
+    CHECK(config_auto.GetString("current") == "Dark");
+    // Only ONE Theme object was constructed despite switching from Light -> Dark at init.
+    CHECK(man.SelectedTheme()->Generation() == gen_before + 1);
+}

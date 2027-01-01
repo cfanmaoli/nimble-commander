@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sys/stat.h>
+#include <thread>
 
 #define PREFIX "NCQuickLookPreviewCoordinator "
 
@@ -46,6 +47,15 @@ struct Fixture {
           native_host(std::make_shared<nc::vfs::NativeHost>(fs_man, fsevents))
     {
         EnsureCurrentTheme();
+    }
+
+    ~Fixture()
+    {
+        // Wait for any in-flight background worker holding a temporary lock on native_host
+        // before tearing down fs_man / fsevents.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while( native_host.use_count() > 1 && std::chrono::steady_clock::now() < deadline )
+            std::this_thread::yield();
     }
 
     static void EnsureCurrentTheme()
@@ -766,13 +776,32 @@ TEST_CASE("QuickLookVFSBridge::IsDirectoryPackage unifies native and UTType pack
     CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(native_dir));
 
     const auto virtual_app = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Virtual.app", true);
+    const auto virtual_app_upper = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "UPPER.APP", true);
     const auto virtual_rtfd = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Doc.rtfd", true);
     const auto virtual_fw = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Lib.framework", true);
+    const auto virtual_bundle = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Plugin.bundle", true);
+    const auto virtual_pkg = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Installer.pkg", true);
     const auto virtual_txt_dir = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "Notes.txt", true);
     const auto virtual_dir = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", "VirtualDir", true);
     CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_app));
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_app_upper));
     CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_rtfd));
     CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_fw));
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_bundle));
+    // Verify dual-format package extensions (like .pkg / .pages / .numbers / .key) match UTTypePackage/UTTypeBundle.
+    auto expected_pkg_by_uttype = [](NSString *_ext) {
+        UTType *const pkg_type = [UTType typeWithFilenameExtension:_ext conformingToType:UTTypePackage];
+        if( pkg_type != nil && !pkg_type.isDynamic )
+            return true;
+        UTType *const bundle_type = [UTType typeWithFilenameExtension:_ext conformingToType:UTTypeBundle];
+        return bundle_type != nil && !bundle_type.isDynamic;
+    };
+    CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_pkg) == expected_pkg_by_uttype(@"pkg"));
+    for( const auto &[filename, ext_ns] : std::vector<std::pair<std::string, NSString *>>{
+             {"Deck.key", @"key"}, {"Sheet.numbers", @"numbers"}, {"Doc.pages", @"pages"}} ) {
+        const auto item = MakeQLTestItem(VFSHost::DummyHost(), "/arc/", filename, true);
+        CHECK(nc::panel::QuickLookVFSBridge::IsDirectoryPackage(item) == expected_pkg_by_uttype(ext_ns));
+    }
     CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_txt_dir));
     CHECK(!nc::panel::QuickLookVFSBridge::IsDirectoryPackage(virtual_dir));
 }
@@ -1172,9 +1201,20 @@ TEST_CASE("NCPanelQLPanelAdaptor supports standalone folder brief info, package 
         REQUIRE(panel != nil);
         REQUIRE(overlay != nil);
 
-        // 1. Standalone folder (forPanel:nil) renders folder brief info instead of failing in Viewer.
+        auto pump_until = [](const std::function<bool()> &_pred) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            while( !_pred() && std::chrono::steady_clock::now() < deadline )
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+            return _pred();
+        };
+
+        // 1. Standalone folder (forPanel:nil) probes off main thread and renders folder brief info.
         [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, sub_dir.native()} forPanel:nil];
         CHECK([panel.title isEqualToString:@"SubDir"]);
+        REQUIRE(pump_until([&] {
+            NSView *const fv = [overlay valueForKey:@"m_FolderView"];
+            return fv != nil && !fv.hidden;
+        }));
         NSView *const folder_view = [overlay valueForKey:@"m_FolderView"];
         REQUIRE(folder_view != nil);
         CHECK_FALSE(folder_view.hidden);
@@ -1183,6 +1223,10 @@ TEST_CASE("NCPanelQLPanelAdaptor supports standalone folder brief info, package 
         // 2. Standalone .app package routes directly to system QuickLook (not FolderBriefInfo, not Viewer).
         [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, app_dir.native()} forPanel:nil];
         CHECK([panel.title isEqualToString:@"FakeApp.app"]);
+        REQUIRE(pump_until([&] {
+            NSView *const qv = [overlay valueForKey:@"m_QL"];
+            return qv != nil && !qv.hidden && folder_view.hidden;
+        }));
         NSView *const ql_view = [overlay valueForKey:@"m_QL"];
         REQUIRE(ql_view != nil);
         CHECK_FALSE(ql_view.hidden);
@@ -1193,11 +1237,20 @@ TEST_CASE("NCPanelQLPanelAdaptor supports standalone folder brief info, package 
         // brief info cleanly instead of failing in Viewer.
         [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, "/"} forPanel:nil];
         CHECK([panel.title isEqualToString:@"/"]);
+        REQUIRE(pump_until([&] { return !folder_view.hidden && ql_view.hidden; }));
         CHECK_FALSE(folder_view.hidden);
         CHECK(ql_view.hidden);
         CHECK([overlay valueForKey:@"m_Viewer"] == nil);
         NSTextField *const root_status_label = [overlay valueForKey:@"m_StatusLabel"];
         CHECK((root_status_label == nil || root_status_label.hidden));
+
+        // 2c. Rapid consecutive standalone probes supersede stale tickets so the latest target wins.
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, sub_dir.native()} forPanel:nil];
+        [adaptor previewVFSItem:nc::vfs::VFSPath{f.native_host, app_dir.native()} forPanel:nil];
+        CHECK([panel.title isEqualToString:@"FakeApp.app"]);
+        REQUIRE(pump_until([&] { return !ql_view.hidden && folder_view.hidden; }));
+        CHECK_FALSE(ql_view.hidden);
+        CHECK(folder_view.hidden);
 
         // 3. Explicit status message clears active preview views and displays the message + title.
         [adaptor showStatusMessage:@"Item is missing from disk." title:@"gone.txt"];

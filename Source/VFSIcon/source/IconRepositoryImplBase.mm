@@ -1,4 +1,4 @@
-// Copyright (C) 2018-2022 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2018-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include <VFSIcon/IconRepositoryImpl.h>
 #include <VFSIcon/Log.h>
 #include <Base/dispatch_cpp.h>
@@ -15,29 +15,41 @@ void Base::MainQueueExecutor::Execute(std::function<void()> _block)
     dispatch_to_main_queue(std::move(_block));
 }
 
-Base::GCDLimitedConcurrentQueue::GCDLimitedConcurrentQueue(short _concurrency_limit) : m_Concurrency(_concurrency_limit)
+Base::GCDLimitedConcurrentQueue::State::State(short _concurrency)
+    : concurrency(_concurrency), group(dispatch_group_create()), queue(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0))
+{
+}
+
+Base::GCDLimitedConcurrentQueue::GCDLimitedConcurrentQueue(short _concurrency_limit)
 {
     if( _concurrency_limit < 1 ) {
         auto msg = "GCDLimitedConcurrentQueue: _concurrency_limit can't be less than 1";
         throw std::logic_error(msg);
     }
-    m_Group = dispatch_group_create();
-    m_Queue = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+    m_State = std::make_shared<State>(_concurrency_limit);
 }
 
 Base::GCDLimitedConcurrentQueue::~GCDLimitedConcurrentQueue()
 {
-    dispatch_group_wait(m_Group, DISPATCH_TIME_FOREVER);
+    std::deque<AsyncWork> dropped;
+    {
+        const auto lock = std::lock_guard{m_State->awaiting_lock};
+        m_State->alive = false;
+        dropped.swap(m_State->awaiting);
+    }
+    // Destroy dropped blocks outside awaiting_lock before waiting for in-flight workers.
+    dropped.clear();
+    dispatch_group_wait(m_State->group, DISPATCH_TIME_FOREVER);
 }
 
 void Base::GCDLimitedConcurrentQueue::CancelPending()
 {
-    std::deque<std::function<void()>> dropped;
+    std::deque<AsyncWork> dropped;
     {
-        const auto lock = std::lock_guard{m_AwaitingLock};
-        dropped.swap(m_Awaiting);
+        const auto lock = std::lock_guard{m_State->awaiting_lock};
+        dropped.swap(m_State->awaiting);
     }
-    // Destroy dropped blocks outside m_AwaitingLock so any RAII teardown hooks cannot deadlock.
+    // Destroy dropped blocks outside awaiting_lock so any RAII teardown hooks cannot deadlock.
     dropped.clear();
 }
 
@@ -46,34 +58,46 @@ void Base::GCDLimitedConcurrentQueue::Execute(std::function<void()> _block)
     if( _block == nullptr )
         return;
 
-    const auto lock = std::lock_guard{m_AwaitingLock};
+    AsyncWork work = [client_block = std::move(_block)](std::function<void()> _on_done) {
+        try {
+            client_block();
+        } catch( std::exception &ex ) {
+            Log::Error("RunBlock(): exception caught: '{}'({})", ex.what(), typeid(ex).name());
+        } catch( ... ) {
+            Log::Error("RunBlock(): unknown exception caught");
+        }
+        if( _on_done )
+            _on_done();
+    };
 
-    if( m_Scheduled < m_Concurrency ) {
-        m_Scheduled++;
-        DispatchForAsynExecution(std::move(_block));
+    const auto lock = std::lock_guard{m_State->awaiting_lock};
+
+    if( m_State->scheduled < m_State->concurrency ) {
+        m_State->scheduled++;
+        DispatchForAsyncExecution(m_State, std::move(work));
     }
     else {
-        m_Awaiting.emplace_back(std::move(_block));
+        m_State->awaiting.emplace_back(std::move(work));
     }
 }
 
 int Base::GCDLimitedConcurrentQueue::QueueLength() const
 {
-    const auto lock = std::lock_guard{m_AwaitingLock};
-    return static_cast<int>(m_Awaiting.size());
+    const auto lock = std::lock_guard{m_State->awaiting_lock};
+    return static_cast<int>(m_State->awaiting.size());
 }
 
 bool Base::GCDLimitedConcurrentQueue::EvictOldest()
 {
-    std::function<void()> victim;
+    AsyncWork victim;
     {
-        const auto lock = std::lock_guard{m_AwaitingLock};
-        if( m_Awaiting.empty() )
+        const auto lock = std::lock_guard{m_State->awaiting_lock};
+        if( m_State->awaiting.empty() )
             return false;
-        victim = std::move(m_Awaiting.front());
-        m_Awaiting.pop_front();
+        victim = std::move(m_State->awaiting.front());
+        m_State->awaiting.pop_front();
     }
-    // Destroy victim outside m_AwaitingLock so any RAII eviction hook cannot deadlock.
+    // Destroy victim outside awaiting_lock so any RAII eviction hook cannot deadlock.
     return true;
 }
 
@@ -82,53 +106,83 @@ bool Base::GCDLimitedConcurrentQueue::ExecuteBounded(std::function<void()> _bloc
     if( _block == nullptr )
         return true;
 
-    std::vector<std::function<void()>> victims;
+    AsyncWork work = [client_block = std::move(_block)](std::function<void()> _on_done) {
+        try {
+            client_block();
+        } catch( std::exception &ex ) {
+            Log::Error("RunBlock(): exception caught: '{}'({})", ex.what(), typeid(ex).name());
+        } catch( ... ) {
+            Log::Error("RunBlock(): unknown exception caught");
+        }
+        if( _on_done )
+            _on_done();
+    };
+    return ExecuteAsyncBounded(std::move(work), _max_queue_length);
+}
+
+bool Base::GCDLimitedConcurrentQueue::ExecuteAsyncBounded(AsyncWork _block, int _max_queue_length)
+{
+    if( _block == nullptr )
+        return true;
+
+    std::vector<AsyncWork> victims;
     {
-        const auto lock = std::lock_guard{m_AwaitingLock};
-        if( m_Scheduled < m_Concurrency ) {
-            m_Scheduled++;
-            DispatchForAsynExecution(std::move(_block));
+        const auto lock = std::lock_guard{m_State->awaiting_lock};
+        if( m_State->scheduled < m_State->concurrency ) {
+            m_State->scheduled++;
+            DispatchForAsyncExecution(m_State, std::move(_block));
             return true;
         }
         if( _max_queue_length <= 0 )
             return false;
-        while( static_cast<int>(m_Awaiting.size()) >= _max_queue_length ) {
-            victims.emplace_back(std::move(m_Awaiting.front()));
-            m_Awaiting.pop_front();
+        while( static_cast<int>(m_State->awaiting.size()) >= _max_queue_length ) {
+            victims.emplace_back(std::move(m_State->awaiting.front()));
+            m_State->awaiting.pop_front();
         }
-        m_Awaiting.emplace_back(std::move(_block));
+        m_State->awaiting.emplace_back(std::move(_block));
     }
-    // Destroy any evicted victims outside m_AwaitingLock so RAII eviction hooks cannot deadlock.
+    // Destroy any evicted victims outside awaiting_lock so RAII eviction hooks cannot deadlock.
     return true;
 }
 
-void Base::GCDLimitedConcurrentQueue::RunBlock(const std::function<void()> &_client_block)
+void Base::GCDLimitedConcurrentQueue::OnSlotReleased(const std::shared_ptr<State> &_state)
 {
-    try {
-        _client_block();
-    } catch( std::exception &ex ) {
-        Log::Error("RunBlock(): exception caught: '{}'({})", ex.what(), typeid(ex).name());
-    } catch( ... ) {
-        Log::Error("RunBlock(): unknown exception caught");
-    }
-
-    const auto lock = std::lock_guard{m_AwaitingLock};
-
-    if( !m_Awaiting.empty() ) {
+    const auto lock = std::lock_guard{_state->awaiting_lock};
+    if( _state->alive && !_state->awaiting.empty() ) {
         // LIFO scheduling prioritizes the most recently scrolled-into-view items.
-        auto new_client_block = std::move(m_Awaiting.back());
-        m_Awaiting.pop_back();
-        DispatchForAsynExecution(std::move(new_client_block));
+        auto next_work = std::move(_state->awaiting.back());
+        _state->awaiting.pop_back();
+        DispatchForAsyncExecution(_state, std::move(next_work));
     }
     else {
-        m_Scheduled--;
+        _state->scheduled--;
     }
 }
 
-void Base::GCDLimitedConcurrentQueue::DispatchForAsynExecution(std::function<void()> _client_block)
+void Base::GCDLimitedConcurrentQueue::RunWork(const std::shared_ptr<State> &_state, AsyncWork _work)
 {
-    auto block = [this, client_block = std::move(_client_block)] { RunBlock(client_block); };
-    dispatch_group_async(m_Group, m_Queue, std::move(block));
+    auto released = std::make_shared<std::atomic_bool>(false);
+    auto on_done = [_state, released]() mutable {
+        if( !released->exchange(true, std::memory_order_acq_rel) )
+            OnSlotReleased(_state);
+    };
+    try {
+        _work(std::move(on_done));
+    } catch( std::exception &ex ) {
+        Log::Error("RunWork(): exception caught: '{}'({})", ex.what(), typeid(ex).name());
+        if( !released->exchange(true, std::memory_order_acq_rel) )
+            OnSlotReleased(_state);
+    } catch( ... ) {
+        Log::Error("RunWork(): unknown exception caught");
+        if( !released->exchange(true, std::memory_order_acq_rel) )
+            OnSlotReleased(_state);
+    }
+}
+
+void Base::GCDLimitedConcurrentQueue::DispatchForAsyncExecution(const std::shared_ptr<State> &_state, AsyncWork _work)
+{
+    auto block = [state = _state, work = std::move(_work)]() mutable { RunWork(state, std::move(work)); };
+    dispatch_group_async(_state->group, _state->queue, std::move(block));
 }
 
 } // namespace nc::vfsicon::detail

@@ -23,6 +23,7 @@
 #include "PanelListViewTableHeaderView.h"
 #include "PanelListViewTableView.h"
 #include "PanelListViewTagsView.h"
+#include <ankerl/unordered_dense.h>
 #include <algorithm>
 
 #include <swiftToCxx/_SwiftCxxInteroperability.h>
@@ -119,6 +120,7 @@ void ScrollTableRowToTop(NSScrollView *_scroll_view, NSTableView *_table_view, N
     AdaptiveDateFormatting::Style m_DateAccessedFormattingStyle;
 
     std::vector<PanelListViewRowView *> m_RowsStash;
+    ankerl::unordered_dense::map<IconRepository::SlotKey, int> m_IconSlotToRow;
 
     std::function<void(data::SortMode)> m_SortModeChangeCallback;
 
@@ -469,7 +471,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
             auto nv = RetrieveOrSpawnView<PanelListViewNameView>(_table_view, identifier);
             if( m_Data->IsValidSortPosition(row) ) {
                 auto &vd = m_Data->VolatileDataAtSortPosition(row);
-                [self fillDataForNameView:nv withItem:vfs_item andVD:vd];
+                [self fillDataForNameView:nv withItem:vfs_item andVD:vd atRow:row rowView:row_view];
             }
             return nv;
         }
@@ -548,28 +550,38 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     didRemoveRowView:(NSTableRowView *) [[maybe_unused]] rowView
               forRow:(NSInteger)row
 {
-    if( row < 0 && m_RowsStash.size() < g_MaxStashedRows )
-        if( auto r = nc::objc_cast<PanelListViewRowView>(rowView) ) {
+    if( auto r = nc::objc_cast<PanelListViewRowView>(rowView) ) {
+        if( const auto slot = r.vd.icon; m_IconRepository->IsValidSlot(slot) ) {
+            if( const auto it = m_IconSlotToRow.find(slot); it != m_IconSlotToRow.end() && it->second == r.itemIndex )
+                m_IconSlotToRow.erase(it);
+        }
+        if( row < 0 && m_RowsStash.size() < g_MaxStashedRows ) {
             r.item = VFSListingItem();
             m_RowsStash.push_back(r);
         }
+    }
 }
 
 - (void)fillDataForNameView:(PanelListViewNameView *)_view
                    withItem:(const VFSListingItem &)_item
                       andVD:(data::ItemVolatileData &)_vd
+                      atRow:(int)_row
+                    rowView:(PanelListViewRowView *)_row_view
 {
     [_view setFilename:_item.DisplayNameNS() andTags:_item.Tags()];
 
     if( m_IconRepository->IsValidSlot(_vd.icon) ) {
         [_view setIcon:m_IconRepository->AvailableIconForSlot(_vd.icon)];
         m_IconRepository->ScheduleIconProduction(_vd.icon, _item);
+        m_IconSlotToRow[_vd.icon] = _row;
     }
     else {
         _vd.icon = m_IconRepository->Register(_item);
+        [_row_view syncIconSlot:_vd.icon];
         if( m_IconRepository->IsValidSlot(_vd.icon) ) {
             [_view setIcon:m_IconRepository->AvailableIconForSlot(_vd.icon)];
             m_IconRepository->ScheduleIconProduction(_vd.icon, _item);
+            m_IconSlotToRow[_vd.icon] = _row;
         }
         else {
             [_view setIcon:m_IconRepository->AvailableIconForListingItem(_item)];
@@ -599,38 +611,22 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
 - (void)fillDataForDateCreatedView:(PanelListViewDateTimeView *)_view withItem:(const VFSListingItem &)_item
 {
-    _view.style = m_DateCreatedFormattingStyle;
-    if( _item.HasBTime() )
-        _view.time = _item.BTime();
-    else
-        _view.time = -1; // not loaded yet
+    [_view setTime:(_item.HasBTime() ? _item.BTime() : -1) style:m_DateCreatedFormattingStyle];
 }
 
 - (void)fillDataForDateAddedView:(PanelListViewDateTimeView *)_view withItem:(const VFSListingItem &)_item
 {
-    _view.style = m_DateAddedFormattingStyle;
-    if( _item.HasAddTime() )
-        _view.time = _item.AddTime();
-    else
-        _view.time = -1;
+    [_view setTime:(_item.HasAddTime() ? _item.AddTime() : -1) style:m_DateAddedFormattingStyle];
 }
 
 - (void)fillDataForDateModifiedView:(PanelListViewDateTimeView *)_view withItem:(const VFSListingItem &)_item
 {
-    _view.style = m_DateModifiedFormattingStyle;
-    if( _item.HasMTime() )
-        _view.time = _item.MTime();
-    else
-        _view.time = -1;
+    [_view setTime:(_item.HasMTime() ? _item.MTime() : -1) style:m_DateModifiedFormattingStyle];
 }
 
 - (void)fillDataForDateAccessedView:(PanelListViewDateTimeView *)_view withItem:(const VFSListingItem &)_item
 {
-    _view.style = m_DateAccessedFormattingStyle;
-    if( _item.HasATime() )
-        _view.time = _item.ATime();
-    else
-        _view.time = -1;
+    [_view setTime:(_item.HasATime() ? _item.ATime() : -1) style:m_DateAccessedFormattingStyle];
 }
 
 - (void)onDataChanged
@@ -648,10 +644,6 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
         IconRepositoryCleaner{*m_IconRepository, *m_Data}.SweepUnusedSlots();
     }
 
-    [m_TableView enumerateAvailableRowViewsUsingBlock:^(PanelListViewRowView *row_view, NSInteger rowIndex) {
-      [self fillRowView:row_view atRow:static_cast<int>(rowIndex)];
-    }];
-
     // Inserting/removing a huge range (e.g. all 1M rows when a listing of a whole directory gets
     // replaced) makes AppKit update its row bookkeeping index by index, which is very expensive -
     // for such wholesale changes just replace the contents. Note that it has to be reloadData()
@@ -659,9 +651,18 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
     // old row count, which makes the surrounding scroll view refuse to scroll (the preview listing
     // of 4096 entries gets replaced by the real one this way on every huge directory).
     const int row_delta = std::max(new_rows_count, old_rows_count) - std::min(new_rows_count, old_rows_count);
-    if( row_delta > 1000 )
+    if( row_delta > 1000 ) {
+        m_IconSlotToRow.clear();
         [m_TableView reloadData];
-    else if( old_rows_count < new_rows_count ) {
+        return;
+    }
+
+    m_IconSlotToRow.clear();
+    [m_TableView enumerateAvailableRowViewsUsingBlock:^(PanelListViewRowView *row_view, NSInteger rowIndex) {
+      [self fillRowView:row_view atRow:static_cast<int>(rowIndex)];
+    }];
+
+    if( old_rows_count < new_rows_count ) {
         const auto to_add = NSMakeRange(old_rows_count, new_rows_count - old_rows_count);
         [m_TableView insertRowsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:to_add]
                            withAnimation:NSTableViewAnimationEffectNone];
@@ -672,9 +673,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
                            withAnimation:NSTableViewAnimationEffectNone];
     }
 }
-// Fills every column of a row from the model. Extracted so that both a full data update and a
-// volatile-data update (e.g. the attributes that the lazy modes pull in while scrolling) refresh
-// the same cells.
+// Fills every column of a row from the model.
 - (void)fillRowView:(PanelListViewRowView *)_row_view atRow:(int)_row
 {
     const int rows = m_Data->SortedEntriesCount();
@@ -696,7 +695,11 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
         const auto col_id = [v.identifier characterAtIndex:0];
         const auto col_type = IdentifierToKind(static_cast<char>(col_id));
         if( col_type == PanelListViewColumns::Filename )
-            [self fillDataForNameView:static_cast<PanelListViewNameView *>(v) withItem:item andVD:vd];
+            [self fillDataForNameView:static_cast<PanelListViewNameView *>(v)
+                             withItem:item
+                                andVD:vd
+                                atRow:_row
+                              rowView:_row_view];
         if( col_type == PanelListViewColumns::Extension )
             [self fillDataForExensionView:static_cast<NCPanelListViewExtensionView *>(v) withItem:item];
         if( col_type == PanelListViewColumns::Size )
@@ -716,8 +719,20 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 
 - (void)onVolatileDataChanged
 {
+    if( !m_Data )
+        return;
     [m_TableView enumerateAvailableRowViewsUsingBlock:^(PanelListViewRowView *rowView, NSInteger row) {
-      [self fillRowView:rowView atRow:static_cast<int>(row)];
+      const auto index = static_cast<int>(row);
+      if( !m_Data->IsValidSortPosition(index) )
+          return;
+      const auto &vd = m_Data->VolatileDataAtSortPosition(index);
+      if( rowView.vd != vd )
+          rowView.vd = vd;
+      if( const auto item = m_Data->EntryAtSortPosition(index) ) {
+          const auto highlight = m_Data->HighlightForRawIndex(item.Index());
+          if( rowView.qsHighlight != highlight )
+              rowView.qsHighlight = highlight;
+      }
     }];
 }
 
@@ -834,14 +849,20 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 - (void)onIconUpdated:(IconRepository::SlotKey)_icon_no image:(NSImage *)_image
 {
     dispatch_assert_main_queue();
-    [m_TableView enumerateAvailableRowViewsUsingBlock:^(PanelListViewRowView *rowView, NSInteger row) {
-      const auto index = static_cast<int>(row);
-      if( m_Data->IsValidSortPosition(index) ) {
-          auto &vd = m_Data->VolatileDataAtSortPosition(index);
-          if( vd.icon == _icon_no )
-              rowView.nameView.icon = _image;
-      }
-    }];
+    if( !m_Data )
+        return;
+    const auto it = m_IconSlotToRow.find(_icon_no);
+    if( it == m_IconSlotToRow.end() )
+        return;
+    const int row = it->second;
+    if( !m_Data->IsValidSortPosition(row) || m_Data->VolatileDataAtSortPosition(row).icon != _icon_no ) {
+        m_IconSlotToRow.erase(it);
+        return;
+    }
+    if( PanelListViewRowView *const rv = nc::objc_cast<PanelListViewRowView>([m_TableView rowViewAtRow:row
+                                                                                       makeIfNecessary:false]) ) {
+        rv.nameView.icon = _image;
+    }
 }
 
 - (void)updateDateTimeViewAtColumn:(NSTableColumn *)_column withStyle:(AdaptiveDateFormatting::Style)_style
@@ -1208,6 +1229,7 @@ static View *RetrieveOrSpawnView(NSTableView *_tv, NSString *_identifier)
 {
     auto cp = self.cursorPosition;
     [self calculateItemLayout];
+    m_IconSlotToRow.clear();
     [m_TableView reloadData];
     self.cursorPosition = cp;
     m_TableView.gridColor = CurrentTheme()->FilePanelsListGridColor();

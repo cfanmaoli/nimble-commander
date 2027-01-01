@@ -360,5 +360,26 @@ TEST_CASE(PREFIX "supports regex, Unicode, gitignore, binary skipping, not_conta
         CHECK(names == std::vector<std::string>{"plain.txt", "unicode.txt"});
     }
 
+    // Match-all "*" filename mask bypasses per-file FFI filter and invokes looking_in callback
+    {
+        nc::core::ParallelContentSearch search;
+        nc::core::ParallelContentSearch::Filter filter;
+        filter.text = "alpha_99";
+        filter.filename_mask = "*";
+        filter.respect_gitignore = true;
+        filter.skip_binary = true;
+        std::vector<std::string> names;
+        std::vector<std::string> dirs;
+        REQUIRE(search.Go(
+            root.string(),
+            filter,
+            [&](const auto &_h) { names.push_back(_h.name); },
+            nullptr,
+            [&](const std::string &_d) { dirs.push_back(_d); }));
+        search.Wait();
+        CHECK(names == std::vector<std::string>{"code.cpp"});
+        CHECK_FALSE(dirs.empty());
+    }
+
     std::filesystem::remove_all(root);
 }
