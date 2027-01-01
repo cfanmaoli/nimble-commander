@@ -514,7 +514,7 @@ NC Fork 会尽可能在后台执行文件操作，保持界面流畅响应。
 当前支持的虚拟文件系统：
 
 - **压缩包与归档文件**  
-  支持 `ar`、`bz2`、`bzip2`、`cab`、`cpgz`、`cpio`、`gz`、`gzip`、`iso`、`jar`、`lha`、`lz`、`lzma`、`lzo`、`lz4`、`mtree`、`pax`、`rar`、`tar`、`xar`、`xz`、`z`、`zip`、`zst`、`7z`。
+  支持 `ar`、`bz2`、`bzip2`、`cab`、`cpgz`、`cpio`、`gz`、`gzip`、`iso`、`jar`、`lha`、`lz`、`lzma`、`lzo`、`lz4`、`mtree`、`pax`、`rar`、`tar`、`tbz`、`tbz2`、`tgz`、`txz`、`tzst`、`xar`、`xz`、`z`、`zip`、`zst`、`7z`。
   本地 `zip`、`tar` 与未加密 `7z` 压缩包支持事务性就地编辑（新增、覆盖、删除条目，ZIP 支持免重压缩快速重写）；其他压缩格式以只读方式打开。内部路径以压缩包自身路径作为前缀。
   如需完整的 RAR 支持（固实压缩、加密文件头/内容及分卷压缩包），可安装可选的 `ncrar-helper` 组件并在 `偏好设置 > 压缩` 中管理，详见 [RarSupport.md](RarSupport.md)。
 - **网络协议**

@@ -4,4 +4,5 @@
 #include <Config/Config.h>
 
 nc::config::Config &GlobalConfig() noexcept;
+nc::config::Config *TryGlobalConfig() noexcept;
 nc::config::Config &StateConfig() noexcept;

@@ -10,6 +10,7 @@
 #include <NimbleCommander/States/FilePanels/FilesDraggingSource.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorStorage.h>
 #include <NimbleCommander/States/FilePanels/Helpers/FileCollectorWatcher.h>
+#include <NimbleCommander/States/FilePanels/PanelAux.h>
 #include <NimbleCommander/States/FilePanels/PanelController.h>
 #include <NimbleCommander/States/FilePanels/PanelOverlay.h>
 #include <NimbleCommander/States/FilePanels/Views/FileCollectorOverlay.h>
@@ -88,7 +89,7 @@ constexpr auto g_ConfigJSON = R"({
     },
     "filePanel": {
         "general": {
-            "archivesExtensionsWhitelist": "zip, tar, gz, 7z, rar, zst"
+            "archivesExtensionsWhitelist": "zip, tar, tgz, tbz, tbz2, txz, tzst, gz, 7z, rar, zst"
         },
         "quickSearch": {
             "typingView": true,
@@ -3270,4 +3271,26 @@ TEST_CASE(PREFIX "FileCollectorStorage streaming yyjson parser handles multi-chu
             CHECK(snap->items[0].size == 42);
         }
     }
+}
+
+TEST_CASE(PREFIX "Shared archive whitelist covers tar shorthand extensions and reflects live config updates")
+{
+    nc::config::ConfigImpl cfg{g_ConfigJSON, std::make_shared<nc::config::NonPersistentOverwritesStorage>("")};
+
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("bundle.zip", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("BUNDLE.TGZ", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.tbz", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.tbz2", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.txz", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("backup.tzst", &cfg));
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("/dir/sub/.hidden.tgz", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist(".zip", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("plain.txt", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("archive.zip.", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("custom.cbz", &cfg));
+
+    // Mutating the whitelist takes effect immediately without restart.
+    cfg.Set("filePanel.general.archivesExtensionsWhitelist", "zip, cbz");
+    CHECK(nc::panel::IsArchiveFilenameInWhitelist("custom.cbz", &cfg));
+    CHECK_FALSE(nc::panel::IsArchiveFilenameInWhitelist("backup.tgz", &cfg));
 }

@@ -1,4 +1,6 @@
 // Copyright (C) 2013-2026 Michael Kazakov. Subject to GNU General Public License version 3.
+#pragma once
+
 #include <VFS/VFS.h>
 #include <Operations/CopyingOptions.h>
 #include <span>
@@ -6,6 +8,10 @@
 
 @class PanelController;
 class ExternalEditorStartupInfo;
+
+namespace nc::config {
+class Config;
+} // namespace nc::config
 
 namespace nc::utility {
 class TemporaryFileStorage;
@@ -72,6 +78,8 @@ bool IsEligbleToTryToExecuteInConsole(const VFSListingItem &_item);
 nc::ops::CopyingOptions MakeDefaultFileCopyOptions();
 nc::ops::CopyingOptions MakeDefaultFileMoveOptions();
 bool IsExtensionInArchivesWhitelist(std::string_view _ext) noexcept;
+bool IsExtensionInArchivesWhitelist(std::string_view _ext, const nc::config::Config &_config) noexcept;
+bool IsArchiveFilenameInWhitelist(std::string_view _filename, const nc::config::Config *_config = nullptr) noexcept;
 bool ShowQuickLookAsFloatingPanel() noexcept;
 
 } // namespace nc::panel

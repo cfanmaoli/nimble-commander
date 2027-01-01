@@ -574,7 +574,7 @@ When a file on a writable VFS is modified in an external editor, NC Fork automat
 Currently supported virtual filesystems:
 
 - **Archives and Compressed files**  
-  Supported formats include `ar`, `bz2`, `bzip2`, `cab`, `cpgz`, `cpio`, `gz`, `gzip`, `iso`, `jar`, `lha`, `lz`, `lzma`, `lzo`, `lz4`, `mtree`, `pax`, `rar`, `tar`, `xar`, `xz`, `z`, `zip`, `zst`, and `7z`.
+  Supported formats include `ar`, `bz2`, `bzip2`, `cab`, `cpgz`, `cpio`, `gz`, `gzip`, `iso`, `jar`, `lha`, `lz`, `lzma`, `lzo`, `lz4`, `mtree`, `pax`, `rar`, `tar`, `tbz`, `tbz2`, `tgz`, `txz`, `tzst`, `xar`, `xz`, `z`, `zip`, `zst`, and `7z`.
   Local `zip`, `tar`, and unencrypted `7z` archives support transactional in-place editing (adding, overwriting, and deleting entries, with a zero-recompression fast path for ZIP); other archive formats are opened read-only. Paths inside an archive include a prefix derived from the archive's path.
   For full RAR support (solid archives, encrypted headers/payloads, and multi-volume sets), you can install the optional `ncrar-helper` component and manage it in `Preferences > Compression` — see [RarSupport.md](RarSupport.md).
 - **Network protocols**
