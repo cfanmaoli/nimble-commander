@@ -236,6 +236,33 @@ constexpr uint8_t g_MouseButtonLeftBit = 1U << 0;
 constexpr uint8_t g_MouseButtonRightBit = 1U << 1;
 constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
 
+static NSRect ClampedVisibleRect(NSView *_view) noexcept
+{
+    return NSIntersectionRect(_view.visibleRect, _view.bounds);
+}
+
+static int64_t SafeRowIndexFloor(double _y, double _font_height) noexcept
+{
+    if( !std::isfinite(_y) || !std::isfinite(_font_height) || _font_height <= 0.0 )
+        return 0;
+    const double scaled = std::floor(_y / _font_height);
+    if( !std::isfinite(scaled) )
+        return 0;
+    constexpr double kLimit = static_cast<double>(std::numeric_limits<int32_t>::max());
+    return static_cast<int64_t>(std::clamp(scaled, -kLimit, kLimit));
+}
+
+static int64_t SafeRowIndexCeil(double _y, double _font_height) noexcept
+{
+    if( !std::isfinite(_y) || !std::isfinite(_font_height) || _font_height <= 0.0 )
+        return 0;
+    const double scaled = std::ceil(_y / _font_height);
+    if( !std::isfinite(scaled) )
+        return 0;
+    constexpr double kLimit = static_cast<double>(std::numeric_limits<int32_t>::max());
+    return static_cast<int64_t>(std::clamp(scaled, -kLimit, kLimit));
+}
+
 } // namespace
 
 @interface NCTermView ()
@@ -816,7 +843,9 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         return;
     }
 
-    const int64_t desired_row = static_cast<int64_t>(std::floor(self.visibleRect.origin.y / font_height));
+    const NSRect vis = ClampedVisibleRect(self);
+    const NSRect effective_vis = !NSIsEmptyRect(vis) ? vis : self.bounds;
+    const int64_t desired_row = SafeRowIndexFloor(effective_vis.origin.y, font_height);
     const auto prep = TerminalBackendAccess::PrepareRenderFrame(*m_Terminal, m_RenderState, desired_row);
     if( !prep.ok ) {
         m_HasPreparedFrame = false;
@@ -848,7 +877,6 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
                            (m_MarkedText.length > 0) || (blink_tick && m_HasVisibleBlinkingSpaces);
 
     if( need_full ) {
-        const NSRect vis = self.visibleRect;
         if( !NSIsEmptyRect(vis) )
             [self setNeedsDisplayInRect:vis];
         else
@@ -997,9 +1025,9 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         return;
     }
 
-    const NSRect vis_rect = self.visibleRect;
+    const NSRect vis_rect = ClampedVisibleRect(self);
     const NSRect effective_vis = !NSIsEmptyRect(vis_rect) ? vis_rect : self.bounds;
-    const int64_t desired_row = static_cast<int64_t>(std::floor(effective_vis.origin.y / font_height));
+    const int64_t desired_row = SafeRowIndexFloor(effective_vis.origin.y, font_height);
     const bool used_prepared_frame = m_HasPreparedFrame && (m_PreparedDesiredRow == desired_row);
     PreparedRenderFrame prep;
     if( used_prepared_frame ) {
@@ -1256,9 +1284,8 @@ constexpr uint8_t g_MouseButtonOtherBit = 1U << 2;
         }
     }
 
-    const int64_t vis_line_start = static_cast<int64_t>(std::floor(effective_vis.origin.y / font_height));
-    const int64_t vis_line_end =
-        static_cast<int64_t>(std::ceil((effective_vis.origin.y + effective_vis.size.height) / font_height));
+    const int64_t vis_line_start = SafeRowIndexFloor(effective_vis.origin.y, font_height);
+    const int64_t vis_line_end = SafeRowIndexCeil(effective_vis.origin.y + effective_vis.size.height, font_height);
     const bool covers_visible = !NSIsEmptyRect(effective_vis) && (dirtyRect.origin.x <= effective_vis.origin.x + 0.5) &&
                                 (NSMaxX(dirtyRect) >= NSMaxX(effective_vis) - 0.5) &&
                                 (line_start <= vis_line_start && line_end >= vis_line_end);
