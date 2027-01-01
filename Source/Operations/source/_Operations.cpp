@@ -1,5 +1,6 @@
 #include "AsyncDialogResponse.cpp"
 #include "Job.cpp"
+#include "NativeBulkScan.cpp"
 #include "PoolEnqueueFilter.cpp"
 #include "Progress.cpp"
 #include "Statistics.cpp"

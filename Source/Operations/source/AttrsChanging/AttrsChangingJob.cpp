@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "AttrsChangingJob.h"
+#include "../NativeBulkScan.h"
 #include <Utility/PathManip.h>
 #include <sys/stat.h>
 #include <fmt/format.h>
@@ -38,14 +39,115 @@ void AttrsChangingJob::Perform()
 
 void AttrsChangingJob::DoScan()
 {
+    std::vector<char> bulk_scratch;
     for( int i = 0, e = static_cast<int>(m_Command.items.size()); i != e; ++i ) {
         if( BlockIfPaused(); IsStopped() )
             return;
-        ScanItem(i);
+        ScanItem(i, bulk_scratch);
     }
 }
 
-void AttrsChangingJob::ScanItem(unsigned _origin_item)
+void AttrsChangingJob::ScanDirectoryContents(const std::string &_dir_path,
+                                             unsigned _origin_item,
+                                             const base::chained_strings::node *_prefix,
+                                             std::vector<char> &_bulk_scratch)
+{
+    const auto &item = m_Command.items[_origin_item];
+    auto &vfs = *item.Host();
+
+    if( CanUseNativeBulkScan(vfs) ) {
+        while( true ) {
+            auto bulk =
+                ReadNativeDirBulk(_dir_path, BulkScanAttrs::Full, /*_follow_symlinks=*/false, _bulk_scratch, [this] {
+                    if( BlockIfPaused(); IsStopped() )
+                        return true;
+                    return false;
+                });
+            if( bulk.status == BulkScanStatus::Cancelled || IsStopped() )
+                return;
+            if( bulk.status == BulkScanStatus::Unsupported )
+                break; // fall back to IterateDirectoryListing + Stat
+            if( bulk.status == BulkScanStatus::AccessError ) {
+                switch( m_OnSourceAccessError(Error{Error::POSIX, bulk.error_code}, _dir_path, vfs) ) {
+                    case SourceAccessErrorResolution::Stop:
+                        Stop();
+                        return;
+                    case SourceAccessErrorResolution::Skip:
+                        return;
+                    case SourceAccessErrorResolution::Retry:
+                        continue;
+                }
+            }
+
+            for( const auto &entry : bulk.entries ) {
+                if( BlockIfPaused(); IsStopped() )
+                    return;
+
+                const std::string child_path = fmt::format("{}/{}", _dir_path, entry.name);
+                if( entry.error != 0 ) {
+                    switch( m_OnSourceAccessError(Error{Error::POSIX, entry.error}, child_path, vfs) ) {
+                        case SourceAccessErrorResolution::Stop:
+                            Stop();
+                            return;
+                        case SourceAccessErrorResolution::Skip:
+                            continue;
+                        case SourceAccessErrorResolution::Retry:
+                            ScanItem(child_path, entry.name, _origin_item, _prefix, _bulk_scratch);
+                            continue;
+                    }
+                }
+
+                Meta m;
+                m.stat = entry.stat;
+                m.origin_item = static_cast<int>(_origin_item);
+                m_Metas.emplace_back(m);
+                const bool is_real_dir = S_ISDIR(entry.stat.mode) && !S_ISLNK(entry.stat.mode);
+                m_Filenames.push_back(is_real_dir ? EnsureTrailingSlash(entry.name) : entry.name, _prefix);
+                Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
+
+                if( m_Command.apply_to_subdirs && is_real_dir ) {
+                    const auto subdir_prefix = &m_Filenames.back();
+                    ScanDirectoryContents(child_path, _origin_item, subdir_prefix, _bulk_scratch);
+                    if( IsStopped() )
+                        return;
+                }
+            }
+            return;
+        }
+    }
+
+    std::vector<std::string> dir_entries;
+    while( true ) {
+        if( BlockIfPaused(); IsStopped() )
+            return;
+        const auto callback = [&](const VFSDirEnt &_entry) {
+            if( IsStopped() )
+                return false;
+            dir_entries.emplace_back(_entry.name);
+            return true;
+        };
+        const std::expected<void, Error> list_rc = vfs.IterateDirectoryListing(_dir_path, callback);
+        if( list_rc || IsStopped() )
+            break;
+        switch( m_OnSourceAccessError(list_rc.error(), _dir_path, vfs) ) {
+            case SourceAccessErrorResolution::Stop:
+                Stop();
+                return;
+            case SourceAccessErrorResolution::Skip:
+                return;
+            case SourceAccessErrorResolution::Retry:
+                continue;
+        }
+    }
+
+    for( auto &dirent : dir_entries ) {
+        if( BlockIfPaused(); IsStopped() )
+            return;
+        ScanItem(fmt::format("{}/{}", _dir_path, dirent), dirent, _origin_item, _prefix, _bulk_scratch);
+    }
+}
+
+void AttrsChangingJob::ScanItem(unsigned _origin_item, std::vector<char> &_bulk_scratch)
 {
     const auto &item = m_Command.items[_origin_item];
     const auto path = item.Path();
@@ -78,43 +180,16 @@ void AttrsChangingJob::ScanItem(unsigned _origin_item)
     Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
 
     if( m_Command.apply_to_subdirs && is_real_dir ) {
-        std::vector<std::string> dir_entries;
-        while( true ) {
-            if( BlockIfPaused(); IsStopped() )
-                return;
-            const auto callback = [&](const VFSDirEnt &_entry) {
-                if( IsStopped() )
-                    return false;
-                dir_entries.emplace_back(_entry.name);
-                return true;
-            };
-            const std::expected<void, Error> list_rc = vfs.IterateDirectoryListing(path, callback);
-            if( list_rc || IsStopped() )
-                break;
-            switch( m_OnSourceAccessError(list_rc.error(), path, vfs) ) {
-                case SourceAccessErrorResolution::Stop:
-                    Stop();
-                    return;
-                case SourceAccessErrorResolution::Skip:
-                    return;
-                case SourceAccessErrorResolution::Retry:
-                    continue;
-            }
-        }
-
         const auto prefix = &m_Filenames.back();
-        for( auto &dirent : dir_entries ) {
-            if( BlockIfPaused(); IsStopped() )
-                return;
-            ScanItem(fmt::format("{}/{}", path, dirent), dirent, _origin_item, prefix);
-        }
+        ScanDirectoryContents(path, _origin_item, prefix, _bulk_scratch);
     }
 }
 
 void AttrsChangingJob::ScanItem(const std::string &_full_path,
                                 const std::string &_filename,
                                 unsigned _origin_item,
-                                const base::chained_strings::node *_prefix)
+                                const base::chained_strings::node *_prefix,
+                                std::vector<char> &_bulk_scratch)
 {
     if( BlockIfPaused(); IsStopped() )
         return;
@@ -148,35 +223,8 @@ void AttrsChangingJob::ScanItem(const std::string &_full_path,
     Statistics().CommitEstimated(Statistics::SourceType::Items, 1);
 
     if( m_Command.apply_to_subdirs && is_real_dir ) {
-        std::vector<std::string> dir_entries;
-        while( true ) {
-            if( BlockIfPaused(); IsStopped() )
-                return;
-            const auto callback = [&](const VFSDirEnt &_entry) {
-                if( IsStopped() )
-                    return false;
-                dir_entries.emplace_back(_entry.name);
-                return true;
-            };
-            const std::expected<void, Error> list_rc = vfs.IterateDirectoryListing(_full_path, callback);
-            if( list_rc || IsStopped() )
-                break;
-            switch( m_OnSourceAccessError(list_rc.error(), _full_path, vfs) ) {
-                case SourceAccessErrorResolution::Stop:
-                    Stop();
-                    return;
-                case SourceAccessErrorResolution::Skip:
-                    return;
-                case SourceAccessErrorResolution::Retry:
-                    continue;
-            }
-        }
         const auto prefix = &m_Filenames.back();
-        for( auto &dirent : dir_entries ) {
-            if( BlockIfPaused(); IsStopped() )
-                return;
-            ScanItem(fmt::format("{}/{}", _full_path, dirent), dirent, _origin_item, prefix);
-        }
+        ScanDirectoryContents(_full_path, _origin_item, prefix, _bulk_scratch);
     }
 }
 

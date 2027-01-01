@@ -357,10 +357,12 @@ void CopyingJob::DeleteStagedDirectory(const std::string &_staged_path) const
     if( _staged_path.empty() )
         return;
     // Restore write permission on any read-only directories inside the staged tree so cleanup succeeds
-    // even if ApplyPermissionFixups() already ran before verification or commit failed.
+    // even if ApplyDirectoryMetadataFixups() already ran before verification or commit failed.
     if( m_IsDestinationHostNative ) {
         auto &io = routedio::RoutedIO::Default;
-        for( const auto &fix : m_TargetPermissionsFixupEpilogue ) {
+        for( const auto &fix : m_TargetDirMetadataFixupEpilogue ) {
+            if( !fix.has_mode )
+                continue;
             const std::string p = fix.path.native();
             if( p == _staged_path ||
                 (p.size() > _staged_path.size() && p.starts_with(_staged_path) && p[_staged_path.size()] == '/') ) {
@@ -394,53 +396,47 @@ void CopyingJob::ApplyFlagsFixups()
     }
 }
 
-void CopyingJob::ApplyPermissionFixups()
+void CopyingJob::ApplyDirectoryMetadataFixups()
 {
-    // TODO: should NC bark at perms fixup errors?
+    if( m_TargetDirMetadataFixupEpilogue.empty() )
+        return;
+
+    // Single reverse (child-before-parent) pass opening each directory ONCE with
+    // O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC. Ownership was already applied during
+    // directory creation so fchmod preserves S_ISUID/S_ISGID, and timestamps are applied after
+    // fchmod so ctime is not clobbered. UF_IMMUTABLE flags remain deferred to ApplyFlagsFixups().
     if( m_IsDestinationHostNative ) {
         auto &io = routedio::RoutedIO::Default;
-        for( const auto &i : std::ranges::reverse_view(m_TargetPermissionsFixupEpilogue) ) {
-            if( const int fd = io.open(i.path.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0 ) {
+        for( const auto &i : std::ranges::reverse_view(m_TargetDirMetadataFixupEpilogue) ) {
+            if( const int fd = io.open(i.path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); fd >= 0 ) {
                 const auto close_fd = at_scope_end([fd] { close(fd); });
-                if( fchmod(fd, i.mode) != 0 && io.isrouted() )
-                    std::ignore = io.lchmod(i.path.c_str(), i.mode);
+                if( i.has_mode ) {
+                    if( fchmod(fd, i.mode) != 0 && io.isrouted() )
+                        std::ignore = io.lchmod(i.path.c_str(), i.mode);
+                }
+                if( i.has_times ) {
+                    struct stat st{};
+                    st.st_atimespec = i.atime;
+                    st.st_mtimespec = i.mtime;
+                    st.st_ctimespec = i.ctime;
+                    st.st_birthtimespec = i.btime;
+                    copying::AdjustFileTimesForNativeFD(fd, st);
+                }
             }
-            else if( io.isrouted() ) {
+            else if( i.has_mode && io.isrouted() ) {
                 std::ignore = io.lchmod(i.path.c_str(), i.mode);
             }
         }
     }
     else {
-        for( const auto &i : std::ranges::reverse_view(m_TargetPermissionsFixupEpilogue) ) {
-            // TODO: currently silently ignoring the result of chmod, that's wrong
-            // NOLINTBEGIN(bugprone-unused-return-value)
-            m_DestinationHost->SetPermissions(i.path.c_str(), i.mode);
-            // NOLINTEND(bugprone-unused-return-value)
-        }
-    }
-}
-
-void CopyingJob::ApplyTimestampsFixups()
-{
-    // TODO: should NC bark at timestamp fixup errors?
-    if( m_IsDestinationHostNative ) {
-        auto &io = routedio::RoutedIO::Default;
-        for( const auto &i : std::ranges::reverse_view(m_TargetTimestampFixupEpilogue) ) {
-
-            if( const int fd = io.open(i.path.c_str(), O_RDONLY); fd >= 0 ) {
-                const auto close_fd = at_scope_end([fd] { close(fd); });
-                struct stat st;
-                memset(&st, 0, sizeof(st));
-                st.st_atimespec = i.atime;
-                st.st_mtimespec = i.mtime;
-                st.st_ctimespec = i.ctime;
-                st.st_birthtimespec = i.btime;
-                copying::AdjustFileTimesForNativeFD(fd, st);
+        for( const auto &i : std::ranges::reverse_view(m_TargetDirMetadataFixupEpilogue) ) {
+            if( i.has_mode ) {
+                // TODO: currently silently ignoring the result of chmod, that's wrong
+                // NOLINTBEGIN(bugprone-unused-return-value)
+                m_DestinationHost->SetPermissions(i.path.c_str(), i.mode);
+                // NOLINTEND(bugprone-unused-return-value)
             }
         }
-    }
-    else {
-        // TODO: implement
     }
 }
 

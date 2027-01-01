@@ -69,17 +69,15 @@ private:
 
     using RequestNonexistentDst = std::function<void()>;
 
-    struct PermissionFixup {
+    struct DirectoryMetadataFixup {
         std::filesystem::path path;
         mode_t mode = 0;
-    };
-
-    struct TimestampFixup {
-        std::filesystem::path path;
         timespec atime = {.tv_sec = 0, .tv_nsec = 0};
         timespec mtime = {.tv_sec = 0, .tv_nsec = 0};
         timespec ctime = {.tv_sec = 0, .tv_nsec = 0};
         timespec btime = {.tv_sec = 0, .tv_nsec = 0};
+        bool has_mode = false;
+        bool has_times = false;
     };
 
     struct StagedDirectoryReplacement {
@@ -183,8 +181,7 @@ private:
     bool CommitStagedDirectoryReplacements();
     void DeleteStagedDirectory(const std::string &_staged_path) const;
     void CleanupStagedDirectoryReplacements();
-    void ApplyPermissionFixups();
-    void ApplyTimestampsFixups();
+    void ApplyDirectoryMetadataFixups();
     void ApplyFlagsFixups();
 
     void SetStage(enum Stage _stage);
@@ -198,9 +195,13 @@ private:
     StepResult UnlockNativeItemNoFollow(const std::string &_path, vfs::NativeHost &_native_host) const;
 
     StepResult OnCantOpenDestinationFile(const Error &_error, const std::string &_path, VFSHost &_vfs);
+    [[nodiscard]] bool IsCacheableDevId(dev_t _dev) const noexcept;
     std::shared_ptr<const utility::NativeFileSystemInfo> VolumeInfoForDev(dev_t _dev, int _fd) const;
+    std::shared_ptr<const utility::NativeFileSystemInfo> VolumeInfoForDevPath(dev_t _dev,
+                                                                              const std::string &_path) const;
 
     const std::vector<VFSListingItem> m_VFSListingItems;
+    std::vector<dev_t> m_AmbiguousDevIds;
     mutable std::vector<std::pair<dev_t, std::shared_ptr<const utility::NativeFileSystemInfo>>> m_VolumeInfoCache;
     copying::SourceItems m_SourceItems;
     int m_CurrentlyProcessingSourceItemIndex = -1;
@@ -211,8 +212,7 @@ private:
         std::filesystem::path path;
         uint32_t flags = 0;
     };
-    mutable std::vector<PermissionFixup> m_TargetPermissionsFixupEpilogue;
-    mutable std::vector<TimestampFixup> m_TargetTimestampFixupEpilogue;
+    mutable std::vector<DirectoryMetadataFixup> m_TargetDirMetadataFixupEpilogue;
     mutable std::vector<FlagsFixup> m_TargetFlagsFixupEpilogue;
     mutable std::vector<StagedDirectoryReplacement> m_StagedDirectoryReplacements;
     std::vector<int> m_ScanIncompleteItemIndices;
