@@ -82,6 +82,7 @@ done
 # Wrap the built application into a .dmg disk image
 set -- \
  --volname "NC Fork Nightly" \
+ --format ULMO \
  --window-pos 200 200 \
  --window-size 610 386 \
  --background "dmg/background.png" \

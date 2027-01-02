@@ -63,6 +63,7 @@ VERSION=$( $PBUDDY -c "Print CFBundleShortVersionString" "${APP_NAME}/Contents/I
 
 create-dmg \
  --volname "NC Fork Unsigned" \
+ --format ULMO \
  --window-pos 200 200 \
  --window-size 610 386 \
  --background "dmg/background.png" \
