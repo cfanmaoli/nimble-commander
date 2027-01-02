@@ -202,3 +202,70 @@ TEST_CASE(PREFIX "NCFloatingScrollbar supports explicit dark and light backdropC
     CHECK(on_dark_appearance > 0.7);
     CHECK(on_light_appearance < 0.3);
 }
+
+TEST_CASE(PREFIX "NCOverlayScrollView keeps NSTableView header synchronized during horizontal scroll")
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+
+        NSWindow *const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
+                                                             styleMask:NSWindowStyleMaskTitled
+                                                               backing:NSBackingStoreBuffered
+                                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+
+        NCOverlayScrollView *const scroll_view = [[NCOverlayScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+        scroll_view.hasVerticalScroller = YES;
+        scroll_view.hasHorizontalScroller = YES;
+
+        NSTableView *const table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+        table.style = NSTableViewStylePlain;
+        table.intercellSpacing = NSZeroSize;
+        for( int i = 0; i < 4; ++i ) {
+            NSTableColumn *const col =
+                [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"col%d", i]];
+            col.width = 150.0;
+            [table addTableColumn:col];
+        }
+        scroll_view.documentView = table;
+        [window.contentView addSubview:scroll_view];
+        [window.contentView layoutSubtreeIfNeeded];
+
+        REQUIRE(table.headerView != nil);
+        REQUIRE([table.headerView.superview isKindOfClass:NSClipView.class]);
+        NSClipView *const header_clip = static_cast<NSClipView *>(table.headerView.superview);
+
+        NCFloatingScrollbar *hbar = nil;
+        for( NSView *const sub in scroll_view.subviews ) {
+            if( [sub isKindOfClass:NCFloatingScrollbar.class] ) {
+                NCFloatingScrollbar *const candidate = static_cast<NCFloatingScrollbar *>(sub);
+                if( candidate.isHorizontal )
+                    hbar = candidate;
+            }
+        }
+        REQUIRE(hbar != nil);
+        REQUIRE(hbar.onScrollToFraction != nil);
+        CHECK_FALSE(hbar.isHidden);
+
+        // Dragging the floating horizontal scrollbar must move the table header in lockstep.
+        for( const CGFloat frac : {0.5, 1.0, 0.25, 0.0} ) {
+            hbar.onScrollToFraction(frac);
+            const CGFloat expected_x = frac * 300.0; // 4 * 150 - 300 = 300 max scroll
+            CHECK(scroll_view.contentView.bounds.origin.x == Catch::Approx(expected_x).margin(0.5));
+            CHECK(header_clip.bounds.origin.x == Catch::Approx(scroll_view.contentView.bounds.origin.x).margin(0.01));
+            CHECK(table.headerView.visibleRect.origin.x ==
+                  Catch::Approx(scroll_view.contentView.bounds.origin.x).margin(0.01));
+        }
+
+        // Direct setBoundsOrigin: / scrollToPoint: on contentView (e.g. non-smooth scrolling) also stays synced.
+        [scroll_view.contentView setBoundsOrigin:NSMakePoint(180.0, scroll_view.contentView.bounds.origin.y)];
+        CHECK(header_clip.bounds.origin.x == Catch::Approx(180.0).margin(0.01));
+        CHECK(table.headerView.visibleRect.origin.x == Catch::Approx(180.0).margin(0.01));
+
+        [scroll_view.contentView scrollToPoint:NSMakePoint(45.0, scroll_view.contentView.bounds.origin.y)];
+        CHECK(header_clip.bounds.origin.x == Catch::Approx(45.0).margin(0.01));
+        CHECK(table.headerView.visibleRect.origin.x == Catch::Approx(45.0).margin(0.01));
+
+        [window close];
+    }
+}

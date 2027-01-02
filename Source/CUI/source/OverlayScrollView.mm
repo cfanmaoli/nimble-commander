@@ -593,12 +593,14 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
 - (void)tile
 {
     [super tile];
+    [self syncTableHeaderScroll];
     [self updateFloatingScrollbars];
 }
 
 - (void)reflectScrolledClipView:(NSClipView *)_clip_view
 {
     [super reflectScrolledClipView:_clip_view];
+    [self syncTableHeaderScroll];
     [self updateFloatingScrollbars];
 }
 
@@ -619,7 +621,28 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
 
 - (void)onScrollGeometryChanged:(NSNotification *) [[maybe_unused]] _notification
 {
+    [self syncTableHeaderScroll];
     [self updateFloatingScrollbars];
+}
+
+- (void)syncTableHeaderScroll
+{
+    NSView *const doc = self.documentView;
+    if( ![doc isKindOfClass:NSTableView.class] )
+        return;
+    NSTableView *const tv = static_cast<NSTableView *>(doc);
+    NSTableHeaderView *const header = tv.headerView;
+    if( header == nil )
+        return;
+    NSView *const header_super = header.superview;
+    if( header_super == nil || header_super == self.contentView || ![header_super isKindOfClass:NSClipView.class] )
+        return;
+    NSClipView *const header_clip = static_cast<NSClipView *>(header_super);
+    const CGFloat content_x = self.contentView.bounds.origin.x;
+    if( std::abs(header_clip.bounds.origin.x - content_x) > 0.01 ) {
+        [header_clip scrollToPoint:NSMakePoint(content_x, header_clip.bounds.origin.y)];
+        [header setNeedsDisplay:YES];
+    }
 }
 
 - (void)ensureFloatingBarsOnTop
@@ -744,7 +767,7 @@ static constexpr NSTimeInterval kBarHoverExitHideDelay = 0.40;
         origin.y = min_y + (raw_frac * max_scroll_y);
     }
 
-    [clip scrollToPoint:origin];
+    [clip scrollPoint:origin];
     [self reflectScrolledClipView:clip];
 }
 
