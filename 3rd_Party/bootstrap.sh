@@ -5,6 +5,7 @@ set -e
 
 # pour yourself some coffee and relax, it'll take a while
 ./z/bootstrap.sh
+./libdeflate/bootstrap.sh
 ./bz2/bootstrap.sh
 ./lzma/bootstrap.sh
 ./zstd/bootstrap.sh

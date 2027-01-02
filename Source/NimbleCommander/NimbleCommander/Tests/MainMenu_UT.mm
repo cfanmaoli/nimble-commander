@@ -218,6 +218,21 @@ TEST_CASE(PREFIX "Programmatic window controllers load cleanly without NIBs")
                                                             initialDestination:"/tmp/out.zip"
                                                                 allowsPassword:true],
                                     true);
+        {
+            const nc::ops::CompressionOptions initial_opts{
+                .format = nc::ops::CompressionFormat::zip,
+                .method = nc::ops::CompressionMethod::zstd,
+                .level = 7,
+            };
+            NCOpsCompressDialog *const cmp = [[NCOpsCompressDialog alloc] initWithItems:items
+                                                                         destinationVFS:native_host
+                                                                     initialDestination:"/tmp/"
+                                                                         initialOptions:initial_opts];
+            VerifyWindowControllerLoads(cmp, true);
+            CHECK(cmp.options.format == nc::ops::CompressionFormat::zip);
+            CHECK(cmp.options.method == nc::ops::CompressionMethod::zstd);
+            CHECK(cmp.options.level == 7);
+        }
         VerifyWindowControllerLoads([[NCOpsCopyingDialog alloc] initWithItems:items
                                                                     sourceVFS:native_host
                                                               sourceDirectory:tmp.directory.native()

@@ -44,6 +44,7 @@ already built `.a` files.
 | fmt             | 12.2.1     | 2026.11.07 | https://github.com/fmtlib/fmt.git
 | frozen          | 1.2.0      | 2024.06.02 | https://github.com/serge-sans-paille/frozen
 | libarchive      | 3.8.11     | 2026.10.30 | https://github.com/libarchive/libarchive.git
+| libdeflate      | 1.27       | 2026.11.30 | https://github.com/ebiggers/libdeflate.git
 | libghostty-vt   | 1.0.2      | 2026.11.25 | https://github.com/ghostty-org/ghostty
 | libssh2         | 1.11.1     | 2024.10.16 | https://github.com/libssh2/libssh2.git
 | lz4             | 1.11.1     | 2026.11.10 | https://github.com/lz4/lz4.git

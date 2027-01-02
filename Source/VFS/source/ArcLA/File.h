@@ -39,6 +39,7 @@ private:
         ArchiveRead,
         DirectZipStore,
         DirectZipDeflate,
+        DirectZipZstd,
         DirectTar,
         StagedRead,
         StagedWrite,

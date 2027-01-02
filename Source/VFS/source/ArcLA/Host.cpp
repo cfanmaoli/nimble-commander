@@ -534,6 +534,7 @@ void ArchiveHost::BuildZipFastReadIndex()
     constexpr uint16_t kFlagEncryptedMask = 0x0041u; // bit 0 (encrypted) | bit 6 (strong encryption)
     constexpr uint16_t kMethodStore = 0u;
     constexpr uint16_t kMethodDeflate = 8u;
+    constexpr uint16_t kMethodZstd = 93u;
     constexpr uint16_t kExtraZip64 = 0x0001u;
     constexpr uint16_t kMaxU16 = 0xFFFFu;
     constexpr uint32_t kMaxU32 = 0xFFFFFFFFu;
@@ -697,7 +698,7 @@ void ArchiveHost::BuildZipFastReadIndex()
 
         if( (gp_flags & kFlagEncryptedMask) != 0 )
             continue;
-        if( method != kMethodStore && method != kMethodDeflate )
+        if( method != kMethodStore && method != kMethodDeflate && method != kMethodZstd )
             continue;
 
         // Resolve ZIP64 extra field (0x0001) when any 32-bit field is saturated.
@@ -1875,7 +1876,7 @@ std::expected<ArchiveHost::OpenReadTarget, Error> ArchiveHost::OpenItemForReadin
             target_uid = entry->aruid;
         }
 
-        // O(1) direct random/concurrent read fast paths for unencrypted STORE/DEFLATE ZIP entries
+        // O(1) direct random/concurrent read fast paths for unencrypted STORE/DEFLATE/ZSTD ZIP entries
         // and uncompressed TAR entries when backed by a random-access file.
         if( target_uid != 0 && I->m_ArFile && I->m_ArFile->IsOpened() &&
             I->m_ArFile->GetReadParadigm() == VFSFile::ReadParadigm::Random ) {

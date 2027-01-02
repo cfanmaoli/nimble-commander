@@ -1,10 +1,72 @@
-// Copyright (C) 2019-2025 Michael Kazakov. Subject to GNU General Public License version 3.
+// Copyright (C) 2019-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CompressDialog.h"
 #include <Operations/Localizable.h>
 #include <Utility/StringExtras.h>
 #include <Utility/ObjCpp.h>
 #include <Operations/FilenameTextControl.h>
 #include "../Internal.h"
+
+namespace {
+
+NSArray<NSDictionary<NSString *, NSString *> *> *CompressDialogFormatItems()
+{
+    return @[
+        @{@"value": @"zip", @"title": @"Zip"},
+        @{@"value": @"7z", @"title": @"7z"},
+        @{@"value": @"tar", @"title": @"Tar"},
+    ];
+}
+
+NSArray<NSDictionary<NSString *, NSString *> *> *CompressDialogMethodItemsForFormat(NSString *_format)
+{
+    if( [_format isEqualToString:@"tar"] )
+        return @[
+            @{@"value": @"none", @"title": @"None"},
+            @{@"value": @"gzip", @"title": @"Gzip"},
+            @{@"value": @"bzip2", @"title": @"Bzip2"},
+            @{@"value": @"xz", @"title": @"Xz"},
+            @{@"value": @"zstd", @"title": @"Zstd"},
+        ];
+
+    return @[
+        @{@"value": @"store", @"title": @"Store"},
+        @{@"value": @"deflate", @"title": @"Deflate"},
+        @{@"value": @"bzip2", @"title": @"Bzip2"},
+        @{@"value": @"lzma", @"title": @"LZMA"},
+        @{@"value": @"zstd", @"title": @"Zstd"},
+    ];
+}
+
+NSString *CompressDialogDefaultMethodForFormat(NSString *_format)
+{
+    if( [_format isEqualToString:@"tar"] )
+        return @"none";
+    if( [_format isEqualToString:@"7z"] )
+        return @"lzma";
+    return @"deflate";
+}
+
+void CompressDialogAddPopUpItem(NSPopUpButton *_popup, NSString *_title, id _represented_object)
+{
+    [_popup addItemWithTitle:_title];
+    _popup.lastItem.representedObject = _represented_object;
+}
+
+NSString *CompressDialogSelectedString(NSPopUpButton *_popup)
+{
+    return nc::objc_cast<NSString>(_popup.selectedItem.representedObject);
+}
+
+void CompressDialogSelectValue(NSPopUpButton *_popup, id _value)
+{
+    for( NSMenuItem *item in _popup.itemArray )
+        if( [item.representedObject isEqual:_value] ) {
+            [_popup selectItem:item];
+            return;
+        }
+}
+
+} // namespace
 
 @interface NCOpsCompressDialog () <NSTextFieldDelegate, NSWindowDelegate>
 @property(strong, nonatomic) NSButton *compressButton;
@@ -13,6 +75,9 @@
 @property(strong, nonatomic) NSSecureTextField *passwordTextField;
 @property(strong, nonatomic) NSTextField *destinationTextField;
 @property(strong, nonatomic) NSTextField *destinationTitleTextField;
+@property(strong, nonatomic) NSPopUpButton *formatPopUp;
+@property(strong, nonatomic) NSPopUpButton *methodPopUp;
+@property(strong, nonatomic) NSPopUpButton *levelPopUp;
 @property(nonatomic) bool protectWithPassword;
 @property(nonatomic) bool validInput;
 @property(nonatomic) NSString *destinationString;
@@ -27,18 +92,23 @@
     std::string m_InitialDestination;
     std::string m_FinalDestination;
     std::string m_FinalPassword;
+    nc::ops::CompressionOptions m_Options;
     std::shared_ptr<nc::ops::DirectoryPathAutoCompetion> m_AutoCompletion;
     NCFilepathAutoCompletionDelegate *m_AutoCompletionDelegate;
 }
 
 @synthesize destination = m_FinalDestination;
 @synthesize password = m_FinalPassword;
+@synthesize options = m_Options;
 @synthesize compressButton;
 @synthesize cancelButton;
 @synthesize protectWithPasswordCheckbox;
 @synthesize passwordTextField;
 @synthesize destinationTextField;
 @synthesize destinationTitleTextField;
+@synthesize formatPopUp;
+@synthesize methodPopUp;
+@synthesize levelPopUp;
 @synthesize protectWithPassword;
 @synthesize validInput;
 @synthesize destinationString;
@@ -47,12 +117,15 @@
 - (instancetype)initWithItems:(const std::vector<VFSListingItem> &)_source_items
                destinationVFS:(const VFSHostPtr &)_destination_host
            initialDestination:(const std::string &)_initial_destination
-               allowsPassword:(bool)_allows_password
+               initialOptions:(nc::ops::CompressionOptions)_initial_options
 {
     self = [super initWithWindowNibName:@""];
     if( self ) {
         m_SourceItems = _source_items;
-        m_AllowsPassword = _allows_password;
+        m_Options = nc::ops::ResolveCompressionOptions(nc::ops::CompressionFormatName(_initial_options.format),
+                                                       nc::ops::CompressionMethodName(_initial_options.method),
+                                                       _initial_options.level);
+        m_AllowsPassword = (m_Options.format == nc::ops::CompressionFormat::zip);
         m_DestinationHost = _destination_host;
         m_InitialDestination = _initial_destination;
         self.protectWithPassword = false;
@@ -68,12 +141,32 @@
     return self;
 }
 
+- (instancetype)initWithItems:(const std::vector<VFSListingItem> &)_source_items
+               destinationVFS:(const VFSHostPtr &)_destination_host
+           initialDestination:(const std::string &)_initial_destination
+               allowsPassword:(bool)_allows_password
+{
+    nc::ops::CompressionOptions opts;
+    if( _allows_password ) {
+        opts.format = nc::ops::CompressionFormat::zip;
+        opts.method = nc::ops::CompressionMethod::deflate;
+    }
+    else {
+        opts.format = nc::ops::CompressionFormat::sevenzip;
+        opts.method = nc::ops::CompressionMethod::lzma;
+    }
+    return [self initWithItems:_source_items
+                destinationVFS:_destination_host
+            initialDestination:_initial_destination
+                initialOptions:opts];
+}
+
 - (void)loadWindow
 {
     using namespace nc::ops;
     const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                        NSWindowStyleMaskResizable;
-    NSPanel *const panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 541., 180.)
+    NSPanel *const panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0., 0., 541., 216.)
                                                       styleMask:style
                                                         backing:NSBackingStoreBuffered
                                                           defer:true];
@@ -107,6 +200,55 @@
     dest_tf.delegate = self;
     [content addSubview:dest_tf];
     self.destinationTextField = dest_tf;
+
+    NSTextField *const format_lbl = [NSTextField labelWithString:localizable::CompressionDialogFormatLabel()];
+    format_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    format_lbl.controlSize = NSControlSizeSmall;
+    format_lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [content addSubview:format_lbl];
+
+    NSPopUpButton *const format_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    format_popup.translatesAutoresizingMaskIntoConstraints = false;
+    format_popup.controlSize = NSControlSizeSmall;
+    format_popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    for( NSDictionary<NSString *, NSString *> *item in CompressDialogFormatItems() )
+        CompressDialogAddPopUpItem(format_popup, item[@"title"], item[@"value"]);
+    format_popup.target = self;
+    format_popup.action = @selector(onFormatChanged:);
+    [content addSubview:format_popup];
+    self.formatPopUp = format_popup;
+
+    NSTextField *const method_lbl = [NSTextField labelWithString:localizable::CompressionDialogAlgorithmLabel()];
+    method_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    method_lbl.controlSize = NSControlSizeSmall;
+    method_lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [content addSubview:method_lbl];
+
+    NSPopUpButton *const method_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    method_popup.translatesAutoresizingMaskIntoConstraints = false;
+    method_popup.controlSize = NSControlSizeSmall;
+    method_popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    method_popup.target = self;
+    method_popup.action = @selector(onMethodChanged:);
+    [content addSubview:method_popup];
+    self.methodPopUp = method_popup;
+
+    NSTextField *const level_lbl = [NSTextField labelWithString:localizable::CompressionDialogLevelLabel()];
+    level_lbl.translatesAutoresizingMaskIntoConstraints = false;
+    level_lbl.controlSize = NSControlSizeSmall;
+    level_lbl.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [content addSubview:level_lbl];
+
+    NSPopUpButton *const level_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    level_popup.translatesAutoresizingMaskIntoConstraints = false;
+    level_popup.controlSize = NSControlSizeSmall;
+    level_popup.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    for( int level = 1; level <= 9; ++level )
+        CompressDialogAddPopUpItem(level_popup, [NSString stringWithFormat:@"%d", level], @(level));
+    level_popup.target = self;
+    level_popup.action = @selector(onLevelChanged:);
+    [content addSubview:level_popup];
+    self.levelPopUp = level_popup;
 
     NSButton *const pwd_check = [NSButton checkboxWithTitle:NSLocalizedString(@"Protect with password:", "")
                                                      target:self
@@ -154,10 +296,29 @@
         [dest_tf.topAnchor constraintEqualToAnchor:title_tf.bottomAnchor constant:6.],
         [dest_tf.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
         [dest_tf.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20.],
-        [dest_tf.widthAnchor constraintGreaterThanOrEqualToConstant:300.],
+        [dest_tf.widthAnchor constraintGreaterThanOrEqualToConstant:440.],
         [dest_tf.widthAnchor constraintLessThanOrEqualToConstant:1000.],
 
-        [pwd_check.topAnchor constraintEqualToAnchor:dest_tf.bottomAnchor constant:16.],
+        [format_popup.topAnchor constraintEqualToAnchor:dest_tf.bottomAnchor constant:12.],
+        [format_lbl.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
+        [format_lbl.firstBaselineAnchor constraintEqualToAnchor:format_popup.firstBaselineAnchor],
+        [format_popup.leadingAnchor constraintEqualToAnchor:format_lbl.trailingAnchor constant:6.],
+        [format_popup.widthAnchor constraintGreaterThanOrEqualToConstant:72.],
+
+        [method_lbl.leadingAnchor constraintEqualToAnchor:format_popup.trailingAnchor constant:14.],
+        [method_lbl.firstBaselineAnchor constraintEqualToAnchor:format_popup.firstBaselineAnchor],
+        [method_popup.leadingAnchor constraintEqualToAnchor:method_lbl.trailingAnchor constant:6.],
+        [method_popup.firstBaselineAnchor constraintEqualToAnchor:format_popup.firstBaselineAnchor],
+        [method_popup.widthAnchor constraintGreaterThanOrEqualToConstant:92.],
+
+        [level_lbl.leadingAnchor constraintEqualToAnchor:method_popup.trailingAnchor constant:14.],
+        [level_lbl.firstBaselineAnchor constraintEqualToAnchor:format_popup.firstBaselineAnchor],
+        [level_popup.leadingAnchor constraintEqualToAnchor:level_lbl.trailingAnchor constant:6.],
+        [level_popup.firstBaselineAnchor constraintEqualToAnchor:format_popup.firstBaselineAnchor],
+        [level_popup.widthAnchor constraintGreaterThanOrEqualToConstant:56.],
+        [level_popup.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-20.],
+
+        [pwd_check.topAnchor constraintEqualToAnchor:format_popup.bottomAnchor constant:14.],
         [pwd_check.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20.],
 
         [pwd_tf.topAnchor constraintEqualToAnchor:pwd_check.bottomAnchor constant:6.],
@@ -194,16 +355,76 @@
     self.passwordTextField.stringValue = self.passwordString ?: @"";
     self.protectWithPasswordCheckbox.state = self.protectWithPassword ? NSControlStateValueOn : NSControlStateValueOff;
 
-    if( !m_AllowsPassword ) {
+    NSString *const format = [NSString stringWithUTF8String:CompressionFormatName(m_Options.format)];
+    NSString *const method = [NSString stringWithUTF8String:CompressionMethodName(m_Options.method)];
+    CompressDialogSelectValue(self.formatPopUp, format);
+    [self rebuildMethodPopUpForFormat:format preferredMethod:method];
+    CompressDialogSelectValue(self.levelPopUp, @(m_Options.level));
+
+    [self syncOptionsControls];
+    [self validate];
+}
+
+- (void)rebuildMethodPopUpForFormat:(NSString *)_format preferredMethod:(NSString *)_preferred_method
+{
+    [self.methodPopUp removeAllItems];
+    bool preferred_exists = false;
+    for( NSDictionary<NSString *, NSString *> *item in CompressDialogMethodItemsForFormat(_format) ) {
+        CompressDialogAddPopUpItem(self.methodPopUp, item[@"title"], item[@"value"]);
+        if( [item[@"value"] isEqualToString:_preferred_method] )
+            preferred_exists = true;
+    }
+    CompressDialogSelectValue(self.methodPopUp,
+                              preferred_exists ? _preferred_method : CompressDialogDefaultMethodForFormat(_format));
+}
+
+- (void)syncOptionsControls
+{
+    NSString *const format_str = CompressDialogSelectedString(self.formatPopUp) ?: @"zip";
+    NSString *const method_str = CompressDialogSelectedString(self.methodPopUp) ?: @"deflate";
+    const int level = [self.levelPopUp.selectedItem.representedObject intValue];
+    m_Options = nc::ops::ResolveCompressionOptions(format_str.UTF8String, method_str.UTF8String, level);
+
+    const bool level_enabled =
+        (m_Options.method != nc::ops::CompressionMethod::store && m_Options.method != nc::ops::CompressionMethod::none);
+    self.levelPopUp.enabled = level_enabled;
+
+    m_AllowsPassword = (m_Options.format == nc::ops::CompressionFormat::zip);
+    if( m_AllowsPassword ) {
+        self.protectWithPasswordCheckbox.enabled = YES;
+        self.protectWithPasswordCheckbox.toolTip = nil;
+    }
+    else {
         // Only the zip container can protect its payload; the other formats would silently ignore
         // the password, so it must not be offered for them.
         self.protectWithPasswordCheckbox.enabled = NO;
         self.protectWithPasswordCheckbox.state = NSControlStateValueOff;
-        self.protectWithPasswordCheckbox.toolTip = localizable::CompressionDiaglogPasswordRequiresZip();
+        self.protectWithPasswordCheckbox.toolTip = nc::ops::localizable::CompressionDiaglogPasswordRequiresZip();
         self.passwordTextField.enabled = NO;
         self.passwordTextField.stringValue = @"";
+        self.passwordString = @"";
         self.protectWithPassword = false;
     }
+}
+
+- (IBAction)onFormatChanged:(id) [[maybe_unused]] _sender
+{
+    NSString *const format = CompressDialogSelectedString(self.formatPopUp) ?: @"zip";
+    NSString *const prev_method = CompressDialogSelectedString(self.methodPopUp) ?: @"deflate";
+    [self rebuildMethodPopUpForFormat:format preferredMethod:prev_method];
+    [self syncOptionsControls];
+    [self validate];
+}
+
+- (IBAction)onMethodChanged:(id) [[maybe_unused]] _sender
+{
+    [self syncOptionsControls];
+    [self validate];
+}
+
+- (IBAction)onLevelChanged:(id) [[maybe_unused]] _sender
+{
+    [self syncOptionsControls];
     [self validate];
 }
 
@@ -229,6 +450,8 @@
 
 - (IBAction)onCompress:(id) [[maybe_unused]] _sender
 {
+    if( self.isWindowLoaded )
+        [self syncOptionsControls];
     [self validate];
     if( !self.validInput )
         return;
@@ -236,9 +459,12 @@
     const char *const dest_utf8 = self.destinationString.decomposedStringWithCanonicalMapping.UTF8String;
     m_FinalDestination = dest_utf8 ? dest_utf8 : "";
 
-    if( self.protectWithPassword ) {
+    if( self.protectWithPassword && m_AllowsPassword ) {
         const char *const pass_utf8 = self.passwordString.UTF8String;
         m_FinalPassword = pass_utf8 ? pass_utf8 : "";
+    }
+    else {
+        m_FinalPassword.clear();
     }
 
     [self.window.sheetParent endSheet:self.window returnCode:NSModalResponseOK];

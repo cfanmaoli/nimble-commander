@@ -78,6 +78,8 @@ private:
                                Source &_ctx,
                                std::vector<char> &_bulk_scratch);
     bool BuildArchive(const std::string &_proposed_arcname);
+    bool CanUseParallelZipWriter() const noexcept;
+    bool BuildParallelZipArchive();
     void ProcessItems();
     void ProcessItem(const base::chained_strings::node &_node, int _index);
     StepResult ProcessDirectoryItem(int _index, const std::string &_relative_path, const std::string &_full_path);

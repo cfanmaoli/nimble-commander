@@ -6,6 +6,7 @@
 #include "../source/Copying/SourceItems.h"
 #include "../include/Operations/Copying.h"
 #include "../include/Operations/Compression.h"
+#include "../source/Compression/ParallelZipWriter.h"
 #include "../include/Operations/AttrsChanging.h"
 #include "../include/Operations/Deletion.h"
 #include "../source/Deletion/DeletionJob.h"
@@ -26,7 +27,9 @@
 #include <sys/acl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
+#include <spawn.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -1345,6 +1348,441 @@ TEST_CASE(PREFIX "EffectiveArchiveCompressionLevel and zip+zstd / zlib-ng roundt
         const auto content = (*file)->ReadFile();
         REQUIRE(content.has_value());
         CHECK(*content == std::vector<uint8_t>{'a', 'b', 'c', static_cast<uint8_t>('0' + 39)});
+    }
+}
+
+namespace {
+
+int RunUnzipTest(const std::string &_zip_path)
+{
+    pid_t pid = 0;
+    std::string bin = "/usr/bin/unzip";
+    std::string arg1 = "-qq";
+    std::string arg2 = "-t";
+    std::string arg3 = _zip_path;
+    char *argv[] = {bin.data(), arg1.data(), arg2.data(), arg3.data(), nullptr};
+    char *envp[] = {nullptr};
+    if( posix_spawn(&pid, "/usr/bin/unzip", nullptr, nullptr, argv, envp) != 0 )
+        return -1;
+    int status = 0;
+    while( waitpid(pid, &status, 0) < 0 ) {
+        if( errno != EINTR )
+            return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+std::vector<uint8_t> ReadInChunks(VFSFile &_file, const size_t _chunk_size)
+{
+    std::vector<uint8_t> out;
+    std::vector<uint8_t> buf(_chunk_size);
+    while( true ) {
+        const auto rc = _file.Read(buf.data(), buf.size());
+        REQUIRE(rc.has_value());
+        if( *rc == 0 )
+            break;
+        out.insert(out.end(), buf.data(), buf.data() + *rc);
+    }
+    return out;
+}
+
+// Inspects the ZIP Central Directory to return compression method for an exact entry filename.
+std::optional<uint16_t> FindZipEntryMethod(const std::string &_zip_path, const std::string_view _entry_name)
+{
+    std::ifstream ifs(_zip_path, std::ios::binary);
+    if( !ifs )
+        return std::nullopt;
+    const std::vector<uint8_t> data((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    auto rd16 = [&](const size_t _off) -> uint16_t {
+        return static_cast<uint16_t>(data[_off] | (static_cast<uint16_t>(data[_off + 1]) << 8u));
+    };
+    auto rd32 = [&](const size_t _off) -> uint32_t {
+        return static_cast<uint32_t>(data[_off]) | (static_cast<uint32_t>(data[_off + 1]) << 8u) |
+               (static_cast<uint32_t>(data[_off + 2]) << 16u) | (static_cast<uint32_t>(data[_off + 3]) << 24u);
+    };
+    for( size_t i = 0; i + 46 <= data.size(); ++i ) {
+        if( rd32(i) == 0x02014b50u ) {
+            const uint16_t method = rd16(i + 10);
+            const uint16_t name_len = rd16(i + 28);
+            if( i + 46 + name_len <= data.size() ) {
+                const std::string_view name(reinterpret_cast<const char *>(data.data() + i + 46), name_len);
+                if( name == _entry_name )
+                    return method;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE(PREFIX "ParallelZipWriter Auto-STORE, ZIP64 forced threshold, and pigz DEFLATE compliance")
+{
+    // Auto-STORE extension classification (strictly binary compressed formats; excludes .ts/.avi/.pdf/.dmg).
+    CHECK(ParallelZipWriter::ShouldAutoStore("photo.jpg"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("dir/PHOTO.JPEG"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("image.png"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("clip.mp4"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("archive.zip"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("bundle.tar.zst"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("report.docx"));
+    CHECK(ParallelZipWriter::ShouldAutoStore("font.woff2"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("app.ts"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("main.cpp"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("notes.txt"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("raw.avi"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("doc.pdf"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("disk.dmg"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore(".jpg"));
+    CHECK_FALSE(ParallelZipWriter::ShouldAutoStore("Makefile"));
+
+    const TempTestDir tmp;
+    const auto host = TestEnv().vfs_native;
+
+    // Exercise ZIP64 LFH, ZIP64 Data Descriptor, ZIP64 CDH, and ZIP64 EOCD/Locator on small payloads
+    // by lowering the ZIP64 threshold to 512 bytes, verifying both pigz parallel DEFLATE and ZSTDMT.
+    std::vector<uint8_t> exact_2mib(size_t{2} * 1024 * 1024);
+    std::vector<uint8_t> odd_3mib(size_t{3} * 1024 * 1024 + 371);
+    const std::string_view pattern =
+        "ParallelZipWriter RFC1951 sliding-window dictionary verification block 0123456789\n";
+    for( size_t i = 0; i < exact_2mib.size(); ++i )
+        exact_2mib[i] = static_cast<uint8_t>(pattern[(i + (i / 4096)) % pattern.size()]);
+    for( size_t i = 0; i < odd_3mib.size(); ++i )
+        odd_3mib[i] = static_cast<uint8_t>(pattern[(i * 3 + (i / 65536)) % pattern.size()]);
+
+    std::vector<uint8_t> small_text(4096);
+    for( size_t i = 0; i < small_text.size(); ++i )
+        small_text[i] = static_cast<uint8_t>('A' + (i % 26));
+
+    // Incompressible pseudo-random bytes for .jpg Auto-STORE and .bin fallback-to-STORE checks.
+    std::vector<uint8_t> random_bytes(8192);
+    uint64_t rng = 0x9E3779B97F4A7C15ULL;
+    for( auto &b : random_bytes ) {
+        rng ^= rng >> 12;
+        rng ^= rng << 25;
+        rng ^= rng >> 27;
+        b = static_cast<uint8_t>((rng * 0x2545F4914F6CDD1DULL) >> 56);
+    }
+
+    const auto run_zip64_case = [&](const CompressionMethod _method, const std::string &_name) {
+        const std::string zip_path = (tmp.directory / _name).native();
+        auto target = host->CreateFile(zip_path).value();
+        REQUIRE(target->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | VFSFlags::OF_IRUsr |
+                             VFSFlags::OF_IWUsr));
+
+        uint64_t reported_bytes = 0;
+        {
+            ParallelZipWriter writer(
+                *target, _method, 6, 4, [] { return false; }, [&](const uint64_t _n) { reported_bytes += _n; });
+            writer.SetZip64ThresholdForTesting(512);
+
+            REQUIRE(writer.AddInMemoryEntry(
+                {.zip_path = "dir/", .mode = S_IFDIR | 0755, .mtime = 1700000000, .is_dir = true}, {}, false, false));
+            REQUIRE(writer.AddInMemoryEntry(
+                {.zip_path = "dir/small.txt", .mode = S_IFREG | 0644, .mtime = 1700000001}, small_text, true, true));
+            REQUIRE(writer.AddInMemoryEntry(
+                {.zip_path = "dir/empty.txt", .mode = S_IFREG | 0644, .mtime = 1700000002}, {}, true, true));
+            REQUIRE(writer.AddInMemoryEntry(
+                {.zip_path = "dir/photo.jpg", .mode = S_IFREG | 0644, .mtime = 1700000003}, random_bytes, true, true));
+            REQUIRE(writer.AddInMemoryEntry(
+                {.zip_path = "dir/random.bin", .mode = S_IFREG | 0644, .mtime = 1700000004}, random_bytes, true, true));
+            const std::string sym = "small.txt";
+            REQUIRE(writer.AddInMemoryEntry(
+                {.zip_path = "dir/link", .mode = S_IFLNK | 0777, .mtime = 1700000005, .is_symlink = true},
+                std::vector<uint8_t>(sym.begin(), sym.end()),
+                false,
+                false));
+
+            auto stream_vec = [&](const std::string &_entry_path, const std::vector<uint8_t> &_src) {
+                size_t pos = 0;
+                const auto reader = [&](uint8_t *_dst, const size_t _max) -> std::expected<size_t, Error> {
+                    if( pos >= _src.size() )
+                        return 0;
+                    // Deliberately return smaller chunks than 1 MiB to exercise ReadFullChunk assembly.
+                    const size_t n = std::min<size_t>({_max, _src.size() - pos, 196608});
+                    std::memcpy(_dst, _src.data() + pos, n);
+                    pos += n;
+                    return n;
+                };
+                REQUIRE(writer.AddStreamedFile({.zip_path = _entry_path, .mode = S_IFREG | 0644, .mtime = 1700000010},
+                                               _src.size(),
+                                               _src.size(),
+                                               reader));
+            };
+            stream_vec("exact_2mib.dat", exact_2mib);
+            stream_vec("odd_3mib.dat", odd_3mib);
+            REQUIRE(writer.Finish());
+            // API misuse after Finish() must cleanly fail with EINVAL rather than dereferencing null state.
+            CHECK_FALSE(writer.AddInMemoryEntry({.zip_path = "late.txt"}, {'x'}).has_value());
+            CHECK_FALSE(writer
+                            .AddStreamedFile({.zip_path = "late2.txt"},
+                                             10,
+                                             std::nullopt,
+                                             [](uint8_t *, size_t) -> std::expected<size_t, Error> { return 0; })
+                            .has_value());
+        }
+        REQUIRE(target->Close());
+
+        CHECK(reported_bytes == small_text.size() + random_bytes.size() * 2 + exact_2mib.size() + odd_3mib.size());
+
+        // Auto-STORE (.jpg) and incompressible fallback (.bin) must both be stored as method 0.
+        CHECK(FindZipEntryMethod(zip_path, "dir/photo.jpg") == 0u);
+        CHECK(FindZipEntryMethod(zip_path, "dir/random.bin") == 0u);
+        CHECK(FindZipEntryMethod(zip_path, "dir/empty.txt") == 0u);
+        if( _method == CompressionMethod::deflate ) {
+            CHECK(FindZipEntryMethod(zip_path, "dir/small.txt") == 8u);
+            CHECK(FindZipEntryMethod(zip_path, "exact_2mib.dat") == 8u);
+            CHECK(RunUnzipTest(zip_path) == 0);
+        }
+        else if( _method == CompressionMethod::zstd ) {
+            CHECK(FindZipEntryMethod(zip_path, "dir/small.txt") == 93u);
+            CHECK(FindZipEntryMethod(zip_path, "exact_2mib.dat") == 93u);
+        }
+
+        // Verify every entry byte-for-byte via ArchiveHost (both whole-buffer ReadFile and chunked Read).
+        const auto arc = std::make_shared<nc::vfs::ArchiveHost>(zip_path, host);
+        auto check_entry = [&](const char *_path, const std::vector<uint8_t> &_expected) {
+            auto f = arc->CreateFile(_path).value();
+            REQUIRE(f->Open(VFSFlags::OF_Read));
+            const auto whole = f->ReadFile();
+            REQUIRE(whole.has_value());
+            CHECK(*whole == _expected);
+            REQUIRE(f->Close());
+
+            auto f2 = arc->CreateFile(_path).value();
+            REQUIRE(f2->Open(VFSFlags::OF_Read));
+            CHECK(ReadInChunks(*f2, 13107) == _expected);
+            REQUIRE(f2->Close());
+        };
+        check_entry("/dir/small.txt", small_text);
+        check_entry("/dir/empty.txt", {});
+        check_entry("/dir/photo.jpg", random_bytes);
+        check_entry("/dir/random.bin", random_bytes);
+        check_entry("/exact_2mib.dat", exact_2mib);
+        check_entry("/odd_3mib.dat", odd_3mib);
+
+        const auto link_target = arc->ReadSymlink("/dir/link");
+        REQUIRE(link_target.has_value());
+        CHECK(*link_target == "small.txt");
+    };
+
+    run_zip64_case(CompressionMethod::deflate, "zip64_deflate.zip");
+    run_zip64_case(CompressionMethod::zstd, "zip64_zstd.zip");
+
+    // Verify streamed entry in the [m_Zip64Limit - 4 MiB, m_Zip64Limit) band (ZIP64 LFH/DD emitted
+    // while actual uncomp & comp sizes stay below m_Zip64Limit) plus pigz levels 1 & 9 and unknown exact_size.
+    for( const int level : {1, 9} ) {
+        const std::string zip_path = (tmp.directory / fmt::format("zip64_band_L{}.zip", level)).native();
+        auto target = host->CreateFile(zip_path).value();
+        REQUIRE(target->Open(VFSFlags::OF_Write | VFSFlags::OF_Create | VFSFlags::OF_Truncate | VFSFlags::OF_IRUsr |
+                             VFSFlags::OF_IWUsr));
+        {
+            ParallelZipWriter writer(*target, CompressionMethod::deflate, level, 4, [] { return false; });
+            // 6 MiB limit -> dd_limit = 2 MiB; odd_3mib (3 MiB) falls in [2 MiB, 6 MiB).
+            writer.SetZip64ThresholdForTesting(6ULL * 1024ULL * 1024ULL);
+
+            size_t pos1 = 0;
+            REQUIRE(writer.AddStreamedFile({.zip_path = "band_3mib.dat", .mode = S_IFREG | 0644, .mtime = 1700000020},
+                                           odd_3mib.size(),
+                                           odd_3mib.size(),
+                                           [&](uint8_t *_dst, const size_t _max) -> std::expected<size_t, Error> {
+                                               if( pos1 >= odd_3mib.size() )
+                                                   return 0;
+                                               const size_t n = std::min(_max, odd_3mib.size() - pos1);
+                                               std::memcpy(_dst, odd_3mib.data() + pos1, n);
+                                               pos1 += n;
+                                               return n;
+                                           }));
+
+            // Unknown exact size (non-native VFS stream): forces ZIP64 DD + consistent CDH.
+            size_t pos2 = 0;
+            REQUIRE(writer.AddStreamedFile({.zip_path = "unknown_sz.dat", .mode = S_IFREG | 0644, .mtime = 1700000021},
+                                           small_text.size(),
+                                           std::nullopt,
+                                           [&](uint8_t *_dst, const size_t _max) -> std::expected<size_t, Error> {
+                                               if( pos2 >= small_text.size() )
+                                                   return 0;
+                                               const size_t n = std::min(_max, small_text.size() - pos2);
+                                               std::memcpy(_dst, small_text.data() + pos2, n);
+                                               pos2 += n;
+                                               return n;
+                                           }));
+            REQUIRE(writer.Finish());
+        }
+        REQUIRE(target->Close());
+
+        CHECK(RunUnzipTest(zip_path) == 0);
+        const auto arc = std::make_shared<nc::vfs::ArchiveHost>(zip_path, host);
+        {
+            auto f = arc->CreateFile("/band_3mib.dat").value();
+            REQUIRE(f->Open(VFSFlags::OF_Read));
+            CHECK(f->ReadFile().value() == odd_3mib);
+            REQUIRE(f->Close());
+        }
+        {
+            auto f = arc->CreateFile("/unknown_sz.dat").value();
+            REQUIRE(f->Open(VFSFlags::OF_Read));
+            CHECK(f->ReadFile().value() == small_text);
+            REQUIRE(f->Close());
+        }
+    }
+}
+
+TEST_CASE(PREFIX "CompressionJob parallel ZIP multi-file tree, xattrs, >8MiB pigz/ZSTDMT, and cancel cleanup")
+{
+    const TempTestDir tmp;
+    const auto tree = tmp.directory / "tree";
+    const auto out = tmp.directory / "out";
+    REQUIRE(::mkdir(tree.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(out.c_str(), 0755) == 0);
+    REQUIRE(::mkdir((tree / "empty_dir").c_str(), 0755) == 0);
+    REQUIRE(::mkdir((tree / "文档").c_str(), 0755) == 0);
+
+    std::map<std::string, std::vector<uint8_t>> expected_files;
+    for( int i = 0; i < 120; ++i ) {
+        const std::string name = fmt::format("file_{:03d}.txt", i);
+        std::vector<uint8_t> body(static_cast<size_t>(i * 317));
+        for( size_t j = 0; j < body.size(); ++j )
+            body[j] = static_cast<uint8_t>('a' + ((i + j) % 26));
+        REQUIRE(WriteBytes(tree / name, body));
+        expected_files["/tree/" + name] = std::move(body);
+    }
+
+    const std::vector<uint8_t> cjk_body = {'h', 'e', 'l', 'l', 'o', '-', 'u', 't', 'f', '8'};
+    REQUIRE(WriteBytes(tree / "文档/测试报告_2026.txt", cjk_body));
+    expected_files["/tree/文档/测试报告_2026.txt"] = cjk_body;
+
+    // Attach a native extended attribute to verify __MACOSX/._... AppleDouble emission.
+    const std::string xattr_val = "nc-parallel-zip-ea-value";
+    REQUIRE(::setxattr((tree / "file_001.txt").c_str(), "com.nc.test.ea", xattr_val.data(), xattr_val.size(), 0, 0) ==
+            0);
+
+    // Symlink inside tree.
+    REQUIRE(::symlink("file_001.txt", (tree / "sym_link").c_str()) == 0);
+
+    // Already-compressed .png extension for Auto-STORE check.
+    std::vector<uint8_t> png_stub(4096, 0x5Au);
+    REQUIRE(WriteBytes(tree / "icon.png", png_stub));
+    expected_files["/tree/icon.png"] = png_stub;
+
+    const auto host = TestEnv().vfs_native;
+
+    for( const CompressionMethod method :
+         {CompressionMethod::deflate, CompressionMethod::zstd, CompressionMethod::store} ) {
+        Compression op(FetchItems(tmp.directory.native(), {"tree"}, *host),
+                       out.native(),
+                       host,
+                       "",
+                       {CompressionFormat::zip, method, 6});
+        op.Start();
+        op.Wait();
+        REQUIRE(op.State() == OperationState::Completed);
+        const std::string arc_path = op.ArchivePath();
+        REQUIRE(std::filesystem::exists(arc_path));
+
+        if( method != CompressionMethod::zstd )
+            CHECK(RunUnzipTest(arc_path) == 0);
+        CHECK(FindZipEntryMethod(arc_path, "tree/icon.png") == 0u);
+
+        const auto arc = std::make_shared<nc::vfs::ArchiveHost>(arc_path, host);
+        for( const auto &[path, expected] : expected_files ) {
+            auto f = arc->CreateFile(path).value();
+            REQUIRE(f->Open(VFSFlags::OF_Read));
+            const auto content = f->ReadFile();
+            REQUIRE(content.has_value());
+            CHECK(*content == expected);
+            REQUIRE(f->Close());
+        }
+
+        // Verify symlink and empty directory preserved.
+        const auto sym = arc->ReadSymlink("/tree/sym_link");
+        REQUIRE(sym.has_value());
+        CHECK(*sym == "file_001.txt");
+        const auto empty_st = arc->Stat("/tree/empty_dir", VFSFlags::F_NoFollow);
+        REQUIRE(empty_st.has_value());
+        CHECK(S_ISDIR(empty_st->mode));
+
+        // Verify extended attribute round-tripped via AppleDouble companion.
+        auto ea_file = arc->CreateFile("/tree/file_001.txt").value();
+        REQUIRE(ea_file->Open(VFSFlags::OF_Read));
+        std::string got_ea(xattr_val.size(), '\0');
+        const auto ea_sz = ea_file->XAttrGet("com.nc.test.ea", got_ea.data(), got_ea.size());
+        REQUIRE(ea_sz.has_value());
+        CHECK(*ea_sz == xattr_val.size());
+        CHECK(got_ea == xattr_val);
+        REQUIRE(ea_file->Close());
+
+        // Non-native VFS source re-compression: compress directly from ArchiveHost into a new parallel ZIP.
+        if( method == CompressionMethod::deflate ) {
+            auto arc_listing = arc->FetchDirectoryListing("/tree", VFSFlags::F_NoDotDot).value();
+            std::vector<VFSListingItem> arc_items;
+            for( unsigned i = 0; i < arc_listing->Count(); ++i ) {
+                if( arc_listing->Filename(i) == "file_010.txt" || arc_listing->Filename(i) == "icon.png" )
+                    arc_items.push_back(arc_listing->Item(i));
+            }
+            REQUIRE(arc_items.size() == 2);
+            Compression reop(
+                std::move(arc_items), out.native(), host, "", {CompressionFormat::zip, CompressionMethod::zstd, 4});
+            reop.Start();
+            reop.Wait();
+            REQUIRE(reop.State() == OperationState::Completed);
+            const auto re_arc = std::make_shared<nc::vfs::ArchiveHost>(reop.ArchivePath(), host);
+            auto rf = re_arc->CreateFile("/file_010.txt").value();
+            REQUIRE(rf->Open(VFSFlags::OF_Read));
+            CHECK(rf->ReadFile().value() == expected_files["/tree/file_010.txt"]);
+            REQUIRE(rf->Close());
+        }
+    }
+
+    // > 8 MiB single files exercise pigz parallel DEFLATE and ZSTDMT streaming end-to-end.
+    const auto big_dir = tmp.directory / "big";
+    REQUIRE(::mkdir(big_dir.c_str(), 0755) == 0);
+    std::vector<uint8_t> big_payload(size_t{10} * 1024 * 1024 + 123);
+    const std::string_view line = "Giant file parallel pigz DEFLATE & ZSTDMT end-to-end integrity check 0123456789\n";
+    for( size_t i = 0; i < big_payload.size(); ++i )
+        big_payload[i] = static_cast<uint8_t>(line[(i + (i / 8192)) % line.size()]);
+    REQUIRE(WriteBytes(big_dir / "big_odd.bin", big_payload));
+
+    for( const CompressionMethod method : {CompressionMethod::deflate, CompressionMethod::zstd} ) {
+        Compression op(FetchItems(big_dir.native(), {"big_odd.bin"}, *host),
+                       out.native(),
+                       host,
+                       "",
+                       {CompressionFormat::zip, method, 6});
+        op.Start();
+        op.Wait();
+        REQUIRE(op.State() == OperationState::Completed);
+        const std::string arc_path = op.ArchivePath();
+        REQUIRE(std::filesystem::file_size(arc_path) < big_payload.size() / 4);
+        if( method == CompressionMethod::deflate )
+            CHECK(RunUnzipTest(arc_path) == 0);
+
+        const auto arc = std::make_shared<nc::vfs::ArchiveHost>(arc_path, host);
+        auto f = arc->CreateFile("/big_odd.bin").value();
+        REQUIRE(f->Open(VFSFlags::OF_Read));
+        CHECK(f->ReadFile().value() == big_payload);
+        REQUIRE(f->Close());
+    }
+
+    // Cancellation mid-operation must terminate promptly without leaving a partial archive behind.
+    {
+        const auto cancel_out = tmp.directory / "cancel_out";
+        REQUIRE(::mkdir(cancel_out.c_str(), 0755) == 0);
+        Compression op(FetchItems(tmp.directory.native(), {"tree"}, *host),
+                       cancel_out.native(),
+                       host,
+                       "",
+                       {CompressionFormat::zip, CompressionMethod::deflate, 9});
+        std::atomic<bool> stopped_triggered{false};
+        op.SetItemStatusCallback([&](const ItemStateReport &) {
+            if( !stopped_triggered.exchange(true) )
+                op.Stop();
+        });
+        op.Start();
+        op.Wait();
+        CHECK((op.State() == OperationState::Stopped || op.State() == OperationState::Completed));
+        if( op.State() == OperationState::Stopped )
+            CHECK_FALSE(std::filesystem::exists(op.ArchivePath()));
     }
 }
 

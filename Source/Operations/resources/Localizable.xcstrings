@@ -143,6 +143,23 @@
         }
       }
     },
+    "Algorithm:": {
+      "comment": "Compress files sheet, compression algorithm selector label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algorithm:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "算法:"
+          }
+        }
+      }
+    },
     "Altering a symbolic link": {
       "localizations": {
         "zh-Hans": {
@@ -1294,6 +1311,23 @@
         }
       }
     },
+    "Format:": {
+      "comment": "Compress files sheet, archive format selector label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "格式:"
+          }
+        }
+      }
+    },
     "Group:": {
       "extractionState": "manual",
       "localizations": {
@@ -1532,6 +1566,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留两者"
+          }
+        }
+      }
+    },
+    "Level:": {
+      "comment": "Compress files sheet, compression level selector label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Level:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "级别:"
           }
         }
       }

@@ -14,6 +14,7 @@
 #include "Tests.h"
 #include "TestEnv.h"
 #include <Base/CommonPaths.h>
+#include <Base/SysLocale.h>
 #include <Base/dispatch_cpp.h>
 #include <sys/wait.h>
 
@@ -35,6 +36,7 @@ int main(int argc, char *argv[])
     //    g_Log->set_level(spdlog::level::trace);
     //    nc::vfs::Log::Set(g_Log);
 
+    nc::base::SetSystemLocaleAsCLocale();
     const int result = Catch::Session().run(argc, argv);
     return result;
 }

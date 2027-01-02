@@ -1,5 +1,6 @@
 // Copyright (C) 2017-2026 Michael Kazakov. Subject to GNU General Public License version 3.
 #include "CompressionJob.h"
+#include "ParallelZipWriter.h"
 #include "../NativeBulkScan.h"
 #include <Base/StackAllocator.h>
 #include <Base/UnorderedUtil.h>
@@ -337,6 +338,9 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
         return false;
     }
 
+    if( CanUseParallelZipWriter() )
+        return BuildParallelZipArchive();
+
     // Every setup failure below has to release the archive object and the half-created target file,
     // otherwise each attempt leaks libarchive state and leaves an unreadable file behind.
     const auto cleanup_failed_archive = [&] {
@@ -466,6 +470,655 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
             !target_close_rc ? target_close_rc.error() : m_TargetFileLastError.value_or(Error{Error::POSIX, EIO});
         m_TargetWriteError(err, m_TargetArchivePath, *m_DstVFS);
         Stop();
+    }
+
+    if( IsStopped() ) {
+        if( m_TargetCreated ) {
+            std::ignore = m_DstVFS->Unlink(m_TargetArchivePath);
+            m_TargetCreated = false;
+        }
+    }
+    else {
+        m_TargetCommitted = true;
+    }
+
+    return true;
+}
+
+bool CompressionJob::CanUseParallelZipWriter() const noexcept
+{
+    if( m_Options.format != CompressionFormat::zip || IsEncrypted() )
+        return false;
+    return m_Options.method == CompressionMethod::store || m_Options.method == CompressionMethod::deflate ||
+           m_Options.method == CompressionMethod::zstd;
+}
+
+bool CompressionJob::BuildParallelZipArchive()
+{
+    using IF = Source::ItemFlags;
+
+    size_t reg_files = 0;
+    for( const auto &meta : m_Source->metas ) {
+        if( (meta.flags & IF::is_dir) != IF::is_dir && (meta.flags & IF::symlink) != IF::symlink )
+            ++reg_files;
+    }
+    const uint64_t total_est_bytes = Statistics().VolumeTotal(Statistics::SourceType::Bytes);
+    unsigned worker_count = 0;
+    if( reg_files > 1 || total_est_bytes > ParallelZipWriter::kInMemoryThreshold ) {
+        const unsigned hw = std::clamp(std::thread::hardware_concurrency(), 2u, 12u);
+        if( m_Options.method == CompressionMethod::store )
+            worker_count = std::min(hw, 4u);
+        else if( total_est_bytes <= ParallelZipWriter::kInMemoryThreshold )
+            worker_count = std::min<unsigned>(hw, static_cast<unsigned>(reg_files));
+        else
+            worker_count = hw;
+    }
+
+    ParallelZipWriter writer(
+        *m_TargetFile,
+        m_Options.method,
+        m_Options.level,
+        worker_count,
+        [this] { return IsStopped(); },
+        [this](const uint64_t _bytes) { Statistics().CommitProcessed(Statistics::SourceType::Bytes, _bytes); });
+
+    const auto report_writer_error = [&](const Error &_err) {
+        if( !IsStopped() && _err != Error{Error::POSIX, ECANCELED} )
+            m_TargetWriteError(_err, m_TargetArchivePath, *m_DstVFS);
+        Stop();
+    };
+
+    const auto submit_ea_bytes =
+        [&](const std::span<const std::byte> _md, const std::string_view _source_fn, const time_t _mtime) -> bool {
+        if( _md.empty() )
+            return true;
+        const std::string_view item_name = utility::PathManip::Filename(_source_fn);
+        if( item_name.empty() ) {
+            report_writer_error(Error{Error::POSIX, EINVAL});
+            return false;
+        }
+        const std::string_view parent_path = utility::PathManip::Parent(_source_fn);
+        ParallelZipWriter::EntryMetadata ea_meta{
+            .zip_path = fmt::format("__MACOSX/{}._{}", parent_path, item_name),
+            .mode = S_IFREG | 0644,
+            .mtime = _mtime,
+            .is_dir = false,
+            .is_symlink = false,
+        };
+        std::vector<uint8_t> ea_payload(_md.size());
+        std::memcpy(ea_payload.data(), _md.data(), _md.size());
+        // libarchive 3.8.11's zip_read_mac_metadata() only decodes STORE (0) and DEFLATE (8) for
+        // __MACOSX/._* AppleDouble entries and fails with "Unsupported ZIP compression method" on
+        // Method 93 (zstd). Keep AppleDouble entries on DEFLATE (when zip+deflate) or STORE.
+        const bool compress_ea = (m_Options.method == CompressionMethod::deflate);
+        if( const auto rc = writer.AddInMemoryEntry(
+                std::move(ea_meta), std::move(ea_payload), compress_ea, /*_report_bytes=*/false);
+            !rc ) {
+            report_writer_error(rc.error());
+            return false;
+        }
+        return true;
+    };
+
+    const auto submit_eas_if_any = [&](VFSFile &_src, const std::string_view _source_fn, const time_t _mtime) -> bool {
+        assert(!utility::PathManip::HasTrailingSlash(_source_fn));
+        const std::vector<std::byte> md = vfs::BuildAppleDoubleFromEA(_src);
+        return submit_ea_bytes(md, _source_fn, _mtime);
+    };
+
+    int index = 0;
+    for( const auto &node : m_Source->filenames ) {
+        if( BlockIfPaused(); IsStopped() )
+            break;
+
+        const auto meta = m_Source->metas[index++];
+        const std::string rel_path = node.to_str_with_pref();
+        const std::string full_path = EnsureNoTrailingSlash(m_Source->base_paths[meta.base_path_indx] + rel_path);
+        auto &vfs = *m_Source->base_hosts[meta.base_vfs_indx];
+
+        StepResult result = StepResult::Stopped;
+
+        if( (meta.flags & IF::is_dir) == IF::is_dir ) {
+            bool known_no_xattrs = false;
+            mode_t dir_mode = S_IFDIR | 0755;
+            time_t dir_mtime = 0;
+            bool ok = false;
+
+            if( CanUseNativeBulkScan(vfs) ) {
+                struct ::stat native_stat{};
+                while( true ) {
+                    if( LStatNativePathWithXAttrHint(full_path.c_str(), native_stat, known_no_xattrs) == 0 ) {
+                        dir_mode = native_stat.st_mode;
+                        dir_mtime = native_stat.st_mtimespec.tv_sec;
+                        ok = true;
+                        break;
+                    }
+                    switch( m_SourceAccessError(Error{Error::POSIX, errno}, full_path, vfs) ) {
+                        case SourceAccessErrorResolution::Stop:
+                            Stop();
+                            break;
+                        case SourceAccessErrorResolution::Skip:
+                            result = StepResult::Skipped;
+                            break;
+                        case SourceAccessErrorResolution::Retry:
+                            continue;
+                    }
+                    break;
+                }
+            }
+            else {
+                while( true ) {
+                    const std::expected<VFSStat, Error> exp_stat = vfs.Stat(full_path, VFSFlags::F_NoFollow);
+                    if( exp_stat ) {
+                        dir_mode = exp_stat->mode;
+                        dir_mtime = exp_stat->mtime.tv_sec;
+                        ok = true;
+                        break;
+                    }
+                    switch( m_SourceAccessError(exp_stat.error(), full_path, vfs) ) {
+                        case SourceAccessErrorResolution::Stop:
+                            Stop();
+                            break;
+                        case SourceAccessErrorResolution::Skip:
+                            result = StepResult::Skipped;
+                            break;
+                        case SourceAccessErrorResolution::Retry:
+                            continue;
+                    }
+                    break;
+                }
+            }
+
+            if( ok ) {
+                ParallelZipWriter::EntryMetadata entry_meta{
+                    .zip_path = rel_path,
+                    .mode = dir_mode,
+                    .mtime = dir_mtime,
+                    .is_dir = true,
+                    .is_symlink = false,
+                };
+                if( const auto rc = writer.AddInMemoryEntry(
+                        std::move(entry_meta), {}, /*_allow_compress=*/false, /*_report_bytes=*/false);
+                    !rc ) {
+                    report_writer_error(rc.error());
+                    break;
+                }
+                if( !known_no_xattrs && rel_path.size() > 1 ) {
+                    const std::expected<std::shared_ptr<VFSFile>, Error> src_file = vfs.CreateFile(full_path);
+                    if( src_file && (*src_file)->Open(VFSFlags::OF_Read | VFSFlags::OF_Directory) ) {
+                        const std::string name_wo_slash{rel_path.begin(), rel_path.end() - 1};
+                        if( !submit_eas_if_any(**src_file, name_wo_slash, dir_mtime) )
+                            break;
+                    }
+                }
+                result = StepResult::Done;
+            }
+        }
+        else if( (meta.flags & IF::symlink) == IF::symlink ) {
+            VFSStat stat;
+            bool ok = false;
+            while( true ) {
+                const std::expected<VFSStat, Error> exp_stat = vfs.Stat(full_path, VFSFlags::F_NoFollow);
+                if( exp_stat ) {
+                    stat = *exp_stat;
+                    ok = true;
+                    break;
+                }
+                switch( m_SourceAccessError(exp_stat.error(), full_path, vfs) ) {
+                    case SourceAccessErrorResolution::Stop:
+                        Stop();
+                        break;
+                    case SourceAccessErrorResolution::Skip:
+                        result = StepResult::Skipped;
+                        break;
+                    case SourceAccessErrorResolution::Retry:
+                        continue;
+                }
+                break;
+            }
+
+            std::string symlink;
+            if( ok ) {
+                ok = false;
+                while( true ) {
+                    std::expected<std::string, Error> rc = vfs.ReadSymlink(full_path);
+                    if( rc ) {
+                        symlink = std::move(*rc);
+                        ok = true;
+                        break;
+                    }
+                    switch( m_SourceAccessError(rc.error(), full_path, vfs) ) {
+                        case SourceAccessErrorResolution::Stop:
+                            Stop();
+                            break;
+                        case SourceAccessErrorResolution::Skip:
+                            result = StepResult::Skipped;
+                            break;
+                        case SourceAccessErrorResolution::Retry:
+                            continue;
+                    }
+                    break;
+                }
+            }
+
+            if( ok ) {
+                ParallelZipWriter::EntryMetadata entry_meta{
+                    .zip_path = rel_path,
+                    .mode = stat.mode,
+                    .mtime = stat.mtime.tv_sec,
+                    .is_dir = false,
+                    .is_symlink = true,
+                };
+                std::vector<uint8_t> target_bytes(symlink.begin(), symlink.end());
+                if( const auto rc = writer.AddInMemoryEntry(
+                        std::move(entry_meta), std::move(target_bytes), /*_allow_compress=*/false, false);
+                    !rc ) {
+                    report_writer_error(rc.error());
+                    break;
+                }
+                result = StepResult::Done;
+            }
+        }
+        else if( vfs.IsNativeFS() && typeid(vfs) == typeid(vfs::NativeHost) ) {
+            auto &io = routedio::RoutedIO::Default;
+            int fd = -1;
+            NativeFDStatWithHints fd_hints{};
+            bool opened = false;
+
+            while( true ) {
+                int open_flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_SHLOCK;
+                fd = io.open(full_path.c_str(), open_flags);
+                if( fd < 0 ) {
+                    open_flags &= ~O_SHLOCK;
+                    fd = io.open(full_path.c_str(), open_flags);
+                }
+                if( fd >= 0 ) {
+                    int stat_err = 0;
+                    bool stat_ok = (FStatNativeFDWithHints(fd, fd_hints) == 0);
+                    if( !stat_ok )
+                        stat_err = errno;
+                    if( stat_ok && (fd_hints.st.st_flags & SF_DATALESS) != 0 ) {
+                        ::close(fd);
+                        fd = io.open(full_path.c_str(), open_flags & ~(O_NONBLOCK | O_SHLOCK));
+                        if( fd >= 0 ) {
+                            stat_ok = (FStatNativeFDWithHints(fd, fd_hints) == 0);
+                            if( !stat_ok ) {
+                                stat_err = errno;
+                            }
+                            else if( (fd_hints.st.st_flags & SF_DATALESS) != 0 && fd_hints.st.st_size == 0 ) {
+                                stat_ok = false;
+                                stat_err = EIO;
+                            }
+                        }
+                        else {
+                            stat_ok = false;
+                            stat_err = errno;
+                        }
+                    }
+                    else if( stat_ok ) {
+                        const int fl = ::fcntl(fd, F_GETFL);
+                        if( fl >= 0 )
+                            std::ignore = ::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+                    }
+
+                    if( stat_ok && S_ISREG(fd_hints.st.st_mode) ) {
+                        opened = true;
+                        break;
+                    }
+
+                    const int err = stat_ok ? (S_ISDIR(fd_hints.st.st_mode) ? EISDIR : EINVAL) : stat_err;
+                    if( fd >= 0 ) {
+                        ::close(fd);
+                        fd = -1;
+                    }
+                    errno = err;
+                }
+                switch( m_SourceAccessError(Error{Error::POSIX, errno}, full_path, vfs) ) {
+                    case SourceAccessErrorResolution::Stop:
+                        Stop();
+                        break;
+                    case SourceAccessErrorResolution::Skip:
+                        result = StepResult::Skipped;
+                        break;
+                    case SourceAccessErrorResolution::Retry:
+                        continue;
+                }
+                break;
+            }
+
+            if( opened ) {
+                const auto close_fd = at_scope_end([&] {
+                    if( fd >= 0 )
+                        ::close(fd);
+                });
+
+                const uint64_t file_size = static_cast<uint64_t>(std::max<off_t>(fd_hints.st.st_size, 0));
+                ParallelZipWriter::EntryMetadata entry_meta{
+                    .zip_path = rel_path,
+                    .mode = fd_hints.st.st_mode,
+                    .mtime = fd_hints.st.st_mtimespec.tv_sec,
+                    .is_dir = false,
+                    .is_symlink = false,
+                };
+
+                if( file_size <= ParallelZipWriter::kInMemoryThreshold ) {
+                    std::vector<uint8_t> payload(static_cast<size_t>(file_size));
+                    uint64_t remaining = file_size;
+                    size_t offset = 0;
+                    bool read_ok = true;
+                    while( remaining > 0 ) {
+                        if( BlockIfPaused(); IsStopped() ) {
+                            read_ok = false;
+                            break;
+                        }
+                        const size_t to_read = static_cast<size_t>(std::min<uint64_t>(remaining, m_ReadBufferCapacity));
+                        const ssize_t n_read = ::read(fd, payload.data() + offset, to_read);
+                        if( n_read < 0 ) {
+                            if( errno == EINTR )
+                                continue;
+                            read_ok = false;
+                            switch( m_SourceReadError(Error{Error::POSIX, errno}, full_path, vfs) ) {
+                                case SourceReadErrorResolution::Stop:
+                                    Stop();
+                                    break;
+                                case SourceReadErrorResolution::Skip:
+                                    result = StepResult::Skipped;
+                                    break;
+                            }
+                            break;
+                        }
+                        if( n_read == 0 ) {
+                            // Source shrunk mid-read: abort cleanly rather than archiving a truncated file.
+                            read_ok = false;
+                            std::ignore = m_SourceReadError(Error{Error::POSIX, EIO}, full_path, vfs);
+                            Stop();
+                            break;
+                        }
+                        offset += static_cast<size_t>(n_read);
+                        remaining -= static_cast<uint64_t>(n_read);
+                    }
+
+                    if( read_ok ) {
+                        std::vector<std::byte> ea_md;
+                        if( !fd_hints.known_no_xattrs ) {
+                            OpenFDXAttrFile fd_xattrs{full_path, vfs.shared_from_this(), fd};
+                            ea_md = vfs::BuildAppleDoubleFromEA(fd_xattrs);
+                        }
+
+                        if( const auto rc = writer.AddInMemoryEntry(
+                                std::move(entry_meta), std::move(payload), /*_allow_compress=*/true, true);
+                            !rc ) {
+                            report_writer_error(rc.error());
+                            break;
+                        }
+
+                        if( !submit_ea_bytes(ea_md, rel_path, fd_hints.st.st_mtimespec.tv_sec) )
+                            break;
+                        result = StepResult::Done;
+                    }
+                }
+                else {
+                    uint64_t remaining = file_size;
+                    bool source_read_failed = false;
+                    const auto chunk_reader = [&](uint8_t *_dst,
+                                                  const size_t _max_len) -> std::expected<size_t, Error> {
+                        if( BlockIfPaused(); IsStopped() )
+                            return std::unexpected(Error{Error::POSIX, ECANCELED});
+                        if( remaining == 0 )
+                            return 0;
+                        const size_t to_read = static_cast<size_t>(std::min<uint64_t>(remaining, _max_len));
+                        while( true ) {
+                            const ssize_t n_read = ::read(fd, _dst, to_read);
+                            if( n_read < 0 ) {
+                                if( errno == EINTR )
+                                    continue;
+                                const int err = errno;
+                                source_read_failed = true;
+                                std::ignore = m_SourceReadError(Error{Error::POSIX, err}, full_path, vfs);
+                                Stop();
+                                return std::unexpected(Error{Error::POSIX, err});
+                            }
+                            if( n_read == 0 ) {
+                                // File shrank after fstat(); abort rather than emitting a corrupt/truncated entry.
+                                source_read_failed = true;
+                                std::ignore = m_SourceReadError(Error{Error::POSIX, EIO}, full_path, vfs);
+                                Stop();
+                                return std::unexpected(Error{Error::POSIX, EIO});
+                            }
+                            remaining -= static_cast<uint64_t>(n_read);
+                            return static_cast<size_t>(n_read);
+                        }
+                    };
+
+                    if( const auto rc = writer.AddStreamedFile(
+                            std::move(entry_meta), file_size, /*_exact_size=*/file_size, chunk_reader);
+                        !rc ) {
+                        if( !source_read_failed )
+                            report_writer_error(rc.error());
+                        else
+                            Stop();
+                        break;
+                    }
+
+                    if( !fd_hints.known_no_xattrs ) {
+                        OpenFDXAttrFile fd_xattrs{full_path, vfs.shared_from_this(), fd};
+                        if( !submit_eas_if_any(fd_xattrs, rel_path, fd_hints.st.st_mtimespec.tv_sec) )
+                            break;
+                    }
+                    result = StepResult::Done;
+                }
+            }
+        }
+        else {
+            VFSStat stat;
+            bool ok = false;
+            while( true ) {
+                const std::expected<VFSStat, Error> exp_stat = vfs.Stat(full_path, VFSFlags::F_NoFollow);
+                if( exp_stat ) {
+                    stat = *exp_stat;
+                    ok = true;
+                    break;
+                }
+                switch( m_SourceAccessError(exp_stat.error(), full_path, vfs) ) {
+                    case SourceAccessErrorResolution::Stop:
+                        Stop();
+                        break;
+                    case SourceAccessErrorResolution::Skip:
+                        result = StepResult::Skipped;
+                        break;
+                    case SourceAccessErrorResolution::Retry:
+                        continue;
+                }
+                break;
+            }
+
+            std::shared_ptr<VFSFile> src_file_ptr;
+            if( ok ) {
+                const std::expected<std::shared_ptr<VFSFile>, Error> exp_src = vfs.CreateFile(full_path);
+                if( !exp_src ) {
+                    Stop();
+                    ok = false;
+                }
+                else {
+                    src_file_ptr = *exp_src;
+                    ok = false;
+                    while( true ) {
+                        const std::expected<void, Error> rc =
+                            src_file_ptr->Open(VFSFlags::OF_Read | VFSFlags::OF_ShLock);
+                        if( rc ) {
+                            ok = true;
+                            break;
+                        }
+                        switch( m_SourceAccessError(rc.error(), full_path, vfs) ) {
+                            case SourceAccessErrorResolution::Stop:
+                                Stop();
+                                break;
+                            case SourceAccessErrorResolution::Skip:
+                                result = StepResult::Skipped;
+                                break;
+                            case SourceAccessErrorResolution::Retry:
+                                continue;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if( ok ) {
+                VFSFile &src_file = *src_file_ptr;
+                ParallelZipWriter::EntryMetadata entry_meta{
+                    .zip_path = rel_path,
+                    .mode = stat.mode,
+                    .mtime = stat.mtime.tv_sec,
+                    .is_dir = false,
+                    .is_symlink = false,
+                };
+
+                if( stat.size <= ParallelZipWriter::kInMemoryThreshold ) {
+                    std::vector<uint8_t> buf;
+                    buf.reserve(static_cast<size_t>(stat.size));
+                    std::vector<uint8_t> chunk(std::min<size_t>(m_ReadBufferCapacity, size_t{256} * 1024));
+                    bool read_ok = true;
+                    bool overflowed_to_stream = false;
+
+                    while( true ) {
+                        if( BlockIfPaused(); IsStopped() ) {
+                            read_ok = false;
+                            break;
+                        }
+                        const auto rc = src_file.Read(chunk.data(), chunk.size());
+                        if( !rc ) {
+                            read_ok = false;
+                            switch( m_SourceReadError(rc.error(), full_path, vfs) ) {
+                                case SourceReadErrorResolution::Stop:
+                                    Stop();
+                                    break;
+                                case SourceReadErrorResolution::Skip:
+                                    result = StepResult::Skipped;
+                                    break;
+                            }
+                            break;
+                        }
+                        if( *rc == 0 )
+                            break;
+                        buf.insert(buf.end(), chunk.data(), chunk.data() + *rc);
+                        if( buf.size() > ParallelZipWriter::kInMemoryThreshold ) {
+                            overflowed_to_stream = true;
+                            break;
+                        }
+                    }
+
+                    if( read_ok && !overflowed_to_stream ) {
+                        if( const auto rc = writer.AddInMemoryEntry(
+                                std::move(entry_meta), std::move(buf), /*_allow_compress=*/true, true);
+                            !rc ) {
+                            report_writer_error(rc.error());
+                            break;
+                        }
+                        if( !submit_eas_if_any(src_file, rel_path, stat.mtime.tv_sec) )
+                            break;
+                        result = StepResult::Done;
+                    }
+                    else if( read_ok && overflowed_to_stream ) {
+                        size_t prefix_pos = 0;
+                        bool source_read_failed = false;
+                        const auto chunk_reader = [&](uint8_t *_dst,
+                                                      const size_t _max_len) -> std::expected<size_t, Error> {
+                            if( BlockIfPaused(); IsStopped() )
+                                return std::unexpected(Error{Error::POSIX, ECANCELED});
+                            if( prefix_pos < buf.size() ) {
+                                const size_t take = std::min(_max_len, buf.size() - prefix_pos);
+                                std::memcpy(_dst, buf.data() + prefix_pos, take);
+                                prefix_pos += take;
+                                return take;
+                            }
+                            const auto rc = src_file.Read(_dst, _max_len);
+                            if( !rc ) {
+                                source_read_failed = true;
+                                std::ignore = m_SourceReadError(rc.error(), full_path, vfs);
+                                Stop();
+                                return std::unexpected(rc.error());
+                            }
+                            return *rc;
+                        };
+                        if( const auto rc =
+                                writer.AddStreamedFile(std::move(entry_meta), buf.size(), std::nullopt, chunk_reader);
+                            !rc ) {
+                            if( !source_read_failed )
+                                report_writer_error(rc.error());
+                            else
+                                Stop();
+                            break;
+                        }
+                        if( !submit_eas_if_any(src_file, rel_path, stat.mtime.tv_sec) )
+                            break;
+                        result = StepResult::Done;
+                    }
+                }
+                else {
+                    bool source_read_failed = false;
+                    const auto chunk_reader = [&](uint8_t *_dst,
+                                                  const size_t _max_len) -> std::expected<size_t, Error> {
+                        if( BlockIfPaused(); IsStopped() )
+                            return std::unexpected(Error{Error::POSIX, ECANCELED});
+                        const auto rc = src_file.Read(_dst, _max_len);
+                        if( !rc ) {
+                            source_read_failed = true;
+                            std::ignore = m_SourceReadError(rc.error(), full_path, vfs);
+                            Stop();
+                            return std::unexpected(rc.error());
+                        }
+                        return *rc;
+                    };
+                    if( const auto rc =
+                            writer.AddStreamedFile(std::move(entry_meta), stat.size, std::nullopt, chunk_reader);
+                        !rc ) {
+                        if( !source_read_failed )
+                            report_writer_error(rc.error());
+                        else
+                            Stop();
+                        break;
+                    }
+                    if( !submit_eas_if_any(src_file, rel_path, stat.mtime.tv_sec) )
+                        break;
+                    result = StepResult::Done;
+                }
+            }
+        }
+
+        if( result == StepResult::Done || result == StepResult::Skipped ) {
+            const ItemStateReport report{
+                .host = vfs,
+                .path = std::string_view(full_path),
+                .status = (result == StepResult::Done ? ItemStatus::Processed : ItemStatus::Skipped)};
+            TellItemReport(report);
+        }
+        Statistics().CommitProcessed(Statistics::SourceType::Items, 1);
+
+        if( IsStopped() )
+            break;
+    }
+
+    if( IsStopped() ) {
+        writer.Abort();
+        std::ignore = m_TargetFile->Close();
+        m_TargetFile.reset();
+        if( m_TargetCreated ) {
+            std::ignore = m_DstVFS->Unlink(m_TargetArchivePath);
+            m_TargetCreated = false;
+        }
+        return true;
+    }
+
+    const std::expected<void, Error> finish_rc = writer.Finish();
+    const std::expected<void, Error> target_close_rc = m_TargetFile->Close();
+    if( !finish_rc || !target_close_rc ) {
+        if( !IsStopped() ) {
+            const Error err = !finish_rc ? finish_rc.error() : target_close_rc.error();
+            if( err != Error{Error::POSIX, ECANCELED} )
+                m_TargetWriteError(err, m_TargetArchivePath, *m_DstVFS);
+            Stop();
+        }
     }
 
     if( IsStopped() ) {

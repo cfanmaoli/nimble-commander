@@ -3402,6 +3402,205 @@ TEST_CASE(PREFIX "ZIP fast-read index excludes companions of sibling ._ and ./__
     }
 }
 
+TEST_CASE(PREFIX "DirectZipZstd and DirectZipDeflate whole-buffer, chunked streaming, and corruption checks")
+{
+    const TestDir dir;
+
+    const auto make_zip = [&](const std::string &_path,
+                              const char *_compression_opt,
+                              const std::string &_small,
+                              const std::string &_large) {
+        struct archive *a = archive_write_new();
+        REQUIRE(a != nullptr);
+        auto free_a = at_scope_end([&] { archive_write_free(a); });
+        REQUIRE(archive_write_set_format_zip(a) == ARCHIVE_OK);
+        REQUIRE(archive_write_set_options(a, _compression_opt) == ARCHIVE_OK);
+        REQUIRE(archive_write_open_filename(a, _path.c_str()) == ARCHIVE_OK);
+
+        auto add_reg = [&](const char *_name, std::string_view _body) {
+            struct archive_entry *ae = archive_entry_new();
+            auto free_ae = at_scope_end([&] { archive_entry_free(ae); });
+            archive_entry_set_pathname(ae, _name);
+            archive_entry_set_filetype(ae, AE_IFREG);
+            archive_entry_set_perm(ae, 0644);
+            archive_entry_set_size(ae, static_cast<la_int64_t>(_body.size()));
+            REQUIRE(archive_write_header(a, ae) == ARCHIVE_OK);
+            if( !_body.empty() )
+                REQUIRE(archive_write_data(a, _body.data(), _body.size()) == static_cast<la_ssize_t>(_body.size()));
+        };
+
+        add_reg("empty.txt", "");
+        add_reg("small.txt", _small);
+        add_reg("large.txt", _large);
+        REQUIRE(archive_write_close(a) == ARCHIVE_OK);
+    };
+
+    const std::string small_payload = "DirectZip small preloaded payload verification 0123456789!";
+    std::string large_payload;
+    large_payload.reserve(256uz * 1024);
+    for( int i = 0; i < 4096; ++i )
+        large_payload += "DirectZip streaming refill & CRC verification line " + std::to_string(i) + "\n";
+
+    const auto read_chunked = [](VFSFile &_f, const size_t _step) -> std::expected<std::string, nc::Error> {
+        std::string out;
+        std::vector<char> buf(_step);
+        while( true ) {
+            const auto rc = _f.Read(buf.data(), buf.size());
+            if( !rc )
+                return std::unexpected(rc.error());
+            if( *rc == 0 )
+                break;
+            out.append(buf.data(), *rc);
+        }
+        return out;
+    };
+
+    for( const char *opt : {"zip:compression=zstd", "zip:compression=deflate"} ) {
+        const std::string zip_path =
+            (dir.directory / (std::string("direct_") + (opt[16] == 'z' ? "zstd" : "deflate") + ".zip")).native();
+        make_zip(zip_path, opt, small_payload, large_payload);
+
+        auto host = std::make_shared<ArchiveHost>(zip_path.c_str(), TestEnv().vfs_native);
+
+        // 1. Empty entry, whole-buffer ReadFile(), and tiny chunked Read() (including buffered-output-after-EOF).
+        {
+            auto f = host->CreateFile("/empty.txt").value();
+            REQUIRE(f->Open(VFSFlags::OF_Read));
+            CHECK(f->ReadFile().value().empty());
+            REQUIRE(f->Close());
+        }
+        for( const auto &[path, expected] : std::vector<std::pair<const char *, const std::string *>>{
+                 {"/small.txt", &small_payload}, {"/large.txt", &large_payload}} ) {
+            auto f1 = host->CreateFile(path).value();
+            REQUIRE(f1->Open(VFSFlags::OF_Read));
+            const auto whole = f1->ReadFile();
+            REQUIRE(whole.has_value());
+            CHECK(std::string_view(reinterpret_cast<const char *>(whole->data()), whole->size()) == *expected);
+            REQUIRE(f1->Close());
+
+            auto f2 = host->CreateFile(path).value();
+            REQUIRE(f2->Open(VFSFlags::OF_Read));
+            const auto chunked = read_chunked(*f2, 113);
+            REQUIRE(chunked.has_value());
+            CHECK(*chunked == *expected);
+            REQUIRE(f2->Close());
+        }
+
+        // 2. Concurrent multi-threaded reads on the same ArchiveHost exercise O(1) DirectZip locking.
+        std::atomic<int> ok_count{0};
+        std::vector<std::thread> threads;
+        for( int t = 0; t < 4; ++t ) {
+            threads.emplace_back([&] {
+                for( int r = 0; r < 5; ++r ) {
+                    auto f = host->CreateFile("/large.txt").value();
+                    if( f->Open(VFSFlags::OF_Read) ) {
+                        if( const auto data = f->ReadFile();
+                            data && std::string_view(reinterpret_cast<const char *>(data->data()), data->size()) ==
+                                        large_payload )
+                            ++ok_count;
+                        std::ignore = f->Close();
+                    }
+                }
+            });
+        }
+        for( auto &th : threads )
+            th.join();
+        CHECK(ok_count.load() == 20);
+
+        // 3. Corrupt Central Directory CRC32 for /small.txt while leaving compressed stream valid.
+        {
+            std::ifstream ifs(zip_path, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            auto rd32 = [&](size_t _off) {
+                return static_cast<uint32_t>(bytes[_off]) | (static_cast<uint32_t>(bytes[_off + 1]) << 8u) |
+                       (static_cast<uint32_t>(bytes[_off + 2]) << 16u) |
+                       (static_cast<uint32_t>(bytes[_off + 3]) << 24u);
+            };
+            auto rd16 = [&](size_t _off) {
+                return static_cast<uint16_t>(bytes[_off] | (static_cast<uint16_t>(bytes[_off + 1]) << 8u));
+            };
+            bool patched = false;
+            for( size_t i = 0; i + 46 <= bytes.size(); ++i ) {
+                if( rd32(i) == 0x02014b50u ) {
+                    const uint16_t nlen = rd16(i + 28);
+                    if( i + 46 + nlen <= bytes.size() &&
+                        std::string_view(reinterpret_cast<const char *>(bytes.data() + i + 46), nlen) == "small.txt" ) {
+                        bytes[i + 16] ^= 0xFFu; // flip CRC32 byte in Central Directory
+                        patched = true;
+                        break;
+                    }
+                }
+            }
+            REQUIRE(patched);
+            const std::string bad_crc_path = zip_path + ".badcrc.zip";
+            std::ofstream ofs(bad_crc_path, std::ios::binary);
+            ofs.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            ofs.close();
+
+            auto bad_host = std::make_shared<ArchiveHost>(bad_crc_path.c_str(), TestEnv().vfs_native);
+            {
+                auto f = bad_host->CreateFile("/small.txt").value();
+                REQUIRE(f->Open(VFSFlags::OF_Read));
+                CHECK_FALSE(f->ReadFile().has_value());
+                std::ignore = f->Close();
+            }
+            {
+                auto f = bad_host->CreateFile("/small.txt").value();
+                REQUIRE(f->Open(VFSFlags::OF_Read));
+                CHECK_FALSE(read_chunked(*f, 17).has_value());
+                std::ignore = f->Close();
+            }
+        }
+
+        // 4. Corrupt compressed payload bytes for /large.txt.
+        {
+            std::ifstream ifs(zip_path, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            auto rd32 = [&](size_t _off) {
+                return static_cast<uint32_t>(bytes[_off]) | (static_cast<uint32_t>(bytes[_off + 1]) << 8u) |
+                       (static_cast<uint32_t>(bytes[_off + 2]) << 16u) |
+                       (static_cast<uint32_t>(bytes[_off + 3]) << 24u);
+            };
+            auto rd16 = [&](size_t _off) {
+                return static_cast<uint16_t>(bytes[_off] | (static_cast<uint16_t>(bytes[_off + 1]) << 8u));
+            };
+            bool patched = false;
+            for( size_t i = 0; i + 30 <= bytes.size(); ++i ) {
+                if( rd32(i) == 0x04034b50u ) {
+                    const uint16_t nlen = rd16(i + 26);
+                    const uint16_t elen = rd16(i + 28);
+                    if( i + 30 + nlen + elen + 16 <= bytes.size() &&
+                        std::string_view(reinterpret_cast<const char *>(bytes.data() + i + 30), nlen) == "large.txt" ) {
+                        bytes[i + 30 + nlen + elen + 8] ^= 0xFFu;
+                        bytes[i + 30 + nlen + elen + 9] ^= 0xAAu;
+                        patched = true;
+                        break;
+                    }
+                }
+            }
+            REQUIRE(patched);
+            const std::string bad_data_path = zip_path + ".baddata.zip";
+            std::ofstream ofs(bad_data_path, std::ios::binary);
+            ofs.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            ofs.close();
+
+            auto bad_host = std::make_shared<ArchiveHost>(bad_data_path.c_str(), TestEnv().vfs_native);
+            {
+                auto f = bad_host->CreateFile("/large.txt").value();
+                REQUIRE(f->Open(VFSFlags::OF_Read));
+                CHECK_FALSE(f->ReadFile().has_value());
+                std::ignore = f->Close();
+            }
+            {
+                auto f = bad_host->CreateFile("/large.txt").value();
+                REQUIRE(f->Open(VFSFlags::OF_Read));
+                CHECK_FALSE(read_chunked(*f, 1024).has_value());
+                std::ignore = f->Close();
+            }
+        }
+    }
+}
+
 } // namespace VFSArchiveTest
 
 #undef PREFIX

@@ -78,18 +78,18 @@ void CompressHere::Perform(PanelController *_target, id /*_sender*/) const
     if( entries.empty() )
         return;
 
-    const auto dialog = [[NCOpsCompressDialog alloc]
-             initWithItems:entries
-            destinationVFS:_target.vfs
-        initialDestination:_target.currentDirectoryPath
-            allowsPassword:ReadCompressionOptions(Configuration()).format == nc::ops::CompressionFormat::zip];
+    const auto initial_options = ReadCompressionOptions(Configuration());
+    const auto dialog = [[NCOpsCompressDialog alloc] initWithItems:entries
+                                                    destinationVFS:_target.vfs
+                                                initialDestination:_target.currentDirectoryPath
+                                                    initialOptions:initial_options];
 
     const auto handler = ^(NSModalResponse returnCode) {
       if( returnCode != NSModalResponseOK )
           return;
 
       const auto op = std::make_shared<nc::ops::Compression>(
-          entries, dialog.destination, _target.vfs, dialog.password, ReadCompressionOptions(Configuration()));
+          entries, dialog.destination, _target.vfs, dialog.password, dialog.options);
       const auto weak_op = std::weak_ptr<nc::ops::Compression>{op};
       __weak PanelController *weak_target = _target;
       op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [weak_target, weak_op] {
@@ -133,18 +133,18 @@ void CompressToOpposite::Perform(PanelController *_target, id /*_sender*/) const
     if( entries.empty() )
         return;
 
-    const auto dialog = [[NCOpsCompressDialog alloc]
-             initWithItems:entries
-            destinationVFS:opposite_panel.vfs
-        initialDestination:opposite_panel.currentDirectoryPath
-            allowsPassword:ReadCompressionOptions(Configuration()).format == nc::ops::CompressionFormat::zip];
+    const auto initial_options = ReadCompressionOptions(Configuration());
+    const auto dialog = [[NCOpsCompressDialog alloc] initWithItems:entries
+                                                    destinationVFS:opposite_panel.vfs
+                                                initialDestination:opposite_panel.currentDirectoryPath
+                                                    initialOptions:initial_options];
 
     const auto handler = ^(NSModalResponse returnCode) {
       if( returnCode != NSModalResponseOK )
           return;
 
       const auto op = std::make_shared<nc::ops::Compression>(
-          entries, dialog.destination, opposite_panel.vfs, dialog.password, ReadCompressionOptions(Configuration()));
+          entries, dialog.destination, opposite_panel.vfs, dialog.password, dialog.options);
       const auto weak_op = std::weak_ptr<nc::ops::Compression>{op};
       __weak PanelController *weak_target = opposite_panel;
       op->ObserveUnticketed(nc::ops::Operation::NotifyAboutCompletion, [weak_target, weak_op] {

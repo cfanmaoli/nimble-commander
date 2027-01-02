@@ -155,6 +155,21 @@ NSString *CompressionDiaglogPasswordRequiresZip()
                              "Compress files sheet, the password controls are disabled for non-zip formats");
 }
 
+NSString *CompressionDialogFormatLabel()
+{
+    return NSLocalizedString(@"Format:", "Compress files sheet, archive format selector label");
+}
+
+NSString *CompressionDialogAlgorithmLabel()
+{
+    return NSLocalizedString(@"Algorithm:", "Compress files sheet, compression algorithm selector label");
+}
+
+NSString *CompressionDialogLevelLabel()
+{
+    return NSLocalizedString(@"Level:", "Compress files sheet, compression level selector label");
+}
+
 NSString *OperationAbortTitle()
 {
 
