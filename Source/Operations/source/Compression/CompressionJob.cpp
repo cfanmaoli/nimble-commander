@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
+#include <thread>
 #include <Utility/PathManip.h>
 #include <VFS/AppleDoubleEA.h>
 #include <sys/param.h>
@@ -30,7 +31,17 @@ namespace {
 // place, hence the return value can be ignored.
 void SetWriteOptions(struct archive *_archive, const std::string &_options) noexcept
 {
-    std::ignore = archive_write_set_options(_archive, _options.c_str());
+    if( archive_write_set_options(_archive, _options.c_str()) != ARCHIVE_OK )
+        archive_clear_error(_archive);
+}
+
+unsigned BoundedLzmaThreads(const int _level) noexcept
+{
+    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    // liblzma MT blocks are 3 * dict_size (24 MiB at L6, 192 MiB at L9). Cap workers so
+    // high-core Macs don't allocate multi-GiB encoder queues and hit ENOMEM.
+    const unsigned cap = (_level >= 7) ? 4u : 8u;
+    return std::min(hw, cap);
 }
 
 const char *ZipCompressionName(CompressionMethod _method) noexcept
@@ -346,19 +357,29 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
         Stop();
         return false;
     }
+    const int effective_level = EffectiveArchiveCompressionLevel(m_Options.format, m_Options.method, m_Options.level);
     switch( m_Options.format ) {
         case CompressionFormat::zip:
             archive_write_set_format_zip(m_Archive);
             archive_write_add_filter_none(m_Archive);
             SetWriteOptions(m_Archive, fmt::format("zip:compression={}", ZipCompressionName(m_Options.method)));
-            SetWriteOptions(m_Archive, fmt::format("zip:compression-level={}", m_Options.level));
+            if( m_Options.method != CompressionMethod::store )
+                SetWriteOptions(m_Archive, fmt::format("zip:compression-level={}", effective_level));
+            // Do NOT set zip:threads=0 on libarchive 3.8.11: its zip:zstd writer spawns/joins a
+            // fresh ZSTDMT thread pool per regular file (even tiny ones) and leaks those threads
+            // if a write error transitions the archive into ARCHIVE_STATE_FATAL.
             break;
         case CompressionFormat::sevenzip:
             archive_write_set_format_7zip(m_Archive);
             archive_write_add_filter_none(m_Archive);
             SetWriteOptions(m_Archive, fmt::format("7zip:compression={}", SevenZipCompressionName(m_Options.method)));
-            SetWriteOptions(m_Archive, fmt::format("7zip:compression-level={}", m_Options.level));
-            SetWriteOptions(m_Archive, "7zip:threads=0");
+            if( m_Options.method != CompressionMethod::store ) {
+                SetWriteOptions(m_Archive, fmt::format("7zip:compression-level={}", effective_level));
+                if( m_Options.method == CompressionMethod::lzma )
+                    SetWriteOptions(m_Archive, fmt::format("7zip:threads={}", BoundedLzmaThreads(effective_level)));
+                else
+                    SetWriteOptions(m_Archive, "7zip:threads=0");
+            }
             break;
         case CompressionFormat::tar: {
             archive_write_set_format_pax(m_Archive);
@@ -371,7 +392,7 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
                     break;
                 case CompressionMethod::xz:
                     archive_write_add_filter_xz(m_Archive);
-                    SetWriteOptions(m_Archive, "xz:threads=0");
+                    SetWriteOptions(m_Archive, fmt::format("xz:threads={}", BoundedLzmaThreads(effective_level)));
                     break;
                 case CompressionMethod::zstd:
                     archive_write_add_filter_zstd(m_Archive);
@@ -382,7 +403,7 @@ bool CompressionJob::BuildArchive(const std::string &_proposed_arcname)
                     break;
             }
             if( const char *filter = TarFilterOptionName(m_Options.method) )
-                SetWriteOptions(m_Archive, fmt::format("{}:compression-level={}", filter, m_Options.level));
+                SetWriteOptions(m_Archive, fmt::format("{}:compression-level={}", filter, effective_level));
             break;
         }
     }
@@ -1156,6 +1177,10 @@ ssize_t CompressionJob::WriteCallback(struct archive *_archive, void *_client_da
 int CompressionJob::CloseCallback(struct archive * /*_archive*/, void *_client_data)
 {
     const auto me = static_cast<CompressionJob *>(_client_data);
+    if( me->IsStopped() ) {
+        me->m_WriteBuffer.clear();
+        return ARCHIVE_OK;
+    }
     return me->FlushWriteBuffer() ? ARCHIVE_OK : ARCHIVE_FATAL;
 }
 
@@ -1176,9 +1201,13 @@ ssize_t CompressionJob::WriteCallback(struct archive * /*_archive*/, const void 
 {
     if( _length == 0 )
         return 0;
+    if( IsStopped() ) {
+        m_WriteBuffer.clear();
+        return static_cast<ssize_t>(_length);
+    }
 
     const auto *bytes = static_cast<const std::byte *>(_buffer);
-    if( m_WriteBuffer.size() + _length <= m_WriteBufferCapacity ) {
+    if( _length <= m_WriteBufferCapacity - m_WriteBuffer.size() ) {
         m_WriteBuffer.insert(m_WriteBuffer.end(), bytes, bytes + _length);
         return static_cast<ssize_t>(_length);
     }

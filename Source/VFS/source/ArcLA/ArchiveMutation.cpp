@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <libarchive/archive.h>
 #include <libarchive/archive_entry.h>
+#include <thread>
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
@@ -133,6 +134,12 @@ std::expected<void, Error> ConfigureArchiveWriter(struct archive *_out_arc,
                 break;
             case ARCHIVE_FILTER_XZ:
                 filter_rc = archive_write_add_filter_xz(_out_arc);
+                if( filter_rc == ARCHIVE_OK ) {
+                    const unsigned xz_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+                    const std::string threads_str = std::to_string(xz_threads);
+                    if( archive_write_set_filter_option(_out_arc, "xz", "threads", threads_str.c_str()) != ARCHIVE_OK )
+                        archive_clear_error(_out_arc);
+                }
                 break;
             case ARCHIVE_FILTER_ZSTD:
                 filter_rc = archive_write_add_filter_zstd(_out_arc);

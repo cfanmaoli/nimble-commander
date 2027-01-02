@@ -60,5 +60,5 @@ already built `.a` files.
 | unordered_dense | 5.3.3      | 2026.10.22 | https://github.com/martinus/unordered_dense.git
 | xxhash          | 0.8.4      | 2026.09.18 | https://github.com/Cyan4973/xxHash.git
 | yyjson          | 0.13.0     | 2026.09.09 | https://github.com/ibireme/yyjson
-| zlib            | 1.4        | 2026.11.04 | https://zlib.net/zlib-1.4.tar.gz
+| zlib-ng         | 2.3.3      | 2026.02.03 | https://github.com/zlib-ng/zlib-ng.git
 | zstd            | 1.5.7      | 2025.02.19 | https://github.com/facebook/zstd.git

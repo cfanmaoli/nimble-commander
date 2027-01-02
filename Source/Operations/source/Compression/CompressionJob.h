@@ -108,8 +108,8 @@ private:
     struct ::archive *m_Archive = nullptr;
     struct ::archive_entry *m_ArchiveEntry = nullptr;
     std::shared_ptr<VFSFile> m_TargetFile;
-    static constexpr size_t m_WriteBufferCapacity = size_t{256} * 1024;
-    static constexpr size_t m_ReadBufferCapacity = size_t{256} * 1024;
+    static constexpr size_t m_WriteBufferCapacity = size_t{1024} * 1024;
+    static constexpr size_t m_ReadBufferCapacity = size_t{1024} * 1024;
     std::vector<std::byte> m_WriteBuffer;
     std::unique_ptr<char[]> m_ReadBuffer;
     // True only after the target was created by this job with OF_NoExist - cleanup must never

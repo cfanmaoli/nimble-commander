@@ -1244,6 +1244,110 @@ TEST_CASE(PREFIX "CopyingJob XXH3-128 verification detects single-bit corruption
     }
 }
 
+TEST_CASE(PREFIX "EffectiveArchiveCompressionLevel and zip+zstd / zlib-ng roundtrip")
+{
+    using nc::ops::CompressionFormat;
+    using nc::ops::CompressionMethod;
+    using nc::ops::CompressionOptions;
+    using nc::ops::EffectiveArchiveCompressionLevel;
+
+    // zip+zstd maps user 1..9 monotonically onto practical libarchive levels 2..8 (never level 1).
+    int prev = 0;
+    for( int lv = 1; lv <= 9; ++lv ) {
+        const int eff = EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::zstd, lv);
+        CHECK(eff >= 2);
+        CHECK(eff <= 8);
+        CHECK(eff >= prev);
+        prev = eff;
+    }
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::zstd, -5) == 2);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::zstd, 0) == 2);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::zstd, 99) == 8);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::zstd, 6) == 4);
+
+    // Other combinations clamp cleanly to 1..9.
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::deflate, 6) == 6);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::tar, CompressionMethod::zstd, 1) == 1);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::sevenzip, CompressionMethod::zstd, 9) == 9);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::deflate, -5) == 1);
+    CHECK(EffectiveArchiveCompressionLevel(CompressionFormat::zip, CompressionMethod::deflate, 42) == 9);
+
+    const TempTestDir tmp;
+    const auto src = tmp.directory / "src";
+    const auto out = tmp.directory / "out";
+    REQUIRE(::mkdir(src.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(out.c_str(), 0755) == 0);
+
+    // 1.5 MiB payload exercises multi-flush and >1 MiB direct-write paths in CompressionJob
+    // while catching libarchive's unmapped zip+zstd L1 near-uncompressed bug.
+    std::vector<uint8_t> payload(1536uz * 1024 + 97);
+    const std::string_view line = "Nimble Commander compression roundtrip verification payload line 0123456789\n";
+    for( size_t i = 0; i != payload.size(); ++i )
+        payload[i] = static_cast<uint8_t>(line[i % line.size()]);
+    REQUIRE(WriteBytes(src / "compressible.txt", payload));
+
+    // Many small files directory verifies zip+zstd completes cleanly without per-file thread thrashing.
+    const auto many_dir = src / "many_small";
+    REQUIRE(::mkdir(many_dir.c_str(), 0755) == 0);
+    for( int i = 0; i < 40; ++i )
+        REQUIRE(WriteBytes(many_dir / fmt::format("f_{:02d}.txt", i), {'a', 'b', 'c', static_cast<uint8_t>('0' + i)}));
+
+    const auto host = TestEnv().vfs_native;
+    const auto verify_roundtrip =
+        [&](const CompressionOptions &_opts, const std::string &_password, const bool _check_ratio) {
+            Compression op(FetchItems(src.native(), {"compressible.txt"}, *host), out.native(), host, _password, _opts);
+            op.Start();
+            op.Wait();
+            REQUIRE(op.State() == OperationState::Completed);
+
+            const std::string arc_path = op.ArchivePath();
+            REQUIRE(std::filesystem::exists(arc_path));
+            if( _check_ratio )
+                CHECK(std::filesystem::file_size(arc_path) < payload.size() / 4);
+
+            const auto arc_host = _password.empty() ? std::make_shared<nc::vfs::ArchiveHost>(arc_path, host)
+                                                    : std::make_shared<nc::vfs::ArchiveHost>(arc_path, host, _password);
+            const auto file = arc_host->CreateFile("/compressible.txt");
+            REQUIRE(file.has_value());
+            REQUIRE((*file)->Open(VFSFlags::OF_Read).has_value());
+            const auto content = (*file)->ReadFile();
+            REQUIRE(content.has_value());
+            CHECK(*content == payload);
+            std::ignore = (*file)->Close();
+        };
+
+    verify_roundtrip({CompressionFormat::zip, CompressionMethod::zstd, 1}, "", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::zip, CompressionMethod::zstd, 6}, "", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::zip, CompressionMethod::zstd, 6}, "secret123", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::zip, CompressionMethod::deflate, 6}, "", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::zip, CompressionMethod::deflate, 6}, "secret123", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::zip, CompressionMethod::store, 6}, "", /*_check_ratio=*/false);
+    verify_roundtrip({CompressionFormat::tar, CompressionMethod::gzip, 6}, "", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::tar, CompressionMethod::xz, 6}, "", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::tar, CompressionMethod::zstd, 3}, "", /*_check_ratio=*/true);
+    verify_roundtrip({CompressionFormat::sevenzip, CompressionMethod::zstd, 6}, "", /*_check_ratio=*/true);
+
+    // Multi-file small-file zip+zstd roundtrip.
+    {
+        Compression op(FetchItems(src.native(), {"many_small"}, *host),
+                       out.native(),
+                       host,
+                       "",
+                       {CompressionFormat::zip, CompressionMethod::zstd, 6});
+        op.Start();
+        op.Wait();
+        REQUIRE(op.State() == OperationState::Completed);
+
+        const auto arc_host = std::make_shared<nc::vfs::ArchiveHost>(op.ArchivePath(), host);
+        const auto file = arc_host->CreateFile("/many_small/f_39.txt");
+        REQUIRE(file.has_value());
+        REQUIRE((*file)->Open(VFSFlags::OF_Read).has_value());
+        const auto content = (*file)->ReadFile();
+        REQUIRE(content.has_value());
+        CHECK(*content == std::vector<uint8_t>{'a', 'b', 'c', static_cast<uint8_t>('0' + 39)});
+    }
+}
+
 #undef PREFIX
 
 } // namespace NativeBulkScanAndOpsTests

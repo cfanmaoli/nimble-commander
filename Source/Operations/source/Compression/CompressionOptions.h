@@ -191,4 +191,19 @@ ResolveCompressionOptions(std::string_view _format, std::string_view _method, in
     return ".zip";
 }
 
+// Maps the user-facing 1..9 level onto the compression-level option passed to libarchive.
+// libarchive's zip writer rescales 1..9 across zstd's full negative..ultra range (level 1
+// produces nearly uncompressed output and level 6 drops to ~29 MB/s). Keep user levels 1..9
+// monotonic and practical on libarchive's zip:zstd scale (2..8).
+[[nodiscard]] constexpr int
+EffectiveArchiveCompressionLevel(CompressionFormat _format, CompressionMethod _method, int _user_level) noexcept
+{
+    const int clamped = std::clamp(_user_level, 1, 9);
+    if( _format == CompressionFormat::zip && _method == CompressionMethod::zstd ) {
+        constexpr int kZipZstdLevels[9] = {2, 2, 3, 3, 4, 4, 5, 7, 8};
+        return kZipZstdLevels[clamped - 1];
+    }
+    return clamped;
+}
+
 } // namespace nc::ops
