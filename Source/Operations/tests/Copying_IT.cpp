@@ -50,7 +50,7 @@ static void RunOperationAndCheckSuccess(nc::ops::Operation &operation)
 
 TEST_CASE(PREFIX "a VFS read preference cannot exceed the copy buffer")
 {
-    constexpr size_t buffer_size = 2uz * 1024 * 1024;
+    constexpr size_t buffer_size = 4uz * 1024 * 1024;
     struct File final : VFSFile {
         File(std::string_view _path, const VFSHostPtr &_host, std::shared_ptr<VFSFile> _inner)
             : VFSFile(_path, _host), m_Inner(std::move(_inner))

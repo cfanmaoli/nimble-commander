@@ -10,18 +10,24 @@ using nc::ops::copying::FindNonExistingItemPath;
 
 #define PREFIX "nc::ops::FindNonExistingItemPath "
 
-TEST_CASE(PREFIX "checksum expectation accepts a SHA-256 digest")
+TEST_CASE(PREFIX "checksum expectation accepts SHA-256 and XXH3-128 digests")
 {
     const std::vector<uint8_t> digest(32, 0xAB);
     const nc::ops::copying::ChecksumExpectation expectation(0, "/tmp/destination", digest);
     CHECK(expectation.digest_size == digest.size());
     CHECK(expectation == digest);
 
-    const std::vector<uint8_t> md5(16, 0xCD);
-    CHECK_FALSE(expectation == md5);
+    const std::vector<uint8_t> xxh3_digest(16, 0xCD);
+    CHECK_FALSE(expectation == xxh3_digest);
 
-    const std::vector<uint8_t> same_prefix_md5(16, 0xAB);
-    CHECK_FALSE(expectation == same_prefix_md5);
+    const std::vector<uint8_t> same_prefix_16(16, 0xAB);
+    CHECK_FALSE(expectation == same_prefix_16);
+
+    const nc::ops::copying::ChecksumExpectation xxh3_expectation(1, "/tmp/destination2", xxh3_digest);
+    CHECK(xxh3_expectation.digest_size == 16);
+    CHECK(xxh3_expectation == xxh3_digest);
+    CHECK_FALSE(xxh3_expectation == same_prefix_16);
+    CHECK_FALSE(xxh3_expectation == digest);
 
     CHECK_THROWS_AS(nc::ops::copying::ChecksumExpectation(0, "/tmp/destination", std::vector<uint8_t>{}),
                     std::invalid_argument);

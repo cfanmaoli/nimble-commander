@@ -58,6 +58,7 @@ already built `.a` files.
 | spdlog          | 1.17.0     | 2026.01.04 | https://github.com/gabime/spdlog.git
 | tree-sitter     | 0.27.3     | 2026.12.14 | https://github.com/tree-sitter/tree-sitter.git
 | unordered_dense | 5.3.3      | 2026.10.22 | https://github.com/martinus/unordered_dense.git
+| xxhash          | 0.8.4      | 2026.09.18 | https://github.com/Cyan4973/xxHash.git
 | yyjson          | 0.13.0     | 2026.09.09 | https://github.com/ibireme/yyjson
 | zlib            | 1.4        | 2026.11.04 | https://zlib.net/zlib-1.4.tar.gz
 | zstd            | 1.5.7      | 2025.02.19 | https://github.com/facebook/zstd.git

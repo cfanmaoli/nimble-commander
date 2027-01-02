@@ -237,7 +237,7 @@ TEST_CASE(PREFIX "FStatNativeFDWithHints and LStatNativePathWithXAttrHint track 
 }
 
 TEST_CASE(PREFIX
-          "CopyingJob preserves xattrs, ACLs, dir perms/times/immutable, and double-buffered SHA-256 verification")
+          "CopyingJob preserves xattrs, ACLs, dir perms/times/immutable, and double-buffered XXH3-128 verification")
 {
     const TempTestDir tmp;
     const auto src_root = tmp.directory / "src";
@@ -250,8 +250,8 @@ TEST_CASE(PREFIX
     REQUIRE(::mkdir(tree.c_str(), 0755) == 0);
     REQUIRE(::mkdir(sub.c_str(), 0755) == 0);
 
-    // 5 MiB file (> 2 x 2 MiB buffer) exercises double-buffered VerifyCopiedFile overlap.
-    std::vector<uint8_t> big_payload(5uz * 1024 * 1024 + 137);
+    // 9 MiB file (> 2 x 4 MiB buffer) exercises multi-swap double-buffered VerifyCopiedFile overlap.
+    std::vector<uint8_t> big_payload(9uz * 1024 * 1024 + 137);
     for( size_t i = 0; i != big_payload.size(); ++i )
         big_payload[i] = static_cast<uint8_t>((i * 131 + 17) & 0xFF);
     const auto big_src = sub / "large.bin";
@@ -1099,6 +1099,148 @@ TEST_CASE(PREFIX "DeletionJob handles mid-batch Stop, ReadDir AccessError retry,
         CHECK_FALSE(std::filesystem::exists(target));
         CHECK(std::filesystem::exists(fake_trash / "spy_trash_tree"));
         CHECK(ReadBytes(ext_dir / "keep.txt") == std::vector<uint8_t>{'s', 'p'});
+    }
+}
+
+TEST_CASE(PREFIX "CopyingJob XXH3-128 verification detects single-bit corruption and preserves source on move")
+{
+    struct CorruptingReadbackFile final : VFSFile {
+        CorruptingReadbackFile(std::string_view _path,
+                               const VFSHostPtr &_host,
+                               std::shared_ptr<VFSFile> _inner,
+                               bool _corrupt_reads,
+                               uint64_t _flip_offset)
+            : VFSFile(_path, _host), m_Inner(std::move(_inner)), m_CorruptReads(_corrupt_reads),
+              m_FlipOffset(_flip_offset)
+        {
+        }
+        std::expected<void, Error> Open(unsigned long _open_flags, const VFSCancelChecker &_cancel) override
+        {
+            m_OpenedReadOnly = ((_open_flags & VFSFlags::OF_Read) != 0 && (_open_flags & VFSFlags::OF_Write) == 0);
+            m_Offset = 0;
+            return m_Inner->Open(_open_flags, _cancel);
+        }
+        bool IsOpened() const override { return m_Inner->IsOpened(); }
+        std::expected<void, Error> Close() override { return m_Inner->Close(); }
+        ReadParadigm GetReadParadigm() const override { return m_Inner->GetReadParadigm(); }
+        WriteParadigm GetWriteParadigm() const override { return m_Inner->GetWriteParadigm(); }
+        std::expected<size_t, Error> Read(void *_buf, size_t _size) override
+        {
+            auto rc = m_Inner->Read(_buf, _size);
+            if( rc && *rc > 0 ) {
+                const uint64_t start = m_Offset;
+                const uint64_t end = start + *rc;
+                if( m_CorruptReads && m_OpenedReadOnly && m_FlipOffset >= start && m_FlipOffset < end )
+                    static_cast<uint8_t *>(_buf)[m_FlipOffset - start] ^= 0x01;
+                m_Offset = end;
+            }
+            return rc;
+        }
+        std::expected<size_t, Error> Write(const void *_buf, size_t _size) override
+        {
+            return m_Inner->Write(_buf, _size);
+        }
+        std::expected<uint64_t, Error> Size() const override { return m_Inner->Size(); }
+        std::expected<uint64_t, Error> Pos() const override { return m_Inner->Pos(); }
+        std::expected<uint64_t, Error> Seek(off_t _off, int _basis) override { return m_Inner->Seek(_off, _basis); }
+        bool Eof() const override { return m_Inner->Eof(); }
+
+    private:
+        std::shared_ptr<VFSFile> m_Inner;
+        bool m_CorruptReads = false;
+        bool m_OpenedReadOnly = false;
+        uint64_t m_FlipOffset = 0;
+        uint64_t m_Offset = 0;
+    };
+
+    struct CorruptingReadbackHost final : nc::vfs::NativeHost {
+        using NativeHost::NativeHost;
+        bool corrupt_reads = false;
+        uint64_t flip_offset = 0;
+
+        bool IsNativeFS() const noexcept override { return false; }
+        std::expected<std::shared_ptr<VFSFile>, Error> CreateFile(std::string_view _path,
+                                                                  const VFSCancelChecker &_cancel) override
+        {
+            auto inner = NativeHost::CreateFile(_path, _cancel);
+            if( !inner )
+                return inner;
+            return std::make_shared<CorruptingReadbackFile>(
+                _path, SharedPtr(), std::move(*inner), corrupt_reads, flip_offset);
+        }
+    };
+
+    const TempTestDir tmp;
+    const auto src_dir = tmp.directory / "src";
+    const auto dst_dir = tmp.directory / "dst";
+    REQUIRE(::mkdir(src_dir.c_str(), 0755) == 0);
+    REQUIRE(::mkdir(dst_dir.c_str(), 0755) == 0);
+
+    // > 4 MiB payload exercises multi-buffer read/write and overlapped VerifyCopiedFile.
+    constexpr size_t kPayloadSize = 5uz * 1024 * 1024 + 137;
+    constexpr uint64_t kFlipOffset = 4uz * 1024 * 1024 + 73;
+    std::vector<uint8_t> payload(kPayloadSize);
+    for( size_t i = 0; i != payload.size(); ++i )
+        payload[i] = static_cast<uint8_t>((i * 131 + 17) & 0xFF);
+
+    const auto src_file = src_dir / "payload.bin";
+    REQUIRE(WriteBytes(src_file, payload));
+
+    const auto dst_host =
+        std::make_shared<CorruptingReadbackHost>(*TestEnv().native_fs_man, *TestEnv().fsevents_file_update);
+    dst_host->flip_offset = kFlipOffset;
+
+    SECTION("single-bit flip in second 4 MiB chunk halts move and keeps source intact")
+    {
+        dst_host->corrupt_reads = true;
+
+        std::vector<std::string> failed_paths;
+        nc::ops::CopyingJobCallbacks hooks;
+        hooks.m_OnFileVerificationFailed = [&](const std::string &_path, VFSHost &) { failed_paths.push_back(_path); };
+
+        CopyingOptions opts;
+        opts.docopy = false;
+        opts.verification = CopyingOptions::ChecksumVerification::WhenMoves;
+
+        Copying op(FetchItems(src_dir.native(), {"payload.bin"}, *TestEnv().vfs_native),
+                   dst_dir.native() + "/",
+                   dst_host,
+                   opts);
+        op.SetCallbackHooks(&hooks);
+        op.Start();
+        op.Wait();
+
+        CHECK(op.State() == OperationState::Stopped);
+        REQUIRE(failed_paths.size() == 1);
+        CHECK(failed_paths.front() == (dst_dir / "payload.bin").native());
+        REQUIRE(std::filesystem::exists(src_file));
+        CHECK(ReadBytes(src_file) == payload);
+    }
+
+    SECTION("uncorrupted multi-chunk move completes and verifies cleanly")
+    {
+        dst_host->corrupt_reads = false;
+
+        int verify_failures = 0;
+        nc::ops::CopyingJobCallbacks hooks;
+        hooks.m_OnFileVerificationFailed = [&](const std::string &, VFSHost &) { ++verify_failures; };
+
+        CopyingOptions opts;
+        opts.docopy = false;
+        opts.verification = CopyingOptions::ChecksumVerification::WhenMoves;
+
+        Copying op(FetchItems(src_dir.native(), {"payload.bin"}, *TestEnv().vfs_native),
+                   dst_dir.native() + "/",
+                   dst_host,
+                   opts);
+        op.SetCallbackHooks(&hooks);
+        op.Start();
+        op.Wait();
+
+        CHECK(op.State() == OperationState::Completed);
+        CHECK(verify_failures == 0);
+        CHECK_FALSE(std::filesystem::exists(src_file));
+        CHECK(ReadBytes(dst_dir / "payload.bin") == payload);
     }
 }
 

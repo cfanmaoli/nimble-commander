@@ -206,6 +206,7 @@ private:
     copying::SourceItems m_SourceItems;
     int m_CurrentlyProcessingSourceItemIndex = -1;
     std::vector<copying::ChecksumExpectation> m_Checksums;
+    uint64_t m_ChecksumSeed = 0;
     std::vector<unsigned> m_SourceItemsToDelete;
     std::vector<std::string> m_MovedDestinationParentDirs;
     struct FlagsFixup {
@@ -226,10 +227,10 @@ private:
     std::optional<std::string> m_FirstWrittenDestinationPath;
     nc::utility::NativeFSManager *const m_NativeFSManager;
 
-    // Buffers are allocated once during the Job init and are used to manupulate files' bytes.
+    // Buffers are allocated once during the Job init and are used to manipulate files' bytes.
     // No parallel routines should run using these buffers.
     // valloc() is used to ensure the memory is aligned on a page boundary.
-    static constexpr int m_BufferSize = 2 * 1024 * 1024;
+    static constexpr int m_BufferSize = 4 * 1024 * 1024;
     const std::unique_ptr<uint8_t[], decltype(&::free)> m_Buffers[2] = {
         {static_cast<uint8_t *>(valloc(m_BufferSize)), &::free},
         {static_cast<uint8_t *>(valloc(m_BufferSize)), &::free}};

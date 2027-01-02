@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <fmt/format.h>
 #include <iostream>
 #include <ranges>
@@ -47,6 +48,7 @@ CopyingJob::CopyingJob(std::vector<VFSListingItem> _source_items,
     }
     m_Options = _opts;
     m_IsSingleInitialItemProcessing = m_VFSListingItems.size() == 1;
+    arc4random_buf(&m_ChecksumSeed, sizeof(m_ChecksumSeed));
 
     if( m_VFSListingItems.empty() )
         std::cerr << "CopyingJob(..) was called with an empty entries list!" << '\n';
@@ -352,7 +354,7 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number, bool &_subtre
 
         const auto hash_feedback = [&](const void *_data, unsigned _sz) {
             if( !hash )
-                hash.emplace(base::Hash::SHA2_256);
+                hash.emplace(base::Hash::XXH3_128, m_ChecksumSeed);
             hash->Feed(_data, _sz);
         };
 
@@ -435,11 +437,11 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number, bool &_subtre
         }
 
         // Only verify files that were actually copied cleanly. Skipped/failed items must not enter
-        // m_Checksums, and empty files only produce an empty SHA-256 expectation when a copy
+        // m_Checksums, and empty files only produce an empty checksum expectation when a copy
         // succeeded (a non-empty APFS clone skips data_feedback and keeps its existing behavior).
         if( step_result == StepResult::Ok ) {
             if( !hash && should_verify && copied && source_size == 0 )
-                hash.emplace(base::Hash::SHA2_256);
+                hash.emplace(base::Hash::XXH3_128, m_ChecksumSeed);
             if( hash )
                 m_Checksums.emplace_back(_item_number, destination_path, hash->Final());
         }
@@ -3192,7 +3194,7 @@ CopyingJob::StepResult CopyingJob::VerifyCopiedFile(const copying::ChecksumExpec
                 return StepResult::Stop;
         }
 
-    base::Hash hash(base::Hash::SHA2_256);
+    base::Hash hash(base::Hash::XXH3_128, m_ChecksumSeed);
 
     const std::expected<uint64_t, Error> sz = file->Size();
     if( !sz ) {
@@ -3231,7 +3233,7 @@ CopyingJob::StepResult CopyingJob::VerifyCopiedFile(const copying::ChecksumExpec
         size_t cur_len = *first_r;
         szleft -= cur_len;
 
-        // Overlap reading the next buffer on m_IOGroup concurrently with SHA-256 hashing of the
+        // Overlap reading the next buffer on m_IOGroup concurrently with XXH3-128 hashing of the
         // current buffer; small single-chunk files stay completely synchronous on the job thread.
         while( cur_len > 0 ) {
             if( BlockIfPaused(); IsStopped() )

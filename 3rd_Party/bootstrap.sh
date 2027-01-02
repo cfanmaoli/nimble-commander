@@ -23,6 +23,7 @@ set -e
 ./unordered_dense/bootstrap.sh
 ./Catch2/bootstrap.sh
 ./yyjson/bootstrap.sh
+./xxhash/bootstrap.sh
 ./magic_enum/bootstrap.sh
 ./libghostty-vt/bootstrap.sh
 ./nc-ripgrep/bootstrap.sh
