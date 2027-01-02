@@ -47,7 +47,11 @@ NSArray<NSDictionary<NSString *, NSString *> *> *MethodItemsForFormat(NSString *
 
 NSString *DefaultMethodForFormat(NSString *_format)
 {
-    return [_format isEqualToString:@"tar"] ? @"none" : @"deflate";
+    if( [_format isEqualToString:@"tar"] )
+        return @"none";
+    if( [_format isEqualToString:@"7z"] )
+        return @"lzma";
+    return @"deflate";
 }
 
 void AddPopUpItem(NSPopUpButton *_popup, NSString *_title, id _represented_object)
@@ -237,8 +241,7 @@ void SelectValue(NSPopUpButton *_popup, id _value)
         return;
     GlobalConfig().Set(g_ConfigFormat, format.UTF8String);
 
-    NSString *const previous_method = SelectedValue(self.methodPopUp);
-    [self rebuildMethodPopUpForFormat:format preferredMethod:previous_method];
+    [self rebuildMethodPopUpForFormat:format preferredMethod:DefaultMethodForFormat(format)];
     GlobalConfig().Set(g_ConfigMethod, SelectedValue(self.methodPopUp).UTF8String);
 }
 

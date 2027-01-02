@@ -410,8 +410,7 @@ void CompressDialogSelectValue(NSPopUpButton *_popup, id _value)
 - (IBAction)onFormatChanged:(id) [[maybe_unused]] _sender
 {
     NSString *const format = CompressDialogSelectedString(self.formatPopUp) ?: @"zip";
-    NSString *const prev_method = CompressDialogSelectedString(self.methodPopUp) ?: @"deflate";
-    [self rebuildMethodPopUpForFormat:format preferredMethod:prev_method];
+    [self rebuildMethodPopUpForFormat:format preferredMethod:CompressDialogDefaultMethodForFormat(format)];
     [self syncOptionsControls];
     [self validate];
 }

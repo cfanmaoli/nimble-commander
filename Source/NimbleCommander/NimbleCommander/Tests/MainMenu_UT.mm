@@ -232,6 +232,40 @@ TEST_CASE(PREFIX "Programmatic window controllers load cleanly without NIBs")
             CHECK(cmp.options.format == nc::ops::CompressionFormat::zip);
             CHECK(cmp.options.method == nc::ops::CompressionMethod::zstd);
             CHECK(cmp.options.level == 7);
+
+            // Verify switching Format selects each format's default algorithm (Zip->Deflate, 7z->LZMA, Tar->None).
+            NSMutableArray<NSView *> *const cmp_views = [NSMutableArray array];
+            CollectSubviews(cmp.window.contentView, cmp_views);
+            NSPopUpButton *format_popup = nil;
+            for( NSView *v in cmp_views ) {
+                if( [v isKindOfClass:NSPopUpButton.class] ) {
+                    NSPopUpButton *const p = static_cast<NSPopUpButton *>(v);
+                    if( [p.selectedItem.representedObject isEqual:@"zip"] ) {
+                        format_popup = p;
+                        break;
+                    }
+                }
+            }
+            REQUIRE(format_popup != nil);
+            auto select_format = [&](NSString *_fmt) {
+                for( NSMenuItem *mi in format_popup.itemArray ) {
+                    if( [mi.representedObject isEqual:_fmt] ) {
+                        [format_popup selectItem:mi];
+                        [NSApp sendAction:format_popup.action to:format_popup.target from:format_popup];
+                        return;
+                    }
+                }
+                FAIL("format item not found");
+            };
+            select_format(@"7z");
+            CHECK(cmp.options.format == nc::ops::CompressionFormat::sevenzip);
+            CHECK(cmp.options.method == nc::ops::CompressionMethod::lzma);
+            select_format(@"tar");
+            CHECK(cmp.options.format == nc::ops::CompressionFormat::tar);
+            CHECK(cmp.options.method == nc::ops::CompressionMethod::none);
+            select_format(@"zip");
+            CHECK(cmp.options.format == nc::ops::CompressionFormat::zip);
+            CHECK(cmp.options.method == nc::ops::CompressionMethod::deflate);
         }
         VerifyWindowControllerLoads([[NCOpsCopyingDialog alloc] initWithItems:items
                                                                     sourceVFS:native_host
